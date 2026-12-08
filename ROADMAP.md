@@ -14,7 +14,7 @@ Given the returns of every strategy variant that was tried:
 - [x] Minimum track record length (MinTRL) - Bailey & Lopez de Prado (2012)
 - [x] Expected maximum Sharpe ratio under the null + deflated Sharpe ratio (DSR) -
       Bailey & Lopez de Prado (2014)
-- [ ] Probability of backtest overfitting via CSCV (PBO) - Bailey, Borwein,
+- [x] Probability of backtest overfitting via CSCV (PBO) - Bailey, Borwein,
       Lopez de Prado & Zhu (2017)
 - [ ] Multiple-testing Sharpe haircuts (Bonferroni, Holm, BHY) - Harvey & Liu (2015)
 - [ ] `audit_overfitting()` one-call summary of the above

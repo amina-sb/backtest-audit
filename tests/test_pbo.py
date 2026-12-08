@@ -1,0 +1,118 @@
+import math
+
+import numpy as np
+import pytest
+
+from backtest_audit.pbo import probability_of_backtest_overfitting
+
+
+def _sharpe_cols(x: np.ndarray) -> np.ndarray:
+    return x.mean(axis=0) / x.std(axis=0, ddof=1)
+
+
+def test_anti_persistent_strategies_are_always_overfit():
+    # Two strategies whose performance flips between the two halves of the
+    # sample: whichever wins in-sample is the loser out-of-sample.
+    rng = np.random.default_rng(0)
+    t = 200
+    noise = rng.normal(0, 0.001, size=(t, 2))
+    drift = np.zeros((t, 2))
+    drift[: t // 2, 0], drift[t // 2 :, 0] = 0.01, -0.01
+    drift[: t // 2, 1], drift[t // 2 :, 1] = -0.01, 0.01
+    res = probability_of_backtest_overfitting(drift + noise, n_splits=2)
+    assert res.n_combinations == 2
+    assert res.pbo == 1.0
+    assert res.prob_oos_loss == 1.0
+    np.testing.assert_allclose(res.logits, math.log((1 / 3) / (2 / 3)))
+
+
+def test_genuine_edge_has_zero_pbo():
+    rng = np.random.default_rng(1)
+    m = rng.normal(0, 0.01, size=(2_000, 50))
+    m[:, 3] += 0.0015
+    res = probability_of_backtest_overfitting(m)
+    assert res.n_combinations == math.comb(16, 8)
+    assert res.pbo < 0.01
+    assert res.selection_frequency[3] > 0.99
+    assert res.prob_oos_loss < 0.01
+
+
+def test_pure_noise_pbo_is_around_one_half():
+    pbos = []
+    for seed in range(12):
+        rng = np.random.default_rng(100 + seed)
+        pbos.append(
+            probability_of_backtest_overfitting(rng.normal(0, 0.01, (600, 30)), n_splits=8).pbo
+        )
+    assert 0.35 < float(np.mean(pbos)) < 0.65
+
+
+def test_vectorised_sharpe_path_matches_generic_metric_path():
+    rng = np.random.default_rng(2)
+    m = rng.normal(0.0002, 0.01, size=(301, 12))  # uneven block sizes on purpose
+    fast = probability_of_backtest_overfitting(m, n_splits=8)
+    slow = probability_of_backtest_overfitting(m, n_splits=8, metric=_sharpe_cols)
+    np.testing.assert_allclose(fast.logits, slow.logits)
+    np.testing.assert_allclose(fast.is_performance, slow.is_performance)
+    np.testing.assert_allclose(fast.oos_performance, slow.oos_performance)
+    np.testing.assert_array_equal(fast.selected, slow.selected)
+    assert fast.pbo == slow.pbo
+
+
+def test_custom_metric_total_return():
+    rng = np.random.default_rng(3)
+    m = rng.normal(0, 0.01, size=(400, 8))
+    m[:, 0] += 0.004
+    res = probability_of_backtest_overfitting(m, n_splits=4, metric=lambda x: x.sum(axis=0))
+    assert res.pbo == 0.0
+    assert set(res.selected.tolist()) == {0}
+
+
+def test_result_shapes_and_degradation_fit():
+    rng = np.random.default_rng(4)
+    m = rng.normal(0, 0.01, size=(500, 20))
+    res = probability_of_backtest_overfitting(m, n_splits=6)
+    n = math.comb(6, 3)
+    for arr in (res.logits, res.is_performance, res.oos_performance, res.selected):
+        assert arr.shape == (n,)
+    assert res.selection_frequency.sum() == pytest.approx(1.0)
+    slope, intercept = np.polyfit(res.is_performance, res.oos_performance, 1)
+    assert res.degradation_slope == pytest.approx(slope)
+    assert res.degradation_intercept == pytest.approx(intercept)
+    # with noise, IS winners do not keep their edge OOS
+    assert res.degradation_slope < 1.0
+
+
+def test_works_with_pandas_dataframe():
+    pd = pytest.importorskip("pandas")
+    rng = np.random.default_rng(5)
+    df = pd.DataFrame(rng.normal(0, 0.01, size=(300, 5)), columns=list("abcde"))
+    res = probability_of_backtest_overfitting(df, n_splits=4)
+    assert 0.0 <= res.pbo <= 1.0
+
+
+@pytest.mark.parametrize(
+    "shape,kwargs,match",
+    [
+        ((100,), {}, "2-D"),
+        ((100, 1), {}, "at least 2"),
+        ((100, 3), {"n_splits": 5}, "even"),
+        ((100, 3), {"n_splits": 0}, "even"),
+        ((20, 3), {"n_splits": 16}, "too short"),
+    ],
+)
+def test_validation(shape, kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        probability_of_backtest_overfitting(np.ones(shape), **kwargs)
+
+
+def test_nan_and_constant_columns_rejected():
+    rng = np.random.default_rng(6)
+    m = rng.normal(size=(100, 3))
+    m[5, 1] = np.nan
+    with pytest.raises(ValueError, match="NaN"):
+        probability_of_backtest_overfitting(m, n_splits=4)
+    m = rng.normal(size=(100, 3))
+    m[:, 2] = 0.001
+    with pytest.raises(ValueError, match="zero variance"):
+        probability_of_backtest_overfitting(m, n_splits=4)

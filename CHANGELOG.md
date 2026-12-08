@@ -15,3 +15,6 @@ All notable changes to this project are documented here. The format follows
   probabilistic Sharpe ratio (PSR), minimum track record length (MinTRL),
   expected maximum Sharpe ratio of N trials and the deflated Sharpe ratio (DSR),
   including `deflated_sharpe_ratio_from_trials` for a `(T, N)` matrix of trial returns.
+- `backtest_audit.pbo`: probability of backtest overfitting via combinatorially
+  symmetric cross-validation, with a vectorised Sharpe-ratio path, custom metrics,
+  per-split logits, OOS loss probability and IS-to-OOS degradation fit.

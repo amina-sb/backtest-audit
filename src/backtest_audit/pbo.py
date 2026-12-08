@@ -1,0 +1,241 @@
+"""Probability of backtest overfitting (PBO) via combinatorially symmetric
+cross-validation (CSCV).
+
+Procedure (Bailey, Borwein, Lopez de Prado & Zhu, 2017):
+
+1. Stack the returns of all ``N`` strategy configurations that were tried into
+   a ``(T, N)`` matrix and cut its rows into ``S`` contiguous blocks.
+2. For every way of choosing ``S/2`` blocks as the in-sample (IS) set - the
+   remaining blocks form the out-of-sample (OOS) set - pick the configuration
+   with the best IS performance and record its relative rank ``w`` among all
+   configurations OOS, mapped to the logit ``lambda = log(w / (1 - w))``.
+3. PBO is the fraction of splits with ``lambda <= 0``: how often the IS winner
+   lands in the bottom half OOS.
+
+A PBO near 0 means the selection procedure picks configurations that keep
+working; a PBO around 0.5 or above means selecting the best backtest is no
+better than (or worse than) picking at random.
+
+Reference
+---------
+Bailey, D. H., Borwein, J., Lopez de Prado, M. and Zhu, Q. J. (2017).
+"The Probability of Backtest Overfitting." Journal of Computational Finance
+20(4).
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+from scipy.stats import rankdata
+
+__all__ = ["PBOResult", "probability_of_backtest_overfitting"]
+
+Metric = Callable[[NDArray[np.float64]], NDArray[np.float64]]
+
+_CHUNK = 1024
+
+
+@dataclass(frozen=True)
+class PBOResult:
+    """Outcome of a CSCV run.
+
+    Attributes
+    ----------
+    pbo:
+        Probability of backtest overfitting: share of splits whose IS-optimal
+        configuration ranks at or below the OOS median.
+    logits:
+        ``lambda`` for each split, shape ``(n_combinations,)``.
+    is_performance:
+        IS performance of the selected configuration in each split.
+    oos_performance:
+        OOS performance of the same configuration in each split.
+    selected:
+        Column index of the IS-optimal configuration in each split.
+    prob_oos_loss:
+        Share of splits in which the selected configuration has negative OOS
+        performance.
+    degradation_slope, degradation_intercept:
+        Least-squares fit ``oos = intercept + slope * is`` over the splits. A
+        slope well below 1 (often negative) means IS performance overstates
+        what carries over OOS.
+    n_splits:
+        Number of row blocks ``S``.
+    n_trials:
+        Number of configurations ``N``.
+    """
+
+    pbo: float
+    logits: NDArray[np.float64]
+    is_performance: NDArray[np.float64]
+    oos_performance: NDArray[np.float64]
+    selected: NDArray[np.int64]
+    prob_oos_loss: float
+    degradation_slope: float
+    degradation_intercept: float
+    n_splits: int
+    n_trials: int
+
+    @property
+    def n_combinations(self) -> int:
+        """Number of IS/OOS splits evaluated, ``C(S, S/2)``."""
+        return int(self.logits.size)
+
+    @property
+    def selection_frequency(self) -> NDArray[np.float64]:
+        """Share of splits in which each configuration was the IS winner."""
+        counts = np.bincount(self.selected, minlength=self.n_trials)
+        return counts / counts.sum()
+
+
+def _validate(trial_returns: ArrayLike, n_splits: int) -> NDArray[np.float64]:
+    m = np.asarray(trial_returns, dtype=np.float64)
+    if m.ndim != 2:
+        raise ValueError(f"trial_returns must be 2-D (T, N), got shape {m.shape}")
+    t, n = m.shape
+    if n < 2:
+        raise ValueError("need at least 2 strategy configurations (columns)")
+    if not np.all(np.isfinite(m)):
+        raise ValueError("trial_returns contains NaN or infinite values")
+    if n_splits < 2 or n_splits % 2:
+        raise ValueError(f"n_splits must be an even integer >= 2, got {n_splits}")
+    if t < 2 * n_splits:
+        raise ValueError(
+            f"need at least 2 observations per block: T={t} is too short for n_splits={n_splits}"
+        )
+    return m
+
+
+def _sharpe_from_sums(n: NDArray, s1: NDArray, s2: NDArray) -> NDArray[np.float64]:
+    """Sharpe ratio (ddof=1) from counts, sums and sums of squares."""
+    mean = s1 / n
+    var = (s2 - n * mean**2) / (n - 1)
+    var = np.where(var < 0, 0.0, var)  # guard tiny negative round-off
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sr = mean / np.sqrt(var)
+    if np.any(~np.isfinite(sr)):
+        raise ValueError(
+            "a configuration has zero variance inside an IS/OOS split; "
+            "Sharpe ratio is undefined - drop constant columns or use fewer splits"
+        )
+    return sr
+
+
+def _split_performance_sharpe(
+    m: NDArray[np.float64], blocks: list[NDArray[np.int64]], combos: NDArray[np.int64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Vectorised IS/OOS Sharpe ratios for a chunk of combinations."""
+    counts = np.array([b.size for b in blocks], dtype=np.float64)
+    s1 = np.stack([m[b].sum(axis=0) for b in blocks])  # (S, N)
+    s2 = np.stack([(m[b] ** 2).sum(axis=0) for b in blocks])
+    indicator = np.zeros((combos.shape[0], len(blocks)))
+    np.put_along_axis(indicator, combos, 1.0, axis=1)
+    n_is = (indicator @ counts)[:, None]
+    s1_is, s2_is = indicator @ s1, indicator @ s2
+    n_oos = counts.sum() - n_is
+    s1_oos, s2_oos = s1.sum(axis=0) - s1_is, s2.sum(axis=0) - s2_is
+    return (
+        _sharpe_from_sums(n_is, s1_is, s2_is),
+        _sharpe_from_sums(n_oos, s1_oos, s2_oos),
+    )
+
+
+def _split_performance_custom(
+    m: NDArray[np.float64],
+    blocks: list[NDArray[np.int64]],
+    combos: NDArray[np.int64],
+    metric: Metric,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    n_blocks = len(blocks)
+    is_perf = np.empty((combos.shape[0], m.shape[1]))
+    oos_perf = np.empty_like(is_perf)
+    for i, combo in enumerate(combos):
+        chosen = set(combo.tolist())
+        is_rows = np.concatenate([blocks[j] for j in combo])
+        oos_rows = np.concatenate([blocks[j] for j in range(n_blocks) if j not in chosen])
+        is_perf[i] = np.asarray(metric(m[is_rows]), dtype=np.float64)
+        oos_perf[i] = np.asarray(metric(m[oos_rows]), dtype=np.float64)
+    if not (np.all(np.isfinite(is_perf)) and np.all(np.isfinite(oos_perf))):
+        raise ValueError("metric returned NaN or infinite values")
+    return is_perf, oos_perf
+
+
+def probability_of_backtest_overfitting(
+    trial_returns: ArrayLike,
+    *,
+    n_splits: int = 16,
+    metric: Metric | None = None,
+) -> PBOResult:
+    """Estimate the probability of backtest overfitting with CSCV.
+
+    Parameters
+    ----------
+    trial_returns:
+        2-D array of shape ``(T, N)``: periodic returns of every strategy
+        configuration tried, aligned in time (a pandas DataFrame works).
+    n_splits:
+        Number ``S`` of contiguous row blocks; must be even. The number of
+        splits evaluated is ``C(S, S/2)`` (12,870 for the default 16). Rows
+        are divided as evenly as possible (``numpy.array_split``).
+    metric:
+        Performance measure used both to select IS and to rank OOS. Receives
+        a ``(t, N)`` array of returns and must return ``N`` scores where
+        higher is better. Defaults to the per-period Sharpe ratio, which uses
+        a fast vectorised path.
+
+    Returns
+    -------
+    PBOResult
+    """
+    m = _validate(trial_returns, n_splits)
+    n_trials = m.shape[1]
+    blocks = [np.asarray(b) for b in np.array_split(np.arange(m.shape[0]), n_splits)]
+    all_combos = itertools.combinations(range(n_splits), n_splits // 2)
+    n_comb = math.comb(n_splits, n_splits // 2)
+
+    logits = np.empty(n_comb)
+    is_sel = np.empty(n_comb)
+    oos_sel = np.empty(n_comb)
+    selected = np.empty(n_comb, dtype=np.int64)
+
+    start = 0
+    while start < n_comb:
+        chunk = np.array(list(itertools.islice(all_combos, _CHUNK)), dtype=np.int64)
+        if metric is None:
+            is_perf, oos_perf = _split_performance_sharpe(m, blocks, chunk)
+        else:
+            is_perf, oos_perf = _split_performance_custom(m, blocks, chunk, metric)
+        best = np.argmax(is_perf, axis=1)
+        rows = np.arange(chunk.shape[0])
+        oos_rank = rankdata(oos_perf, method="average", axis=1)[rows, best]
+        omega = oos_rank / (n_trials + 1.0)
+        stop = start + chunk.shape[0]
+        logits[start:stop] = np.log(omega / (1.0 - omega))
+        is_sel[start:stop] = is_perf[rows, best]
+        oos_sel[start:stop] = oos_perf[rows, best]
+        selected[start:stop] = best
+        start = stop
+
+    if np.ptp(is_sel) > 0:
+        slope, intercept = np.polyfit(is_sel, oos_sel, 1)
+    else:
+        slope, intercept = 0.0, float(oos_sel.mean())
+
+    return PBOResult(
+        pbo=float(np.mean(logits <= 0.0)),
+        logits=logits,
+        is_performance=is_sel,
+        oos_performance=oos_sel,
+        selected=selected,
+        prob_oos_loss=float(np.mean(oos_sel < 0.0)),
+        degradation_slope=float(slope),
+        degradation_intercept=float(intercept),
+        n_splits=n_splits,
+        n_trials=n_trials,
+    )

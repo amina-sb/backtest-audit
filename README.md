@@ -66,6 +66,33 @@ Taken alone, the winner looks significant (PSR 0.996). Once the 100 attempts
 are accounted for, the deflated Sharpe ratio is a coin flip - exactly what you
 expect from the best of 100 noise strategies.
 
+### Probability of backtest overfitting
+
+The PBO asks a different question: if you split history into in-sample and
+out-of-sample halves in every possible way, how often does the in-sample winner
+land in the bottom half out-of-sample?
+
+```python
+import numpy as np
+from backtest_audit import probability_of_backtest_overfitting
+
+rng = np.random.default_rng(1)
+noise = rng.normal(0.0, 0.01, size=(2_000, 50))   # 50 configurations, no edge
+res = probability_of_backtest_overfitting(noise, n_splits=16)
+print(f"noise only : PBO={res.pbo:.2f} over {res.n_combinations} splits")
+
+edge = noise.copy()
+edge[:, 3] += 0.0015                               # one configuration really works
+res = probability_of_backtest_overfitting(edge, n_splits=16)
+print(f"with edge  : PBO={res.pbo:.2f}, column 3 picked in "
+      f"{res.selection_frequency[3]:.0%} of splits")
+```
+
+```text
+noise only : PBO=0.59 over 12870 splits
+with edge  : PBO=0.00, column 3 picked in 100% of splits
+```
+
 ## Conventions
 
 - Sharpe ratios are **per period and not annualised** (daily returns give a
@@ -86,6 +113,7 @@ expect from the best of 100 noise strategies.
 | `expected_max_sharpe(N, var)` | Expected best Sharpe ratio of N unskilled trials |
 | `deflated_sharpe_ratio(sr, T, n_trials=N, sharpe_variance=var)` | PSR against the expected maximum - DSR |
 | `deflated_sharpe_ratio_from_trials(returns_matrix)` | DSR straight from a `(T, N)` matrix of trial returns |
+| `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
 
 ## References
 
@@ -95,6 +123,8 @@ expect from the best of 100 noise strategies.
 - Bailey, D. H. and Lopez de Prado, M. (2014). The Deflated Sharpe Ratio: Correcting
   for Selection Bias, Backtest Overfitting and Non-Normality. *Journal of Portfolio
   Management* 40(5).
+- Bailey, D. H., Borwein, J., Lopez de Prado, M. and Zhu, Q. J. (2017). The
+  Probability of Backtest Overfitting. *Journal of Computational Finance* 20(4).
 
 ## Development
 
