@@ -1,0 +1,275 @@
+# Design notes
+
+This document records why `backtest-audit` is built the way it is: the formulas
+each module implements, the choices made where the literature leaves room, the
+alternatives that were considered, and the known limitations. Module docstrings
+say *what* a function does; this file says *why*.
+
+## 1. Conventions
+
+**Per-period Sharpe ratios.** Every function takes and returns Sharpe ratios in
+the units of the input returns (daily returns give a daily Sharpe ratio). The
+sampling theory of the Sharpe ratio (Lo 2002; Mertens 2002) is stated in terms
+of the number of observations `T` at the data frequency, and the PSR, MinTRL
+and DSR formulas are only correct in those units. Annualising first and then
+plugging in `T` silently mixes units, which is one of the most common mistakes
+when these formulas are copied into notebooks. `annualize_sharpe` exists only
+for display, and the result objects carry an annualised copy where a human
+will read it.
+
+**Non-excess kurtosis.** The papers write the kurtosis as `gamma_4` with a normal
+value of 3. SciPy defaults to excess kurtosis (normal = 0). Using the wrong one
+shifts the Sharpe-ratio variance by `3/4 * SR^2`, which is small for daily
+Sharpe ratios and large for annual ones, so the bug would be easy to miss. The
+package uses Pearson (non-excess) kurtosis everywhere and says so in every
+docstring that takes a `kurtosis` argument.
+
+**Moment estimators.** `return_moments` uses the plain moment ratios
+`m3 / m2^1.5` and `m4 / m2^2` (biased, population-style) for skewness and
+kurtosis, and `ddof=1` for the Sharpe ratio itself. The asymptotic formulas
+are insensitive to the `O(1/T)` difference between biased and unbiased
+estimators, and the plain ratios match the published reference code, which
+makes results comparable.
+
+**Plain arrays in, frozen dataclasses out.** Inputs are anything `numpy.asarray`
+accepts (pandas works without being a dependency). Results are frozen
+dataclasses with a `summary()` for humans and, where relevant, a `to_dict()`
+for JSON. pandas is a dev-only dependency used to test that DataFrames work.
+
+## 2. Sharpe-ratio inference (`sharpe.py`)
+
+### Standard error under non-normal returns
+
+For i.i.d. returns with skewness `g3` and kurtosis `g4`, the estimated Sharpe
+ratio is asymptotically normal with variance (Mertens 2002; Bailey & Lopez de
+Prado 2012):
+
+```
+Var[SR_hat] ~ (1 - g3*SR + (g4 - 1)/4 * SR^2) / (T - 1)
+```
+
+With `g3 = 0`, `g4 = 3` this is Lo's `(1 + SR^2/2) / (T - 1)`. Negative skew and
+fat tails - typical of short-volatility and carry strategies - inflate the
+variance, which is exactly the case where a naive t-test is most misleading.
+
+The variance factor can become non-positive for extreme combinations
+(e.g. large positive skew with a high Sharpe ratio). The code raises instead of
+returning a nonsensical probability: outside that region the asymptotic
+approximation has broken down and no number would be trustworthy.
+
+### PSR and MinTRL
+
+The probabilistic Sharpe ratio is the probability that the true Sharpe ratio
+exceeds a benchmark `SR*`:
+
+```
+PSR(SR*) = Phi( (SR - SR*) / sigma_SR ),   sigma_SR = sqrt(factor / (T - 1))
+```
+
+Setting `PSR = c` and solving for `T` gives the minimum track record length:
+
+```
+MinTRL = 1 + factor * ( Phi^-1(c) / (SR - SR*) )^2
+```
+
+`factor` is evaluated at the *observed* Sharpe ratio, as in the paper. MinTRL
+returns `inf` when `SR <= SR*` rather than raising: "no track record is long
+enough" is a meaningful answer for a report.
+
+### Expected maximum Sharpe ratio and DSR
+
+If `N` unskilled strategies have Sharpe ratios that are approximately
+`N(0, V)` across trials, the expected maximum is approximated with the
+extreme-value (Gumbel) limit of the maximum of normals (Bailey & Lopez de
+Prado 2014, Proposition 1):
+
+```
+E[max SR] ~ sqrt(V) * ( (1 - g) * Phi^-1(1 - 1/N) + g * Phi^-1(1 - 1/(N e)) )
+```
+
+with `g` the Euler-Mascheroni constant. The deflated Sharpe ratio is the PSR
+of the selected strategy against this benchmark: `DSR = PSR(E[max SR])`.
+
+Choices:
+
+- **`V` is estimated from the trials** (`ddof=1` variance of the per-trial
+  Sharpe ratios) in `deflated_sharpe_ratio_from_trials`. This is what the paper
+  does and needs no extra input, but it includes any genuine skill dispersion,
+  which makes the test slightly conservative.
+- **`N` defaults to the number of columns.** Highly correlated variants (e.g. a
+  lookback of 20 vs 21 days) are not independent trials, so the true effective
+  `N` is smaller and the default DSR is conservative. The caller can pass
+  `n_trials`. Estimating it automatically (clustering the trial correlation
+  matrix, Lopez de Prado 2019) was considered and left for later: the
+  clustering choices are themselves tunable and would hide a decision the user
+  should make consciously.
+- **Approximation vs simulation.** The expected maximum could be estimated by
+  Monte Carlo instead. The closed form is accurate to a few percent for
+  `N >= 10`, is deterministic and costs nothing; `tests/test_sharpe.py` checks it
+  against simulated maxima.
+
+## 3. Probability of backtest overfitting (`pbo.py`)
+
+Combinatorially symmetric cross-validation (Bailey, Borwein, Lopez de Prado &
+Zhu 2017):
+
+1. Split the `(T, N)` trial matrix into `S` contiguous row blocks.
+2. For each of the `C(S, S/2)` ways to choose half the blocks as in-sample,
+   find the IS-best configuration `n*` and its OOS relative rank
+   `w = rank_OOS(n*) / (N + 1)`.
+3. Record the logit `lambda = log(w / (1 - w))`. PBO is the fraction of splits
+   with `lambda <= 0`, i.e. where the IS winner is in the bottom half OOS.
+
+Choices:
+
+- **Contiguous blocks, not shuffled rows**, to preserve serial dependence inside
+  each block. Blocks are made with `numpy.array_split`, so `T` need not be a
+  multiple of `S`.
+- **`S = 16` by default** (12,870 splits), the value used in the paper. `S` must
+  be even so IS and OOS have equal size, which is what makes the procedure
+  symmetric. `audit_overfitting` reduces `S` automatically for short histories.
+- **Ties in OOS rank** use average ranks, so a tie does not systematically
+  favour or penalise the selected configuration.
+- **Fast path for the Sharpe ratio.** A Sharpe ratio only needs the count, sum
+  and sum of squares of the returns. These are computed once per block
+  (`S x N`), and the IS statistics of a chunk of splits come from one matrix
+  product of a `(chunk, S)` 0/1 indicator matrix with the block sums; OOS
+  statistics are totals minus IS. This reduces the cost of a split from
+  `O(T N)` to `O(S N)`, independent of `T`. Custom metrics fall back to an
+  explicit loop because they may not decompose over blocks.
+- **Chunking** (1,024 splits at a time) bounds memory for large `N`.
+- **Extra outputs.** Besides PBO, the result keeps the per-split IS and OOS
+  performance of the selected configuration, the probability of an OOS loss and
+  the slope/intercept of OOS on IS performance ("performance degradation" in
+  the paper). A strongly negative slope is a second, independent sign of
+  overfitting.
+
+Limitations: CSCV assumes the trial matrix contains *every* configuration that
+was tried, and that performance is roughly stationary across blocks. The cost
+is `C(S, S/2)` - doubling `S` from 16 to 32 multiplies it by about 46,000 - so
+`S` above 20 is impractical in pure Python. This loop is the main candidate for
+the planned C++ core.
+
+## 4. Multiple-testing haircuts (`haircut.py`)
+
+Harvey & Liu (2015): turn each Sharpe ratio into a t-statistic
+`t = SR * sqrt(T)`, compute its p-value, adjust the p-value for the number of
+tests, and invert the adjusted p-value back into a Sharpe ratio.
+
+Choices:
+
+- **BHY is the default** because it controls the false discovery rate under
+  arbitrary dependence between tests, and strategy variants are almost always
+  positively correlated. Bonferroni, Sidak and Holm are available when a
+  family-wise guarantee is wanted; BH when tests are close to independent.
+- **Missing tests count as p = 1.** Researchers often only have the results of
+  the best few strategies but know how many were tried. Padding with p-values
+  of 1 keeps the Bonferroni/Sidak multiplier at the full `M` and can only make
+  the step-wise methods stricter, never more lenient.
+- **Two-sided by default**, as in the paper. One-sided p-values are offered for
+  users who only ever trade the long side of a signal.
+- **The haircut never increases a Sharpe ratio.** Adjusted p-values are never
+  below raw ones, so this holds mathematically; the code also clips float
+  round-off so the property is exact.
+
+Limitations: the t-statistic uses the normal approximation `SR * sqrt(T)` and
+ignores autocorrelation and non-normality. Harvey & Liu also discuss an
+autocorrelation correction; adding it (and optionally the non-normal standard
+error from section 2) is a candidate improvement.
+
+## 5. One-call audit (`overfitting.py`)
+
+`audit_overfitting` combines DSR, PBO, the haircut and MinTRL because each
+answers a different question and each can be fooled on its own: DSR depends on
+the assumed number of trials, PBO on stationarity across blocks, the haircut
+on the independence structure, and MinTRL ignores the search entirely.
+
+Grades are `pass` / `warn` / `fail` with thresholds in a `Thresholds` dataclass
+(DSR 0.95/0.5, PBO 0.2/0.5, haircut alpha 0.05). They are conventions, not
+statistical guarantees; they are visible in the output and easy to change.
+The overall grade is the worst individual grade, so one failing check is
+enough to flag the strategy. An average was considered and rejected: a
+strategy that fails PBO badly should not pass because its DSR is high.
+
+## 6. Look-ahead checks (`leakage.py`)
+
+### Future-perturbation test
+
+A pipeline is causal if the signal at time `t` is a function of data at times
+`<= t` only. The test checks this directly: perturb all data after a cut-off
+`c`, re-run the pipeline, and compare signals for rows `0..c`. Any change is a
+proof of look-ahead.
+
+Design decisions:
+
+- **Black box.** The pipeline is a function `data -> signal`. No AST inspection
+  or pandas monkey-patching is needed, so it works with any library and with
+  bugs that static analysis cannot see (joins on the wrong timestamp, `bfill`).
+- **Multiplicative, signed perturbations.** Future rows are multiplied by
+  `exp(+|e|)` in even trials and `exp(-|e|)` in odd ones. Multiplying keeps the
+  sign of prices and volumes (so logs and ratios stay defined) while changing
+  levels, ordering and moments. A fixed direction per trial guarantees that
+  threshold leaks (e.g. the sign of tomorrow's return) are triggered in at
+  least one trial; additive symmetric noise can miss them by chance.
+- **Determinism check first.** The pipeline is run twice on identical data;
+  if the outputs differ, the test refuses to run rather than report false
+  leaks.
+- **Leak horizon.** For each violation the earliest changed row is recorded;
+  `cutoff - first_changed + 1` tells the user *how far* the pipeline looks
+  ahead (1 for `shift(-1)`, about `w/2` for a centred window of width `w`, the
+  whole history for full-sample normalisation), which points straight at the
+  bug.
+
+Limitation: the test can prove leakage but not its absence. A leak that only
+fires under conditions the perturbations never create will pass. More cut-offs
+and trials reduce, but do not remove, that risk.
+
+### Signal-delay profile
+
+When only the finished signal and returns are available, the strategy is
+re-run with extra execution delays `-1, 0, 1, ..., max_delay` bars. Delay `0`
+is the standard alignment (decide at the close of `t`, earn `t + 1`); delay
+`-1` is the same-bar alignment that requires look-ahead.
+
+Two heuristics raise warnings: an annualised Sharpe ratio above a plausibility
+ceiling (4 by default) at delay 0, and a significant edge (`t >= 3`) that falls
+below a quarter of its value after one extra bar. These are deliberately
+called *warnings*: genuine very-short-horizon effects can decay within a bar.
+
+### Survivorship hints
+
+Survivorship bias cannot be proven from prices alone, but it leaves
+fingerprints: a long, wide universe where assets join but none ever leave.
+`survivorship_hints` reports entries, exits and gaps (ignoring a few rows at
+either edge to tolerate ragged data) and warns only for histories of at least
+3 years with at least 20 assets, where zero exits is implausible.
+
+## 7. Known limitations (stages A and B)
+
+- All inference assumes i.i.d. returns. Autocorrelated returns (e.g. from
+  overlapping holding periods) understate the Sharpe-ratio standard error.
+- DSR and the haircut need an honest count of trials; the library cannot know
+  how many were run.
+- The perturbation test multiplies every numeric column, including columns
+  where scaling is meaningless (dummy variables, IDs). Users should pass only
+  the market data the pipeline reads.
+
+## References
+
+- Bailey, D. H. and Lopez de Prado, M. (2012). The Sharpe Ratio Efficient
+  Frontier. *Journal of Risk* 15(2).
+- Bailey, D. H. and Lopez de Prado, M. (2014). The Deflated Sharpe Ratio:
+  Correcting for Selection Bias, Backtest Overfitting and Non-Normality.
+  *Journal of Portfolio Management* 40(5).
+- Bailey, D. H., Borwein, J., Lopez de Prado, M. and Zhu, Q. J. (2017). The
+  Probability of Backtest Overfitting. *Journal of Computational Finance* 20(4).
+- Benjamini, Y. and Yekutieli, D. (2001). The Control of the False Discovery
+  Rate in Multiple Testing under Dependency. *Annals of Statistics* 29(4).
+- Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio
+  Management* 42(1).
+- Lo, A. W. (2002). The Statistics of Sharpe Ratios. *Financial Analysts
+  Journal* 58(4).
+- Lopez de Prado, M. (2019). A Data Science Solution to the Multiple-Testing
+  Crisis in Financial Research. *Journal of Financial Data Science* 1(1).
+- Mertens, E. (2002). Comments on Variance of the IID Estimator in Lo (2002).
+  Working paper, University of Basel.
