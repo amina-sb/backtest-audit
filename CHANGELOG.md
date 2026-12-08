@@ -21,3 +21,6 @@ All notable changes to this project are documented here. The format follows
 - `backtest_audit.haircut`: Harvey & Liu multiple-testing Sharpe-ratio haircuts with
   Bonferroni, Sidak, Holm, Benjamini-Hochberg and Benjamini-Hochberg-Yekutieli
   p-value adjustments, including accounting for tests whose results are missing.
+- `audit_overfitting()`: one graded audit (pass / warn / fail) combining DSR, PBO,
+  multiple-testing haircut and minimum track record length, with configurable
+  `Thresholds`, a text `summary()` and JSON-friendly `to_dict()`.

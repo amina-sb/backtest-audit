@@ -5,7 +5,10 @@
 
 Status legend: `[x]` done, `[ ]` planned.
 
-## Stage A - Overfitting auditor
+**Next up:** Stage B - `backtest_audit.leakage` with the shift test and the
+future-perturbation test for user-supplied signal functions.
+
+## Stage A - Overfitting auditor (done)
 
 Given the returns of every strategy variant that was tried:
 
@@ -17,7 +20,7 @@ Given the returns of every strategy variant that was tried:
 - [x] Probability of backtest overfitting via CSCV (PBO) - Bailey, Borwein,
       Lopez de Prado & Zhu (2017)
 - [x] Multiple-testing Sharpe haircuts (Bonferroni, Sidak, Holm, BH, BHY) - Harvey & Liu (2015)
-- [ ] `audit_overfitting()` one-call summary of the above
+- [x] `audit_overfitting()` one-call graded summary of the above
 
 ## Stage B - Look-ahead / leakage checks
 

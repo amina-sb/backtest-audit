@@ -9,7 +9,8 @@ for this problem into a small, tested Python library:
 
 - **Overfitting** - how likely is it that the selected strategy is a fluke of
   the search? (deflated Sharpe ratio, probability of backtest overfitting,
-  minimum track record length, multiple-testing haircuts)
+  minimum track record length, multiple-testing haircuts, and a one-call
+  graded audit)
 - **Look-ahead leakage** - does the signal secretly use information from the
   future? *(planned)*
 - **Cost sensitivity** - does the edge survive realistic trading costs?
@@ -65,6 +66,39 @@ track record needed for 95% confidence: 395 days
 Taken alone, the winner looks significant (PSR 0.996). Once the 100 attempts
 are accounted for, the deflated Sharpe ratio is a coin flip - exactly what you
 expect from the best of 100 noise strategies.
+
+### One-call audit
+
+`audit_overfitting` runs every check above on the full matrix of trials and
+grades the selected configuration (`pass` / `warn` / `fail`, thresholds
+configurable via `Thresholds`):
+
+```python
+import numpy as np
+from backtest_audit import audit_overfitting
+
+rng = np.random.default_rng(1)
+trials = rng.normal(0.0, 0.01, size=(2_000, 50))  # 8 years, 50 configurations
+trials[:, 3] += 0.0015                            # configuration 3 has a real edge
+
+audit = audit_overfitting(trials, periods_per_year=252)
+print(audit.summary())
+```
+
+```text
+Overfitting audit: PASS
+  selected configuration : 3 of 50
+  observations           : 2000
+  Sharpe (annualised)    : 2.47
+  PSR vs 0               : 1.000
+  [PASS] deflated_sharpe_ratio: P(true SR > 0.0743, the expected best of 50 unskilled trials) = 1.000
+  [PASS] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 0.0% of 12870 CSCV splits
+  [PASS] multiple_testing_haircut: BHY-adjusted p-value 0.0000; haircut SR 2.18 vs 2.47 annualised
+  [PASS] min_track_record_length: 2000 observations vs minimum track record of 115
+```
+
+Run the same call on the pure-noise matrix from the first example and the
+grade is `FAIL`. `audit.to_dict()` returns a JSON-friendly version.
 
 ### Probability of backtest overfitting
 
@@ -143,6 +177,7 @@ tests it carries no evidence of skill; the real strategy keeps most of its Sharp
 | `deflated_sharpe_ratio(sr, T, n_trials=N, sharpe_variance=var)` | PSR against the expected maximum - DSR |
 | `deflated_sharpe_ratio_from_trials(returns_matrix)` | DSR straight from a `(T, N)` matrix of trial returns |
 | `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
+| `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 

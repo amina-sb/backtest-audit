@@ -8,6 +8,8 @@ The package is organised by audit stage:
   deflated Sharpe ratio, minimum track record length.
 * :mod:`backtest_audit.pbo` - probability of backtest overfitting (CSCV).
 * :mod:`backtest_audit.haircut` - multiple-testing Sharpe-ratio haircuts.
+* :mod:`backtest_audit.overfitting` - :func:`audit_overfitting`, one graded
+  audit combining all of the above.
 """
 
 from backtest_audit.haircut import (
@@ -15,6 +17,12 @@ from backtest_audit.haircut import (
     adjust_pvalues,
     haircut_sharpe_ratios,
     sharpe_pvalues,
+)
+from backtest_audit.overfitting import (
+    Check,
+    OverfittingAudit,
+    Thresholds,
+    audit_overfitting,
 )
 from backtest_audit.pbo import PBOResult, probability_of_backtest_overfitting
 from backtest_audit.sharpe import (
@@ -37,13 +45,17 @@ from backtest_audit.stats import (
 __version__ = "0.1.0.dev0"
 
 __all__ = [
+    "Check",
     "DeflatedSharpeResult",
     "HaircutResult",
+    "OverfittingAudit",
     "PBOResult",
     "ReturnMoments",
+    "Thresholds",
     "__version__",
     "adjust_pvalues",
     "annualize_sharpe",
+    "audit_overfitting",
     "deannualize_sharpe",
     "deflated_sharpe_ratio",
     "deflated_sharpe_ratio_from_trials",
