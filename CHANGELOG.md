@@ -33,3 +33,9 @@ All notable changes to this project are documented here. The format follows
 - `backtest_audit.survivorship.survivorship_hints`: entries, exits, gaps and universe
   size over time for a `(T, N)` asset panel, warning when a long history with many
   assets never loses a member.
+- `backtest_audit.costs.turnover`: traded fraction of capital per bar from position
+  weights (both legs of a rebalance, entry from cash).
+- `cost_sensitivity`: net Sharpe ratio and mean return across one-way costs in bps,
+  computed exactly from the moments of gross P&L and turnover, with break-even cost,
+  annual turnover, holding period and `CostSensitivity.at()` for any cost.
+- `docs/design.md`: formulas, design decisions and known limitations of every check.

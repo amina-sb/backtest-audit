@@ -5,8 +5,8 @@
 
 Status legend: `[x]` done, `[ ]` planned.
 
-**Next up:** Stage C - `backtest_audit.costs`: turnover from positions, Sharpe
-vs per-trade cost and break-even cost, slippage models.
+**Next up:** Stage C - slippage models (spread-proportional, square-root market
+impact) and a capacity curve (net Sharpe ratio vs capital).
 
 ## Stage A - Overfitting auditor (done)
 
@@ -33,9 +33,11 @@ Given the returns of every strategy variant that was tried:
 
 ## Stage C - Transaction-cost & slippage sensitivity
 
-- [ ] Turnover estimation from positions
-- [ ] Sharpe / return as a function of per-trade cost (bps) and break-even cost
+- [x] Turnover estimation from positions (`turnover`)
+- [x] Sharpe / return as a function of per-trade cost (bps) and break-even cost
+      (`cost_sensitivity`)
 - [ ] Slippage models (fixed bps, spread-proportional, volume-participation)
+- [ ] Capacity: net Sharpe ratio as a function of capital under market impact
 
 ## Stage D - Report card + CLI
 
@@ -49,3 +51,5 @@ Given the returns of every strategy variant that was tried:
 - Combinatorial purged cross-validation (CPCV) helper
 - Bootstrap confidence intervals for Sharpe under autocorrelation
 - pandas accessor (`df.audit.pbo()`)
+- Autocorrelation-adjusted Sharpe t-statistics for the haircut (Harvey & Liu)
+- Effective number of trials from clustering the trial correlation matrix
