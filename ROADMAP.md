@@ -5,8 +5,8 @@
 
 Status legend: `[x]` done, `[ ]` planned.
 
-**Next up:** Stage B - survivorship hints in `backtest_audit.leakage`, then
-stage C (transaction-cost sensitivity).
+**Next up:** Stage C - `backtest_audit.costs`: turnover from positions, Sharpe
+vs per-trade cost and break-even cost, slippage models.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -22,13 +22,14 @@ Given the returns of every strategy variant that was tried:
 - [x] Multiple-testing Sharpe haircuts (Bonferroni, Sidak, Holm, BH, BHY) - Harvey & Liu (2015)
 - [x] `audit_overfitting()` one-call graded summary of the above
 
-## Stage B - Look-ahead / leakage checks
+## Stage B - Look-ahead / leakage checks (done)
 
 - [x] Shift test: re-time the signal with extra execution delay and flag edges
       that collapse after one bar (`signal_delay_profile`)
 - [x] Future-perturbation test: perturb data after time t and check that signals
       at time <= t do not change (`future_perturbation_test`)
-- [ ] Survivorship hints (universe that never shrinks, no delisted assets)
+- [x] Survivorship hints (universe that never shrinks, no delisted assets) -
+      `survivorship_hints`
 
 ## Stage C - Transaction-cost & slippage sensitivity
 

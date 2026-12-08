@@ -9,6 +9,7 @@ The package is organised by audit stage:
 * :mod:`backtest_audit.pbo` - probability of backtest overfitting (CSCV).
 * :mod:`backtest_audit.haircut` - multiple-testing Sharpe-ratio haircuts.
 * :mod:`backtest_audit.leakage` - look-ahead detection for signal pipelines.
+* :mod:`backtest_audit.survivorship` - survivorship-bias hints for asset universes.
 * :mod:`backtest_audit.overfitting` - :func:`audit_overfitting`, one graded
   audit combining all of the above.
 """
@@ -49,6 +50,11 @@ from backtest_audit.stats import (
     return_moments,
     sharpe_ratio,
 )
+from backtest_audit.survivorship import (
+    SurvivorshipReport,
+    UniverseHint,
+    survivorship_hints,
+)
 
 __version__ = "0.1.0.dev0"
 
@@ -62,7 +68,9 @@ __all__ = [
     "PBOResult",
     "PerturbationResult",
     "ReturnMoments",
+    "SurvivorshipReport",
     "Thresholds",
+    "UniverseHint",
     "__version__",
     "adjust_pvalues",
     "annualize_sharpe",
@@ -81,4 +89,5 @@ __all__ = [
     "sharpe_ratio",
     "sharpe_standard_error",
     "signal_delay_profile",
+    "survivorship_hints",
 ]

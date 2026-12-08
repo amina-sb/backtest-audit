@@ -30,3 +30,6 @@ All notable changes to this project are documented here. The format follows
 - `signal_delay_profile`: Sharpe ratio of a finished signal re-timed with -1 to
   `max_delay` bars of execution delay (single or multi-asset), with warnings for
   implausible Sharpe ratios and edges that collapse after one extra bar.
+- `backtest_audit.survivorship.survivorship_hints`: entries, exits, gaps and universe
+  size over time for a `(T, N)` asset panel, warning when a long history with many
+  assets never loses a member.

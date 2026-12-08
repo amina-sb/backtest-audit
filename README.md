@@ -12,7 +12,8 @@ for this problem into a small, tested Python library:
   minimum track record length, multiple-testing haircuts, and a one-call
   graded audit)
 - **Look-ahead leakage** - does the signal secretly use information from the
-  future? (black-box future-perturbation test, signal-delay profile)
+  future, or come from a survivor-only universe? (future-perturbation test,
+  signal-delay profile, survivorship hints)
 - **Cost sensitivity** - does the edge survive realistic trading costs?
   *(planned)*
 - **Report card + CLI** - one command, one HTML/Markdown verdict. *(planned)*
@@ -233,6 +234,28 @@ Delay `0` is the standard timing (decide at the close of bar `t`, earn bar
 look-ahead. The warnings are heuristics that say "check the timing" - use
 `future_perturbation_test` for proof.
 
+### Survivorship hints
+
+A universe built from today's index members silently drops every company that
+was delisted or removed. `survivorship_hints` looks for the fingerprints in a
+`(T, N)` price panel where NaN means "not in the universe":
+
+```python
+import numpy as np
+from backtest_audit import survivorship_hints
+
+rng = np.random.default_rng(0)
+prices = 50 * np.exp(np.cumsum(rng.normal(0.0003, 0.02, size=(1_260, 40)), axis=0))
+prices[:300, :8] = np.nan  # 8 stocks added along the way, none ever removed
+
+print(survivorship_hints(prices).summary())
+```
+
+```text
+Universe: 40 assets over 1260 periods (5.0 years); 8 entered, 0 exited, 0 with gaps.
+  [WARN] 8 assets join the universe but none of the 40 ever leaves over 5.0 years - typical of a universe back-filled from current constituents. Include delisted and removed assets.
+```
+
 ## Conventions
 
 - Sharpe ratios are **per period and not annualised** (daily returns give a
@@ -257,6 +280,7 @@ look-ahead. The warnings are heuristics that say "check the timing" - use
 | `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
+| `survivorship_hints(panel, periods_per_year=252)` | Universe entries/exits, gaps and survivorship-bias warnings |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 
