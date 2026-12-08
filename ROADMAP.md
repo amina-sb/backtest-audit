@@ -16,7 +16,7 @@ Given the returns of every strategy variant that was tried:
       Bailey & Lopez de Prado (2014)
 - [x] Probability of backtest overfitting via CSCV (PBO) - Bailey, Borwein,
       Lopez de Prado & Zhu (2017)
-- [ ] Multiple-testing Sharpe haircuts (Bonferroni, Holm, BHY) - Harvey & Liu (2015)
+- [x] Multiple-testing Sharpe haircuts (Bonferroni, Sidak, Holm, BH, BHY) - Harvey & Liu (2015)
 - [ ] `audit_overfitting()` one-call summary of the above
 
 ## Stage B - Look-ahead / leakage checks

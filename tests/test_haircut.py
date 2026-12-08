@@ -1,0 +1,128 @@
+import math
+
+import numpy as np
+import pytest
+from scipy.stats import norm
+
+from backtest_audit.haircut import adjust_pvalues, haircut_sharpe_ratios, sharpe_pvalues
+
+P = np.array([0.01, 0.04, 0.03, 0.005])
+
+
+def test_sharpe_pvalues_two_and_one_sided():
+    p2 = sharpe_pvalues([0.1, -0.1], 400)
+    assert p2[0] == pytest.approx(2 * norm.sf(2.0))
+    assert p2[0] == pytest.approx(p2[1])
+    p1 = sharpe_pvalues([0.1, -0.1], 400, two_sided=False)
+    assert p1[0] == pytest.approx(norm.sf(2.0))
+    assert p1[1] == pytest.approx(norm.cdf(2.0))
+
+
+def test_bonferroni_and_sidak_by_hand():
+    np.testing.assert_allclose(adjust_pvalues(P, "bonferroni"), [0.04, 0.16, 0.12, 0.02])
+    np.testing.assert_allclose(adjust_pvalues(P, "sidak"), 1 - (1 - P) ** 4)
+
+
+def test_holm_by_hand():
+    # sorted: .005 .01 .03 .04 -> 4*.005, 3*.01, 2*.03, max(1*.04, prev)
+    np.testing.assert_allclose(adjust_pvalues(P, "holm"), [0.03, 0.06, 0.06, 0.02])
+
+
+def test_bh_and_bhy_by_hand():
+    bh = np.array([0.02, 0.04, 0.04, 0.02])
+    np.testing.assert_allclose(adjust_pvalues(P, "bh"), bh)
+    c4 = 1 + 1 / 2 + 1 / 3 + 1 / 4
+    np.testing.assert_allclose(adjust_pvalues(P, "bhy"), bh * c4)
+
+
+def test_method_strictness_ordering():
+    rng = np.random.default_rng(0)
+    p = rng.uniform(0, 0.2, size=50)
+    bonf, holm = adjust_pvalues(p, "bonferroni"), adjust_pvalues(p, "holm")
+    sidak, bh = adjust_pvalues(p, "sidak"), adjust_pvalues(p, "bh")
+    bhy = adjust_pvalues(p, "bhy")
+    assert np.all(holm <= bonf + 1e-15)
+    assert np.all(sidak <= bonf + 1e-15)
+    assert np.all(bh <= bhy + 1e-15)
+    for adj in (bonf, holm, sidak, bh, bhy):
+        assert np.all(adj >= p - 1e-15)
+        assert np.all(adj <= 1.0)
+
+
+@pytest.mark.parametrize("method", ["bonferroni", "sidak", "holm", "bh", "bhy"])
+def test_single_test_needs_no_adjustment(method):
+    np.testing.assert_allclose(adjust_pvalues([0.03], method), [0.03])
+    res = haircut_sharpe_ratios([0.08], 500, method=method)
+    assert res.haircut_sharpe[0] == pytest.approx(0.08)
+    assert res.haircut[0] == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("method", ["holm", "bh", "bhy"])
+def test_n_tests_pads_with_uninformative_tests(method):
+    p = np.array([0.001, 0.02, 0.2])
+    padded = adjust_pvalues(np.concatenate([p, np.ones(7)]), method)[:3]
+    np.testing.assert_allclose(adjust_pvalues(p, method, n_tests=10), padded)
+
+
+def test_bonferroni_haircut_closed_form():
+    sr, t, m = 0.12, 1_000, 20
+    res = haircut_sharpe_ratios([sr], t, method="bonferroni", n_tests=m)
+    p = 2 * norm.sf(sr * math.sqrt(t))
+    expected = norm.isf(min(m * p, 1.0) / 2) / math.sqrt(t)
+    assert res.haircut_sharpe[0] == pytest.approx(expected)
+    assert 0 < res.haircut[0] < 1
+
+
+def test_haircut_grows_with_number_of_tests():
+    cuts = [
+        haircut_sharpe_ratios([0.1], 1_000, method="bonferroni", n_tests=m).haircut[0]
+        for m in (1, 10, 100, 1_000)
+    ]
+    assert cuts == sorted(cuts)
+    assert cuts[0] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_weak_sharpe_is_cut_to_zero_and_signs_are_kept():
+    res = haircut_sharpe_ratios([0.02, -0.15, 0.15], 500, method="bhy", n_tests=100)
+    assert res.haircut_sharpe[0] == pytest.approx(0.0, abs=1e-12)  # adjusted p hits 1
+    assert res.haircut_sharpe[1] < 0
+    assert res.haircut_sharpe[1] == pytest.approx(-res.haircut_sharpe[2])
+    assert np.all(np.abs(res.haircut_sharpe) <= np.abs(res.sharpe))
+
+
+def test_one_sided_negative_sharpe_haircut_is_zero():
+    res = haircut_sharpe_ratios([-0.1, 0.1], 400, method="holm", two_sided=False)
+    assert res.haircut_sharpe[0] == 0.0
+    assert 0 < res.haircut_sharpe[1] < 0.1
+
+
+def test_haircut_end_to_end_on_trial_matrix():
+    rng = np.random.default_rng(9)
+    trials = rng.normal(0, 0.01, size=(1_260, 100))
+    trials[:, 0] += 0.0015  # one genuine strategy (daily SR ~ 0.15)
+    sharpes = trials.mean(0) / trials.std(0, ddof=1)
+    res = haircut_sharpe_ratios(sharpes, trials.shape[0], method="bhy")
+    survivors = np.flatnonzero(res.adjusted_p_value < 0.05)
+    assert survivors.tolist() == [0]
+    assert res.haircut[0] < 0.5
+
+
+@pytest.mark.parametrize(
+    "kwargs,match",
+    [
+        ({"pvalues": [0.1, 1.2]}, r"\[0, 1\]"),
+        ({"pvalues": []}, "non-empty"),
+        ({"pvalues": [0.1], "method": "fdr"}, "unknown method"),
+        ({"pvalues": [0.1, 0.2], "n_tests": 1}, "cannot be smaller"),
+    ],
+)
+def test_adjust_validation(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        adjust_pvalues(**kwargs)
+
+
+def test_sharpe_pvalue_validation():
+    with pytest.raises(ValueError):
+        sharpe_pvalues([0.1], 1)
+    with pytest.raises(ValueError):
+        sharpe_pvalues([np.nan], 100)

@@ -93,6 +93,35 @@ noise only : PBO=0.59 over 12870 splits
 with edge  : PBO=0.00, column 3 picked in 100% of splits
 ```
 
+### Multiple-testing haircuts
+
+Harvey & Liu's haircut turns each Sharpe ratio into a p-value, adjusts it for
+the number of strategies tested, and maps it back to a Sharpe ratio:
+
+```python
+import numpy as np
+from backtest_audit import haircut_sharpe_ratios
+
+rng = np.random.default_rng(9)
+trials = rng.normal(0.0, 0.01, size=(1_260, 100))  # 5 years, 100 strategies
+trials[:, 0] += 0.0015                             # only strategy 0 is real
+sharpes = trials.mean(0) / trials.std(0, ddof=1)
+
+res = haircut_sharpe_ratios(sharpes, n_obs=1_260, method="bhy")
+for i in np.argsort(-sharpes)[:3]:
+    print(f"strategy {i:>2}: SR={sharpes[i]:.3f} -> haircut SR={res.haircut_sharpe[i]:.3f} "
+          f"(adj. p={res.adjusted_p_value[i]:.3f})")
+```
+
+```text
+strategy  0: SR=0.165 -> haircut SR=0.133 (adj. p=0.000)
+strategy 42: SR=0.078 -> haircut SR=0.000 (adj. p=1.000)
+strategy 67: SR=0.075 -> haircut SR=0.000 (adj. p=1.000)
+```
+
+The runner-up has a single-test p-value below 1%, yet after accounting for 100
+tests it carries no evidence of skill; the real strategy keeps most of its Sharpe ratio.
+
 ## Conventions
 
 - Sharpe ratios are **per period and not annualised** (daily returns give a
@@ -114,6 +143,8 @@ with edge  : PBO=0.00, column 3 picked in 100% of splits
 | `deflated_sharpe_ratio(sr, T, n_trials=N, sharpe_variance=var)` | PSR against the expected maximum - DSR |
 | `deflated_sharpe_ratio_from_trials(returns_matrix)` | DSR straight from a `(T, N)` matrix of trial returns |
 | `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
+| `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
+| `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 
 ## References
 
@@ -125,6 +156,9 @@ with edge  : PBO=0.00, column 3 picked in 100% of splits
   Management* 40(5).
 - Bailey, D. H., Borwein, J., Lopez de Prado, M. and Zhu, Q. J. (2017). The
   Probability of Backtest Overfitting. *Journal of Computational Finance* 20(4).
+- Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio Management* 42(1).
+- Benjamini, Y. and Yekutieli, D. (2001). The Control of the False Discovery Rate in
+  Multiple Testing under Dependency. *Annals of Statistics* 29(4).
 
 ## Development
 

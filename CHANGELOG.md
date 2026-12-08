@@ -18,3 +18,6 @@ All notable changes to this project are documented here. The format follows
 - `backtest_audit.pbo`: probability of backtest overfitting via combinatorially
   symmetric cross-validation, with a vectorised Sharpe-ratio path, custom metrics,
   per-split logits, OOS loss probability and IS-to-OOS degradation fit.
+- `backtest_audit.haircut`: Harvey & Liu multiple-testing Sharpe-ratio haircuts with
+  Bonferroni, Sidak, Holm, Benjamini-Hochberg and Benjamini-Hochberg-Yekutieli
+  p-value adjustments, including accounting for tests whose results are missing.
