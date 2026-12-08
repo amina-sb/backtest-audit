@@ -15,7 +15,7 @@ for this problem into a small, tested Python library:
   future, or come from a survivor-only universe? (future-perturbation test,
   signal-delay profile, survivorship hints)
 - **Cost sensitivity** - does the edge survive realistic trading costs?
-  *(planned)*
+  (turnover, Sharpe ratio as a function of cost, break-even cost)
 - **Report card + CLI** - one command, one HTML/Markdown verdict. *(planned)*
 
 > Status: early development. See [ROADMAP.md](ROADMAP.md) for what is done
@@ -256,12 +256,52 @@ Universe: 40 assets over 1260 periods (5.0 years); 8 entered, 0 exited, 0 with g
   [WARN] 8 assets join the universe but none of the 40 ever leaves over 5.0 years - typical of a universe back-filled from current constituents. Include delisted and removed assets.
 ```
 
+### Cost sensitivity
+
+A gross Sharpe ratio says nothing about whether the strategy can pay for its
+trading. `cost_sensitivity` takes the positions and asset returns and reports
+the net Sharpe ratio across a grid of one-way costs (basis points of traded
+notional), the turnover, the holding period and the break-even cost:
+
+```python
+import numpy as np
+from backtest_audit import cost_sensitivity
+
+# Returns with mild autocorrelation, traded on the sign of the last bar
+rng = np.random.default_rng(3)
+eps = rng.normal(0.0, 0.01, size=3_000)
+returns = np.empty_like(eps)
+returns[0] = eps[0]
+for t in range(1, returns.size):
+    returns[t] = 0.1 * returns[t - 1] + eps[t]
+positions = np.sign(returns)  # decided at the close of t, earns t + 1
+
+res = cost_sensitivity(positions, returns, costs_bps=[0, 2, 5, 10, 20])
+print(res.summary())
+```
+
+```text
+Cost sensitivity over 2999 periods: annual turnover 232.7x, holding period 2.2 bars, break-even cost 10.6 bps one-way.
+  cost (bps)  Sharpe (ann.)  mean return (ann.)
+         0.0           1.54              24.58%
+         2.0           1.25              19.92%
+         5.0           0.81              12.94%
+        10.0           0.08               1.31%
+        20.0          -1.35             -21.96%
+```
+
+A gross Sharpe ratio of 1.5 looks attractive, but the strategy turns over its
+capital more than 200 times a year and is gone at about 10 bps per trade.
+`res.at(cost_bps)` gives the exact net Sharpe ratio at any other cost.
+
 ## Conventions
 
 - Sharpe ratios are **per period and not annualised** (daily returns give a
   daily Sharpe ratio). The inference formulas are stated in these units; use
   `annualize_sharpe` only for display.
 - Kurtosis is **non-excess** (Pearson): a normal distribution has kurtosis 3.
+- Positions decided at the close of bar `t` earn the return of bar `t + 1`.
+  Costs are one-way, in basis points of traded notional.
 
 ## API overview
 
@@ -281,6 +321,8 @@ Universe: 40 assets over 1260 periods (5.0 years); 8 entered, 0 exited, 0 with g
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
 | `survivorship_hints(panel, periods_per_year=252)` | Universe entries/exits, gaps and survivorship-bias warnings |
+| `turnover(positions, initial=0.0)` | Traded fraction of capital per bar |
+| `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 

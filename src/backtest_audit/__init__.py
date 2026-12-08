@@ -10,10 +10,12 @@ The package is organised by audit stage:
 * :mod:`backtest_audit.haircut` - multiple-testing Sharpe-ratio haircuts.
 * :mod:`backtest_audit.leakage` - look-ahead detection for signal pipelines.
 * :mod:`backtest_audit.survivorship` - survivorship-bias hints for asset universes.
+* :mod:`backtest_audit.costs` - turnover and transaction-cost sensitivity.
 * :mod:`backtest_audit.overfitting` - :func:`audit_overfitting`, one graded
   audit combining all of the above.
 """
 
+from backtest_audit.costs import CostSensitivity, cost_sensitivity, turnover
 from backtest_audit.haircut import (
     HaircutResult,
     adjust_pvalues,
@@ -60,6 +62,7 @@ __version__ = "0.1.0.dev0"
 
 __all__ = [
     "Check",
+    "CostSensitivity",
     "DeflatedSharpeResult",
     "DelayProfile",
     "HaircutResult",
@@ -75,6 +78,7 @@ __all__ = [
     "adjust_pvalues",
     "annualize_sharpe",
     "audit_overfitting",
+    "cost_sensitivity",
     "deannualize_sharpe",
     "deflated_sharpe_ratio",
     "deflated_sharpe_ratio_from_trials",
@@ -90,4 +94,5 @@ __all__ = [
     "sharpe_standard_error",
     "signal_delay_profile",
     "survivorship_hints",
+    "turnover",
 ]
