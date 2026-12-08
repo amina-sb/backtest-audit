@@ -24,3 +24,6 @@ All notable changes to this project are documented here. The format follows
 - `audit_overfitting()`: one graded audit (pass / warn / fail) combining DSR, PBO,
   multiple-testing haircut and minimum track record length, with configurable
   `Thresholds`, a text `summary()` and JSON-friendly `to_dict()`.
+- `backtest_audit.leakage.future_perturbation_test`: black-box look-ahead detection
+  for signal pipelines (NumPy or pandas). Perturbs data after cut-offs in both
+  directions and reports the earliest affected row and the leak horizon.

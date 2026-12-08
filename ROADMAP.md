@@ -5,8 +5,8 @@
 
 Status legend: `[x]` done, `[ ]` planned.
 
-**Next up:** Stage B - `backtest_audit.leakage` with the shift test and the
-future-perturbation test for user-supplied signal functions.
+**Next up:** Stage B - signal-delay (shift) test and survivorship hints in
+`backtest_audit.leakage`.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -26,8 +26,8 @@ Given the returns of every strategy variant that was tried:
 
 - [ ] Shift test: re-run a signal function on lagged inputs and flag signals whose
       performance collapses (evidence of same-bar information)
-- [ ] Future-perturbation test: perturb data after time t and check that signals
-      at time <= t do not change
+- [x] Future-perturbation test: perturb data after time t and check that signals
+      at time <= t do not change (`future_perturbation_test`)
 - [ ] Survivorship hints (universe that never shrinks, no delisted assets)
 
 ## Stage C - Transaction-cost & slippage sensitivity

@@ -12,7 +12,7 @@ for this problem into a small, tested Python library:
   minimum track record length, multiple-testing haircuts, and a one-call
   graded audit)
 - **Look-ahead leakage** - does the signal secretly use information from the
-  future? *(planned)*
+  future? (black-box future-perturbation test; more checks in progress)
 - **Cost sensitivity** - does the edge survive realistic trading costs?
   *(planned)*
 - **Report card + CLI** - one command, one HTML/Markdown verdict. *(planned)*
@@ -156,6 +156,46 @@ strategy 67: SR=0.075 -> haircut SR=0.000 (adj. p=1.000)
 The runner-up has a single-test p-value below 1%, yet after accounting for 100
 tests it carries no evidence of skill; the real strategy keeps most of its Sharpe ratio.
 
+### Look-ahead detection
+
+`future_perturbation_test` treats your signal pipeline as a black box. It
+perturbs the data *after* a cut-off and checks that the signal *up to* the
+cut-off does not move - if it does, the pipeline reads the future. It works on
+NumPy arrays and pandas Series/DataFrames and catches `shift(-1)`, centred
+rolling windows, full-sample normalisation, `bfill` and similar bugs.
+
+```python
+import numpy as np
+from backtest_audit import future_perturbation_test
+
+rng = np.random.default_rng(0)
+prices = 100 * np.exp(np.cumsum(rng.normal(0.0003, 0.01, size=500)))
+
+def causal_zscore(p):
+    """z-score of the price against its trailing 50-day window."""
+    out = np.full(p.size, np.nan)
+    for t in range(49, p.size):
+        w = p[t - 49 : t + 1]
+        out[t] = (p[t] - w.mean()) / w.std()
+    return out
+
+def leaky_zscore(p):
+    """Same idea, but normalised with full-sample statistics."""
+    return (p - p.mean()) / p.std()
+
+print(future_perturbation_test(causal_zscore, prices).summary())
+print(future_perturbation_test(leaky_zscore, prices).summary())
+```
+
+```text
+No look-ahead detected: the signal up to each of 10 cut-offs was unchanged when later data was perturbed (2 perturbation(s) per cut-off).
+LOOK-AHEAD DETECTED at 10 of 10 cut-offs. Example: perturbing rows after 50 changed 51 signal value(s) at or before it, the earliest at row 0 (max change 2.34). Leak horizon: 499 row(s).
+```
+
+The leak horizon tells you how far ahead the pipeline looks: 1 row for a
+`shift(-1)`, about half the window for a centred rolling mean, and the whole
+sample for full-sample statistics.
+
 ## Conventions
 
 - Sharpe ratios are **per period and not annualised** (daily returns give a
@@ -178,6 +218,7 @@ tests it carries no evidence of skill; the real strategy keeps most of its Sharp
 | `deflated_sharpe_ratio_from_trials(returns_matrix)` | DSR straight from a `(T, N)` matrix of trial returns |
 | `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
 | `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL |
+| `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 
