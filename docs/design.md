@@ -244,7 +244,75 @@ fingerprints: a long, wide universe where assets join but none ever leave.
 either edge to tolerate ragged data) and warns only for histories of at least
 3 years with at least 20 assets, where zero exits is implausible.
 
-## 7. Known limitations (stages A and B)
+## 7. Transaction-cost sensitivity (`costs.py`)
+
+### Timing and units
+
+Positions `w[t]` are decided at the close of bar `t` and earn `r[t + 1]`, the
+same alignment as delay 0 in the signal-delay profile, so the two stages agree
+on what "the strategy" is. Turnover is `u[t] = sum_i |w[t, i] - w[t-1, i]|`,
+starting from cash; the cost of the trade made at `t` is charged to bar
+`t + 1`, the bar the new position is held over. The final liquidation is not
+charged: it is one trade in the whole history and would only add an edge
+effect.
+
+Costs are **one-way, in basis points of traded notional**. One-way is the unit
+traders quote (half-spread plus commission), and it composes correctly with a
+turnover that counts both legs of a rebalance. Round-trip quoting would
+silently halve or double every number depending on who reads it.
+
+### Exact Sharpe ratio at any cost
+
+With a linear cost `c` per unit traded, the net return is `n = g - c u`, where
+`g[t] = w[t-1] . r[t]` is the gross P&L and `u` the lagged turnover. Then
+
+```
+mean(n) = mean(g) - c mean(u)
+var(n)  = var(g) - 2c cov(g, u) + c^2 var(u)
+```
+
+so five sample moments give the Sharpe ratio at *every* cost exactly. The
+alternative - re-running the backtest once per cost level - is what most
+tools do; it is slower, and it only gives values on the grid. Here
+`CostSensitivity.at(c)` evaluates any cost, which the report card will use to
+look up the Sharpe ratio at a user's own cost estimate.
+
+The break-even cost follows directly: `mean(n) = 0` at
+
+```
+c* = mean(g) / mean(u)
+```
+
+i.e. the average gross P&L per unit of capital traded. It is clipped at 0 when
+the gross mean is not positive and is `inf` for a strategy that never trades.
+Break-even is defined on the mean, not the Sharpe ratio, because both cross
+zero at the same cost (the volatility is positive).
+
+The covariance term matters. When gross P&L and turnover are positively
+correlated (the strategy trades most in the bars where it earns most), costs
+also reduce the variance of net returns, so the Sharpe ratio falls more slowly
+than the mean; with negative correlation it falls faster. Subtracting an
+average cost from the mean return, a common shortcut, misses both effects.
+
+### Holding period
+
+`holding_period = 2 * mean gross exposure / mean turnover`. A position of size
+`G` held for `H` bars is bought and sold once, i.e. `2G` of turnover every `H`
+bars. This is the standard approximation; it is exact for regular rebalancing
+(tested) and an average for anything else.
+
+### Limitations
+
+- Costs are linear in traded notional. Market impact grows faster than
+  linearly with trade size (the square-root law), so the linear model is
+  optimistic for large capital; slippage models are the next step of this
+  stage.
+- Shorting costs, financing and funding spreads are not modelled.
+- Weights are assumed to be rebalanced exactly to target; drift of weights
+  between rebalances (from price moves) is ignored, which slightly
+  overstates or understates turnover for slowly rebalanced portfolios.
+
+## 8. Known limitations (all stages)
 
 - All inference assumes i.i.d. returns. Autocorrelated returns (e.g. from
   overlapping holding periods) understate the Sharpe-ratio standard error.
