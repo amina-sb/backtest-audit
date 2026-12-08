@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "backtest-audit"
+dynamic = ["version"]
+description = "Audit quantitative backtests for overfitting, look-ahead leakage and cost sensitivity."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "amina-sb" }]
+keywords = [
+    "backtest",
+    "quant",
+    "sharpe-ratio",
+    "overfitting",
+    "deflated-sharpe-ratio",
+    "pbo",
+    "finance",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Typing :: Typed",
+]
+dependencies = ["numpy>=1.23", "scipy>=1.9"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4", "pytest-cov>=4.1", "ruff>=0.4"]
+
+[project.urls]
+Homepage = "https://github.com/amina-sb/backtest-audit"
+Issues = "https://github.com/amina-sb/backtest-audit/issues"
+
+[tool.hatch.version]
+path = "src/backtest_audit/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/backtest_audit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "NPY"]

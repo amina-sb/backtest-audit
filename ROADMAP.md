@@ -1,0 +1,47 @@
+# Roadmap
+
+`backtest-audit` answers one question before capital is committed:
+*how much of this backtest should I believe?* The MVP is built in four stages.
+
+Status legend: `[x]` done, `[ ]` planned.
+
+## Stage A - Overfitting auditor
+
+Given the returns of every strategy variant that was tried:
+
+- [x] Project skeleton, CI, Sharpe-ratio / moment helpers (`backtest_audit.stats`)
+- [ ] Probabilistic Sharpe ratio (PSR) - Bailey & Lopez de Prado (2012)
+- [ ] Minimum track record length (MinTRL) - Bailey & Lopez de Prado (2012)
+- [ ] Expected maximum Sharpe ratio under the null + deflated Sharpe ratio (DSR) -
+      Bailey & Lopez de Prado (2014)
+- [ ] Probability of backtest overfitting via CSCV (PBO) - Bailey, Borwein,
+      Lopez de Prado & Zhu (2017)
+- [ ] Multiple-testing Sharpe haircuts (Bonferroni, Holm, BHY) - Harvey & Liu (2015)
+- [ ] `audit_overfitting()` one-call summary of the above
+
+## Stage B - Look-ahead / leakage checks
+
+- [ ] Shift test: re-run a signal function on lagged inputs and flag signals whose
+      performance collapses (evidence of same-bar information)
+- [ ] Future-perturbation test: perturb data after time t and check that signals
+      at time <= t do not change
+- [ ] Survivorship hints (universe that never shrinks, no delisted assets)
+
+## Stage C - Transaction-cost & slippage sensitivity
+
+- [ ] Turnover estimation from positions
+- [ ] Sharpe / return as a function of per-trade cost (bps) and break-even cost
+- [ ] Slippage models (fixed bps, spread-proportional, volume-participation)
+
+## Stage D - Report card + CLI
+
+- [ ] `AuditReport` aggregating stages A-C with pass/warn/fail grades
+- [ ] Markdown and self-contained HTML renderers
+- [ ] `backtest-audit` CLI reading CSV/Parquet returns
+- [ ] End-to-end example on bundled synthetic data in the README
+
+## Ideas (post-MVP)
+
+- Combinatorial purged cross-validation (CPCV) helper
+- Bootstrap confidence intervals for Sharpe under autocorrelation
+- pandas accessor (`df.audit.pbo()`)
