@@ -286,6 +286,10 @@ Universe: 40 assets over 1260 periods (5.0 years); 8 entered, 0 exited, 0 with g
 
 ## References
 
+The derivations, design decisions and known limitations behind each check are
+in [docs/design.md](docs/design.md).
+
+
 - Lo, A. W. (2002). The Statistics of Sharpe Ratios. *Financial Analysts Journal* 58(4).
 - Bailey, D. H. and Lopez de Prado, M. (2012). The Sharpe Ratio Efficient Frontier.
   *Journal of Risk* 15(2).
