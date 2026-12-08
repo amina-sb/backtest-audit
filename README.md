@@ -12,7 +12,7 @@ for this problem into a small, tested Python library:
   minimum track record length, multiple-testing haircuts, and a one-call
   graded audit)
 - **Look-ahead leakage** - does the signal secretly use information from the
-  future? (black-box future-perturbation test; more checks in progress)
+  future? (black-box future-perturbation test, signal-delay profile)
 - **Cost sensitivity** - does the edge survive realistic trading costs?
   *(planned)*
 - **Report card + CLI** - one command, one HTML/Markdown verdict. *(planned)*
@@ -196,6 +196,43 @@ The leak horizon tells you how far ahead the pipeline looks: 1 row for a
 `shift(-1)`, about half the window for a centred rolling mean, and the whole
 sample for full-sample statistics.
 
+If you only have the finished signal and returns, `signal_delay_profile`
+re-times the strategy with 0, 1, 2, ... bars of extra execution delay. Genuine
+edges decay gradually; an edge that only exists at one exact alignment is a
+red flag:
+
+```python
+import numpy as np
+from backtest_audit import signal_delay_profile
+
+rng = np.random.default_rng(1)
+returns = rng.normal(0.0, 0.01, size=2_000)
+# Bug: position at the close of bar t is the sign of bar t+1's return
+leaky_signal = np.append(np.sign(returns[1:]), 0.0)
+
+prof = signal_delay_profile(leaky_signal, returns)
+for d, sr in zip(prof.delays, prof.sharpe_annualized):
+    print(f"delay {d:+d}: annualised Sharpe {sr:6.2f}")
+print(*prof.warnings, sep="\n")
+```
+
+```text
+delay -1: annualised Sharpe  -0.21
+delay +0: annualised Sharpe  20.93
+delay +1: annualised Sharpe   0.07
+delay +2: annualised Sharpe   0.06
+delay +3: annualised Sharpe   0.34
+delay +4: annualised Sharpe   0.19
+delay +5: annualised Sharpe  -0.64
+annualised Sharpe 20.93 at the standard timing exceeds 4.0; verify signals use only data available before each trade
+edge collapses with one extra bar of delay (Sharpe 20.93 -> 0.07); typical of signals aligned with the return they predict
+```
+
+Delay `0` is the standard timing (decide at the close of bar `t`, earn bar
+`t + 1`); delay `-1` is the same-bar timing that is only possible with
+look-ahead. The warnings are heuristics that say "check the timing" - use
+`future_perturbation_test` for proof.
+
 ## Conventions
 
 - Sharpe ratios are **per period and not annualised** (daily returns give a
@@ -219,6 +256,7 @@ sample for full-sample statistics.
 | `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
 | `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
+| `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 

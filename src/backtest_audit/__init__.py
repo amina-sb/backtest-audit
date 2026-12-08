@@ -20,9 +20,11 @@ from backtest_audit.haircut import (
     sharpe_pvalues,
 )
 from backtest_audit.leakage import (
+    DelayProfile,
     LeakageViolation,
     PerturbationResult,
     future_perturbation_test,
+    signal_delay_profile,
 )
 from backtest_audit.overfitting import (
     Check,
@@ -53,6 +55,7 @@ __version__ = "0.1.0.dev0"
 __all__ = [
     "Check",
     "DeflatedSharpeResult",
+    "DelayProfile",
     "HaircutResult",
     "LeakageViolation",
     "OverfittingAudit",
@@ -77,4 +80,5 @@ __all__ = [
     "sharpe_pvalues",
     "sharpe_ratio",
     "sharpe_standard_error",
+    "signal_delay_profile",
 ]

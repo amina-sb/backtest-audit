@@ -10,6 +10,12 @@ strategy does not.
 pipeline as a black box: it changes the data *after* a cut-off time and
 verifies that the signal *up to* that time does not move. Any change is proof
 that the pipeline reads the future.
+
+:func:`signal_delay_profile` looks at the same problem from the results side:
+it re-times a finished signal against returns with 0, 1, 2, ... bars of extra
+execution delay. Real edges decay gradually; an edge that is implausibly large
+at the reported timing and vanishes after one extra bar usually means the
+signal and the returns are misaligned by one bar.
 """
 
 from __future__ import annotations
@@ -21,7 +27,13 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-__all__ = ["LeakageViolation", "PerturbationResult", "future_perturbation_test"]
+__all__ = [
+    "DelayProfile",
+    "LeakageViolation",
+    "PerturbationResult",
+    "future_perturbation_test",
+    "signal_delay_profile",
+]
 
 
 @dataclass(frozen=True)
@@ -260,4 +272,140 @@ def future_perturbation_test(
         cutoffs=tuple(cuts),
         n_trials_per_cutoff=n_trials,
         violations=tuple(violations),
+    )
+
+
+@dataclass(frozen=True)
+class DelayProfile:
+    """Strategy performance as a function of execution delay.
+
+    Attributes
+    ----------
+    delays:
+        Extra bars of delay, starting at ``-1``. Delay ``0`` is the standard
+        alignment (position chosen at the close of bar ``t`` earns the return
+        of bar ``t + 1``); delay ``-1`` is the *same-bar* alignment (earns the
+        return of bar ``t``), which is only achievable with look-ahead.
+    sharpe:
+        Per-period Sharpe ratio of the strategy at each delay.
+    sharpe_annualized:
+        The same, annualised with ``periods_per_year``.
+    t_stat:
+        ``sharpe * sqrt(n)`` at each delay, ``n`` = number of strategy returns.
+    warnings:
+        Human-readable reasons the timing looks suspicious (empty if none).
+    """
+
+    delays: NDArray[np.int64]
+    sharpe: NDArray[np.float64]
+    sharpe_annualized: NDArray[np.float64]
+    t_stat: NDArray[np.float64]
+    warnings: tuple[str, ...]
+
+    @property
+    def suspicious(self) -> bool:
+        """``True`` if any timing heuristic fired."""
+        return bool(self.warnings)
+
+    def at(self, delay: int) -> float:
+        """Annualised Sharpe ratio at a given delay."""
+        idx = np.flatnonzero(self.delays == delay)
+        if idx.size == 0:
+            raise KeyError(f"delay {delay} not in profile {self.delays.tolist()}")
+        return float(self.sharpe_annualized[idx[0]])
+
+
+def _strategy_returns(signal: NDArray, returns: NDArray, delay: int) -> NDArray[np.float64]:
+    """``sum_assets signal[t - 1 - delay] * returns[t]`` over valid ``t``."""
+    lag = 1 + delay
+    if lag == 0:
+        pnl = signal * returns
+    else:
+        pnl = signal[:-lag] * returns[lag:]
+    return pnl.reshape(pnl.shape[0], -1).sum(axis=1)
+
+
+def signal_delay_profile(
+    signal: Any,
+    returns: Any,
+    *,
+    max_delay: int = 5,
+    periods_per_year: float = 252.0,
+    max_plausible_sharpe: float = 4.0,
+    collapse_ratio: float = 0.25,
+    min_t_stat: float = 3.0,
+) -> DelayProfile:
+    """Sharpe ratio of a signal re-timed with increasing execution delay.
+
+    Parameters
+    ----------
+    signal:
+        Positions (or weights) decided at the end of each bar, shape ``(T,)``
+        or ``(T, N)`` for ``N`` assets. NaN means no position.
+    returns:
+        Per-bar asset returns aligned with ``signal`` (``returns[t]`` is the
+        return realised over bar ``t``), same shape.
+    max_delay:
+        Largest extra delay to evaluate.
+    periods_per_year:
+        Bars per year, for annualisation.
+    max_plausible_sharpe:
+        Annualised Sharpe ratio at delay 0 above which a warning is raised.
+    collapse_ratio, min_t_stat:
+        Warn when the delay-0 edge is significant (``t >= min_t_stat``) but
+        the delay-1 Sharpe ratio is below ``collapse_ratio`` times it.
+
+    Returns
+    -------
+    DelayProfile
+
+    Notes
+    -----
+    These are heuristics. Very short-horizon effects (e.g. intraday reversal)
+    can legitimately decay within a bar; the warnings mean "check the timing",
+    not "this is leakage". Use :func:`future_perturbation_test` for proof.
+    """
+    sig = np.nan_to_num(np.asarray(signal, dtype=np.float64), nan=0.0)
+    ret = np.asarray(returns, dtype=np.float64)
+    if sig.shape != ret.shape or sig.ndim not in (1, 2):
+        raise ValueError(
+            f"signal and returns must have the same 1-D or 2-D shape, got {sig.shape} "
+            f"and {ret.shape}"
+        )
+    if not np.all(np.isfinite(ret)):
+        raise ValueError("returns contains NaN or infinite values")
+    if max_delay < 1:
+        raise ValueError("max_delay must be at least 1")
+    if sig.shape[0] < max_delay + 10:
+        raise ValueError(f"need at least {max_delay + 10} bars for max_delay={max_delay}")
+
+    delays = np.arange(-1, max_delay + 1)
+    sharpe = np.empty(delays.size)
+    t_stat = np.empty(delays.size)
+    for i, d in enumerate(delays):
+        pnl = _strategy_returns(sig, ret, int(d))
+        sd = pnl.std(ddof=1)
+        sharpe[i] = pnl.mean() / sd if sd > 0 else 0.0
+        t_stat[i] = sharpe[i] * np.sqrt(pnl.size)
+    ann = sharpe * np.sqrt(periods_per_year)
+
+    warnings: list[str] = []
+    sr0, sr1, t0 = ann[1], ann[2], t_stat[1]
+    if sr0 > max_plausible_sharpe:
+        warnings.append(
+            f"annualised Sharpe {sr0:.2f} at the standard timing exceeds "
+            f"{max_plausible_sharpe:.1f}; verify signals use only data available "
+            f"before each trade"
+        )
+    if t0 >= min_t_stat and sr1 < collapse_ratio * sr0:
+        warnings.append(
+            f"edge collapses with one extra bar of delay (Sharpe {sr0:.2f} -> {sr1:.2f}); "
+            f"typical of signals aligned with the return they predict"
+        )
+    return DelayProfile(
+        delays=delays,
+        sharpe=sharpe,
+        sharpe_annualized=ann,
+        t_stat=t_stat,
+        warnings=tuple(warnings),
     )

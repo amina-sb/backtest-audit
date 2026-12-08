@@ -180,3 +180,91 @@ def test_seed_makes_results_reproducible(prices):
     a = future_perturbation_test(full_sample_z, prices, seed=42)
     b = future_perturbation_test(full_sample_z, prices, seed=42)
     assert a == b
+
+
+# ------------------------------------------------------- signal delay profile
+
+
+def _persistent_alpha(seed=0, t=2_000, n=None):
+    rng = np.random.default_rng(seed)
+    shape = (t,) if n is None else (t, n)
+    mu = np.zeros(shape)
+    for i in range(1, t):
+        mu[i] = 0.98 * mu[i - 1] + rng.normal(0, 0.0003, size=shape[1:])
+    returns = mu + rng.normal(0, 0.01, size=shape)
+    signal = np.sign(mu + rng.normal(0, 0.0005, size=shape))  # known at the close of t
+    return signal, returns
+
+
+def test_persistent_edge_decays_gradually_without_warnings():
+    from backtest_audit.leakage import signal_delay_profile
+
+    signal, returns = _persistent_alpha()
+    prof = signal_delay_profile(signal, returns)
+    assert prof.delays.tolist() == [-1, 0, 1, 2, 3, 4, 5]
+    assert not prof.suspicious
+    assert prof.at(0) > 1.0
+    assert prof.at(1) > 0.5 * prof.at(0)
+
+
+def test_signal_aligned_with_next_return_is_flagged():
+    from backtest_audit.leakage import signal_delay_profile
+
+    _, returns = _persistent_alpha(seed=1)
+    leaky = np.append(np.sign(returns[1:]), 0.0)  # position at t = sign(r[t+1])
+    prof = signal_delay_profile(leaky, returns)
+    assert prof.suspicious
+    assert len(prof.warnings) == 2
+    assert prof.at(0) > 10
+    assert abs(prof.at(1)) < 2
+
+
+def test_definition_of_delays():
+    from backtest_audit.leakage import signal_delay_profile
+
+    rng = np.random.default_rng(5)
+    sig, ret = rng.normal(size=200), rng.normal(size=200)
+    prof = signal_delay_profile(sig, ret, max_delay=2, periods_per_year=1)
+    for d, sr in zip(prof.delays, prof.sharpe, strict=True):
+        lag = 1 + d
+        pnl = sig * ret if lag == 0 else sig[:-lag] * ret[lag:]
+        assert sr == pytest.approx(pnl.mean() / pnl.std(ddof=1))
+        assert prof.at(int(d)) == pytest.approx(sr)
+    with pytest.raises(KeyError):
+        prof.at(7)
+
+
+def test_multi_asset_and_nan_positions():
+    from backtest_audit.leakage import signal_delay_profile
+
+    signal, returns = _persistent_alpha(seed=2, t=1_500, n=5)
+    signal[:30] = np.nan  # warm-up
+    prof = signal_delay_profile(signal, returns, max_delay=3, max_plausible_sharpe=10)
+    assert not prof.suspicious  # diversified, so strong, but no collapse with delay
+    assert np.all(np.isfinite(prof.sharpe))
+    assert prof.at(0) > 1.0
+
+
+def test_implausible_sharpe_threshold_is_configurable():
+    from backtest_audit.leakage import signal_delay_profile
+
+    signal, returns = _persistent_alpha(seed=3)
+    prof = signal_delay_profile(signal, returns, max_plausible_sharpe=0.5)
+    assert any("exceeds 0.5" in w for w in prof.warnings)
+
+
+@pytest.mark.parametrize(
+    "sig,ret,kwargs,match",
+    [
+        (np.ones(50), np.ones(40), {}, "same"),
+        (np.ones((50, 2, 2)), np.ones((50, 2, 2)), {}, "same"),
+        (np.ones(50), np.full(50, np.nan), {}, "NaN"),
+        (np.ones(50), np.ones(50), {"max_delay": 0}, "max_delay"),
+        (np.ones(12), np.ones(12), {}, "at least"),
+    ],
+)
+def test_delay_profile_validation(sig, ret, kwargs, match):
+    from backtest_audit.leakage import signal_delay_profile
+
+    with pytest.raises(ValueError, match=match):
+        signal_delay_profile(sig, ret, **kwargs)
