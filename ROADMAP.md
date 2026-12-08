@@ -10,9 +10,9 @@ Status legend: `[x]` done, `[ ]` planned.
 Given the returns of every strategy variant that was tried:
 
 - [x] Project skeleton, CI, Sharpe-ratio / moment helpers (`backtest_audit.stats`)
-- [ ] Probabilistic Sharpe ratio (PSR) - Bailey & Lopez de Prado (2012)
-- [ ] Minimum track record length (MinTRL) - Bailey & Lopez de Prado (2012)
-- [ ] Expected maximum Sharpe ratio under the null + deflated Sharpe ratio (DSR) -
+- [x] Probabilistic Sharpe ratio (PSR) - Bailey & Lopez de Prado (2012)
+- [x] Minimum track record length (MinTRL) - Bailey & Lopez de Prado (2012)
+- [x] Expected maximum Sharpe ratio under the null + deflated Sharpe ratio (DSR) -
       Bailey & Lopez de Prado (2014)
 - [ ] Probability of backtest overfitting via CSCV (PBO) - Bailey, Borwein,
       Lopez de Prado & Zhu (2017)
