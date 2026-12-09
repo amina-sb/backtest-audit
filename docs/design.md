@@ -304,15 +304,132 @@ bars. This is the standard approximation; it is exact for regular rebalancing
 ### Limitations
 
 - Costs are linear in traded notional. Market impact grows faster than
-  linearly with trade size (the square-root law), so the linear model is
-  optimistic for large capital; slippage models are the next step of this
-  stage.
+  linearly with trade size, so the linear model is optimistic for large
+  capital; section 8 adds size-dependent costs.
 - Shorting costs, financing and funding spreads are not modelled.
 - Weights are assumed to be rebalanced exactly to target; drift of weights
   between rebalances (from price moves) is ignored, which slightly
   overstates or understates turnover for slowly rebalanced portfolios.
 
-## 8. Known limitations (all stages)
+## 8. Market impact and capacity (`slippage.py`)
+
+### Cost model
+
+`SlippageModel` charges each rebalance, per unit of traded notional,
+
+```
+fixed + spread / 2 + Y * sigma * (K |dw| / V) ** beta
+```
+
+where `K` is capital, `|dw|` the change in an asset's weight, `V` the traded
+value in that asset over the bar and `sigma` its volatility over the bar. The
+first two terms are the linear costs of `cost_sensitivity` (commission and
+crossing half the quoted spread). The third is market impact.
+
+`beta = 0.5` is the square-root law. It is the most robust empirical regularity
+in market microstructure: Almgren et al. (2005) estimate an exponent of 0.6 on
+US equity metaorders, Toth et al. (2011) find 0.5 across assets, and Bouchaud
+et al. (2018) survey the evidence. The prefactor `Y` is of order one; the
+default 1 is at the conservative end. `beta = 1` (Kyle's linear impact) is
+allowed because it is the textbook alternative and is more punitive for large
+trades; exponents above 1 are rejected as unphysical.
+
+Scaling `sigma` and `V` to the bar matters: the law is stated for an order
+executed over a horizon, with volume and volatility over that same horizon.
+The model assumes each rebalance is executed within one bar. Per unit of
+capital, impact cost is `Y sigma |dw| ** (1 + beta) (K / V) ** beta`, so the
+cost of a strategy grows like `K ** beta` - capacity exists because of this
+term alone.
+
+Parameters can be scalars, per asset, per bar or a full panel, because volume
+and volatility vary through time and across a universe and a single number per
+asset hides the days the strategy trades into thin markets. Missing market data
+is accepted where nothing trades (a delisted asset, a pre-IPO bar) and is an
+error where something does: silently treating NaN volume as zero cost would be
+the worst possible default.
+
+### Exact Sharpe ratio at any capital
+
+Write the per-bar cost as `a[t] + s b[t]` with `s = K ** beta`, `a` the linear
+part and `b` the impact per unit of `s`. With `h = g - a` the P&L after linear
+costs, the net return `n = h - s b` has the same structure as in section 7:
+
+```
+mean(n) = mean(h) - s mean(b)
+var(n)  = var(h) - 2s cov(h, b) + s^2 var(b)
+```
+
+so `CapacityCurve` stores five moments and evaluates any capital exactly (the
+implementation reuses the moment class from `costs.py`). The break-even capital
+solves `mean(n) = 0`:
+
+```
+K_be = (mean(h) / mean(b)) ** (1 / beta)
+```
+
+and is `0` if the strategy loses money on linear costs alone, `inf` if there is
+no impact term.
+
+### Capacity at a target Sharpe ratio
+
+`capacity(theta)` finds the smallest `K` with net Sharpe ratio `theta`.
+Squaring `mean(n) = theta sd(n)` gives a quadratic in `s`:
+
+```
+(mean(h) - s mean(b))^2 = theta^2 (var(h) - 2s cov(h, b) + s^2 var(b))
+```
+
+Squaring admits roots where `mean(n)` has the wrong sign, so each positive root
+is checked against the unsquared Sharpe ratio before it is accepted. At
+`theta = 0` the quadratic has a double root that round-off can turn into a
+complex pair, so that case returns the break-even capital directly. If the
+Sharpe ratio at negligible size is already below the target the answer is `0`.
+
+The Sharpe ratio need not be monotone in capital - the covariance term can make
+the variance fall faster than the mean for a while - which is why the method
+returns the *smallest* crossing rather than bisecting on an assumed monotone
+curve. The tests check on 40 random strategies and three targets that the
+returned capital hits the target and that the Sharpe ratio stays above it on a
+grid of smaller capitals.
+
+### Which capacity?
+
+There is no single definition, so the curve reports three numbers:
+
+- **Break-even capital** - where the expected net return is zero. An upper
+  bound nobody should run at.
+- **P&L-maximising capital** - where expected dollar P&L
+  `K (mean(h) - K ** beta mean(b))` peaks. Setting the derivative to zero gives
+  `K_opt = K_be (1 + beta) ** (-1 / beta)`: 44% of break-even under the
+  square-root law, 50% under linear impact. Useful for a fund that cares about
+  total profit, not return on capital.
+- **Capacity at a target Sharpe ratio** - the number a portfolio manager
+  usually means ("how much can it run before it stops being worth it").
+
+### Alternatives considered
+
+- *Re-running the backtest at each capital* gives the same numbers on a grid at
+  `O(T N)` per point; the moment form gives every point after one pass.
+- *Optimal execution* (Almgren & Chriss 2001) would split large trades over
+  several bars and lower the cost. It changes the strategy, so it belongs in
+  the user's backtest, not the audit; the audit reports participation instead
+  so the user can see when one-bar execution is unrealistic.
+- *A transient-impact (propagator) model* where impact decays over time would
+  capture the extra cost of trading the same name on consecutive bars. It
+  needs a decay kernel that is hard to calibrate without trade data.
+
+### Limitations
+
+- Impact is temporary and independent across bars; permanent impact and
+  impact decay are not modelled.
+- Participation is reported, not enforced. Above about 10% of bar volume the
+  square-root law is an extrapolation and the true cost is likely higher.
+- Volume and volatility are exogenous: the model does not account for other
+  traders crowding the same signal.
+- `Y`, `sigma` and `V` are inputs. The capacity estimate is only as good as
+  their calibration; a sensitivity check over `Y` in [0.5, 1.5] is advisable.
+
+## 9. Known limitations (all stages)
 
 - All inference assumes i.i.d. returns. Autocorrelated returns (e.g. from
   overlapping holding periods) understate the Sharpe-ratio standard error.
@@ -324,6 +441,10 @@ bars. This is the standard approximation; it is exact for regular rebalancing
 
 ## References
 
+- Almgren, R. and Chriss, N. (2001). Optimal Execution of Portfolio
+  Transactions. *Journal of Risk* 3(2).
+- Almgren, R., Thum, C., Hauptmann, E. and Li, H. (2005). Direct Estimation of
+  Equity Market Impact. *Risk* 18(7).
 - Bailey, D. H. and Lopez de Prado, M. (2012). The Sharpe Ratio Efficient
   Frontier. *Journal of Risk* 15(2).
 - Bailey, D. H. and Lopez de Prado, M. (2014). The Deflated Sharpe Ratio:
@@ -333,11 +454,19 @@ bars. This is the standard approximation; it is exact for regular rebalancing
   Probability of Backtest Overfitting. *Journal of Computational Finance* 20(4).
 - Benjamini, Y. and Yekutieli, D. (2001). The Control of the False Discovery
   Rate in Multiple Testing under Dependency. *Annals of Statistics* 29(4).
+- Bouchaud, J.-P., Bonart, J., Donier, J. and Gould, M. (2018). *Trades,
+  Quotes and Prices: Financial Markets Under the Microscope*. Cambridge
+  University Press.
 - Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio
   Management* 42(1).
+- Kyle, A. S. (1985). Continuous Auctions and Insider Trading.
+  *Econometrica* 53(6).
 - Lo, A. W. (2002). The Statistics of Sharpe Ratios. *Financial Analysts
   Journal* 58(4).
 - Lopez de Prado, M. (2019). A Data Science Solution to the Multiple-Testing
   Crisis in Financial Research. *Journal of Financial Data Science* 1(1).
 - Mertens, E. (2002). Comments on Variance of the IID Estimator in Lo (2002).
   Working paper, University of Basel.
+- Toth, B., Lemperiere, Y., Deremble, C., de Lataillade, J., Kockelkoren, J.
+  and Bouchaud, J.-P. (2011). Anomalous Price Impact and the Critical Nature of
+  Liquidity in Financial Markets. *Physical Review X* 1(2).
