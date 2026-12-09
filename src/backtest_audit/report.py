@@ -38,6 +38,7 @@ from backtest_audit.overfitting import (
     Thresholds,
     audit_overfitting,
 )
+from backtest_audit.render import to_markdown
 from backtest_audit.slippage import CapacityCurve, SlippageModel, capacity_curve
 from backtest_audit.survivorship import SurvivorshipReport, survivorship_hints
 
@@ -131,6 +132,10 @@ class AuditReport:
                 lines.append(f"    [{c.grade.upper():4}] {c.name}: {c.detail}")
         return "\n".join(lines)
 
+    def to_markdown(self) -> str:
+        """GitHub-flavoured Markdown report (see :func:`backtest_audit.render.to_markdown`)."""
+        return to_markdown(self)
+
     def to_dict(self) -> dict[str, Any]:
         """JSON-friendly dictionary of grades and checks.
 
@@ -168,7 +173,7 @@ def _timing_section(profile: DelayProfile) -> Section:
             f"bar of delay"
         )
         checks = (Check("signal_delay", sr1, "pass", detail),)
-    return Section("timing", "Look-ahead: execution timing", checks)
+    return Section("timing", "Execution timing", checks)
 
 
 def _survivorship_section(rep: SurvivorshipReport) -> Section:
@@ -181,7 +186,7 @@ def _survivorship_section(rep: SurvivorshipReport) -> Section:
             f"{len(rep.exited)} exited"
         )
         checks = (Check("survivorship", float(len(rep.exited)), "pass", detail),)
-    return Section("survivorship", "Look-ahead: survivorship", checks)
+    return Section("survivorship", "Universe survivorship", checks)
 
 
 def _cost_section(res: CostSensitivity, cost_bps: float, th: ReportThresholds) -> Section:
