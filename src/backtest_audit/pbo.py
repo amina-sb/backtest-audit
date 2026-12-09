@@ -112,7 +112,9 @@ def _validate(trial_returns: ArrayLike, n_splits: int) -> NDArray[np.float64]:
     return m
 
 
-def _sharpe_from_sums(n: NDArray, s1: NDArray, s2: NDArray) -> NDArray[np.float64]:
+def _sharpe_from_sums(
+    n: NDArray[np.float64], s1: NDArray[np.float64], s2: NDArray[np.float64]
+) -> NDArray[np.float64]:
     """Sharpe ratio (ddof=1) from counts, sums and sums of squares."""
     mean = s1 / n
     var = (s2 - n * mean**2) / (n - 1)

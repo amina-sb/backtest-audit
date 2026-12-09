@@ -145,7 +145,9 @@ def _as_signal(value: Any, n_rows: int) -> NDArray[np.float64]:
     return sig
 
 
-def _compare(base: NDArray, pert: NDArray, rtol: float, atol: float) -> NDArray[np.bool_]:
+def _compare(
+    base: NDArray[np.float64], pert: NDArray[np.float64], rtol: float, atol: float
+) -> NDArray[np.bool_]:
     """Per-row mask of rows whose signal changed."""
     both_nan = np.isnan(base) & np.isnan(pert)
     close = np.isclose(base, pert, rtol=rtol, atol=atol) | both_nan
@@ -315,7 +317,9 @@ class DelayProfile:
         return float(self.sharpe_annualized[idx[0]])
 
 
-def _strategy_returns(signal: NDArray, returns: NDArray, delay: int) -> NDArray[np.float64]:
+def _strategy_returns(
+    signal: NDArray[np.float64], returns: NDArray[np.float64], delay: int
+) -> NDArray[np.float64]:
     """``sum_assets signal[t - 1 - delay] * returns[t]`` over valid ``t``."""
     lag = 1 + delay
     if lag == 0:
