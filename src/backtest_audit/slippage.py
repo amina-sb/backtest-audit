@@ -23,15 +23,16 @@ one-way, as a fraction of traded notional.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-from backtest_audit.costs import BPS, _as_positions
+from backtest_audit.costs import BPS, _as_positions, _PnlMoments
 
-__all__ = ["SlippageModel"]
+__all__ = ["CapacityCurve", "SlippageModel", "capacity_curve"]
 
 
 def _broadcast(
@@ -182,3 +183,209 @@ class SlippageModel:
         _check_where_traded("dollar_volume", adv, dw > 0)
         with np.errstate(divide="ignore", invalid="ignore"):
             return np.where(dw > 0, capital * dw / adv, 0.0)
+
+
+@dataclass(frozen=True)
+class CapacityCurve:
+    """Net performance of a strategy as a function of capital deployed.
+
+    Attributes
+    ----------
+    capitals:
+        Capital levels evaluated.
+    sharpe:
+        Per-period net Sharpe ratio at each capital.
+    sharpe_annualized:
+        The same, annualised.
+    mean_return_annualized:
+        Annualised mean net return at each capital.
+    cost_annualized:
+        Annualised average trading cost (all components) at each capital.
+    max_participation:
+        Largest single-bar participation rate at each capital (NaN without
+        ``dollar_volume``).
+    gross_sharpe_annualized:
+        Annualised Sharpe ratio before any trading cost.
+    break_even_capital:
+        Capital at which the mean net return reaches zero. ``inf`` if the
+        model has no impact term and the strategy is profitable after its
+        linear costs; ``0`` if it is not.
+    n_obs:
+        Number of net-return observations.
+    periods_per_year:
+        Bars per year used for annualisation.
+    """
+
+    capitals: NDArray[np.float64]
+    sharpe: NDArray[np.float64]
+    sharpe_annualized: NDArray[np.float64]
+    mean_return_annualized: NDArray[np.float64]
+    cost_annualized: NDArray[np.float64]
+    max_participation: NDArray[np.float64]
+    gross_sharpe_annualized: float
+    break_even_capital: float
+    n_obs: int
+    periods_per_year: float
+    impact_exponent: float
+    _moments: _PnlMoments = field(repr=False, compare=False)
+
+    def at(self, capital: float) -> float:
+        """Annualised net Sharpe ratio at any capital (exact, not interpolated)."""
+        s = np.asarray([capital**self.impact_exponent])
+        return float(self._moments.sharpe(s)[0] * math.sqrt(self.periods_per_year))
+
+    def capacity(self, target_sharpe: float) -> float:
+        """Smallest capital at which the annualised net Sharpe ratio falls to ``target_sharpe``.
+
+        Returns ``0`` if the strategy is below the target even at negligible
+        size, and ``inf`` if it never falls to the target.
+        """
+        if not math.isfinite(target_sharpe):
+            raise ValueError("target_sharpe must be finite")
+        m = self._moments
+        theta = target_sharpe / math.sqrt(self.periods_per_year)
+        sr0 = float(m.sharpe(np.zeros(1))[0])
+        if not sr0 > theta:
+            return 0.0
+        if theta == 0.0:
+            # The quadratic below has a double root here, which round-off can
+            # turn into a complex pair; the answer is where the mean hits zero.
+            return self.break_even_capital
+        # SR(s) = theta with s = K ** beta. Squaring gives a quadratic in s;
+        # roots where the sign of the mean disagrees with theta are spurious.
+        a = m.mean_u**2 - theta**2 * m.var_u
+        b = -2.0 * (m.mean_g * m.mean_u - theta**2 * m.cov_gu)
+        c = m.mean_g**2 - theta**2 * m.var_g
+        roots = np.roots([a, b, c])
+        real = roots[np.abs(roots.imag) <= 1e-9 * np.abs(roots.real)].real
+        candidates = np.sort(real[real > 0])
+        if candidates.size:
+            sr = m.sharpe(candidates)
+            ok = np.isclose(sr, theta, rtol=1e-6, atol=1e-9 * max(abs(sr0), abs(theta)))
+            if np.any(ok):
+                return float(candidates[ok][0] ** (1.0 / self.impact_exponent))
+        return math.inf
+
+    def summary(self) -> str:
+        """Human-readable table of net performance against capital."""
+        lines = [
+            f"Capacity over {self.n_obs} periods: gross Sharpe {self.gross_sharpe_annualized:.2f}, "
+            f"break-even capital {self.break_even_capital:,.0f}.",
+            "         capital  Sharpe (ann.)  mean return (ann.)  cost (ann.)  max participation",
+        ]
+        for k, sr, mu, cost, part in zip(
+            self.capitals,
+            self.sharpe_annualized,
+            self.mean_return_annualized,
+            self.cost_annualized,
+            self.max_participation,
+            strict=True,
+        ):
+            part_s = "n/a" if math.isnan(part) else f"{part:.2%}"
+            lines.append(f"  {k:14,.0f}  {sr:13.2f}  {mu:18.2%}  {cost:11.2%}  {part_s:>17}")
+        return "\n".join(lines)
+
+
+def capacity_curve(
+    positions: Any,
+    returns: Any,
+    model: SlippageModel,
+    *,
+    capitals: Sequence[float],
+    periods_per_year: float = 252.0,
+) -> CapacityCurve:
+    """Net Sharpe ratio, mean return and cost across levels of capital.
+
+    Parameters
+    ----------
+    positions:
+        Weights decided at the close of each bar, shape ``(T,)`` or ``(T, N)``.
+        NaN means flat.
+    returns:
+        Asset returns per bar with the same shape.
+    model:
+        The trading-cost model, including the market data it needs.
+    capitals:
+        Capital levels to evaluate, in the currency of ``model.dollar_volume``.
+    periods_per_year:
+        Bars per year, for annualisation.
+
+    Returns
+    -------
+    CapacityCurve
+
+    Notes
+    -----
+    The per-bar cost is ``a[t] + s * b[t]`` with ``s = K ** impact_exponent``,
+    so the net return ``g - a - s b`` is linear in ``s``. As in
+    :func:`~backtest_audit.costs.cost_sensitivity`, its mean and variance are
+    exact quadratics in ``s``, which gives the Sharpe ratio at any capital and
+    the break-even capital ``(mean(g - a) / mean(b)) ** (1 / impact_exponent)``
+    in closed form.
+    """
+    w = _as_positions(positions)
+    r = np.asarray(returns, dtype=np.float64)
+    if r.shape != w.shape:
+        raise ValueError(
+            f"positions and returns must have the same shape, got {w.shape} and {r.shape}"
+        )
+    if not np.all(np.isfinite(r)):
+        raise ValueError("returns contains NaN or infinite values")
+    if w.shape[0] < 3:
+        raise ValueError("need at least 3 bars")
+    if periods_per_year <= 0:
+        raise ValueError("periods_per_year must be positive")
+    grid = np.asarray(capitals, dtype=np.float64)
+    if grid.ndim != 1 or grid.size == 0 or not np.all(np.isfinite(grid) & (grid > 0)):
+        raise ValueError("capitals must be a non-empty 1-D sequence of positive numbers")
+
+    w2 = w.reshape(w.shape[0], -1)
+    gross = (w2[:-1] * r.reshape(r.shape[0], -1)[1:]).sum(axis=1)
+    linear, impact = model._components(w)
+    linear, impact = linear[:-1], impact[:-1]
+    after_linear = gross - linear
+    cov = np.cov(after_linear, impact, ddof=1)
+    moments = _PnlMoments(
+        n=int(gross.size),
+        mean_g=float(after_linear.mean()),
+        mean_u=float(impact.mean()),
+        var_g=float(cov[0, 0]),
+        var_u=float(cov[1, 1]),
+        cov_gu=float(cov[0, 1]),
+    )
+
+    beta = model.impact_exponent
+    if moments.mean_g <= 0:
+        break_even = 0.0
+    elif moments.mean_u == 0:
+        break_even = math.inf
+    else:
+        break_even = (moments.mean_g / moments.mean_u) ** (1.0 / beta)
+
+    s = grid**beta
+    sharpe = moments.sharpe(s)
+    mean_cost = float(linear.mean()) + s * moments.mean_u
+    if model.dollar_volume is not None:
+        base = model.participation(w, 1.0)[:-1]
+        peak = float(base.max()) if base.size else 0.0
+        max_part = grid * peak
+    else:
+        max_part = np.full(grid.shape, np.nan)
+
+    sd_gross = float(gross.std(ddof=1))
+    gross_sr = float(gross.mean()) / sd_gross if sd_gross > 0 else math.nan
+    ann = math.sqrt(periods_per_year)
+    return CapacityCurve(
+        capitals=grid,
+        sharpe=sharpe,
+        sharpe_annualized=sharpe * ann,
+        mean_return_annualized=(moments.mean_g - s * moments.mean_u) * periods_per_year,
+        cost_annualized=mean_cost * periods_per_year,
+        max_participation=max_part,
+        gross_sharpe_annualized=gross_sr * ann,
+        break_even_capital=float(break_even),
+        n_obs=moments.n,
+        periods_per_year=float(periods_per_year),
+        impact_exponent=beta,
+        _moments=moments,
+    )

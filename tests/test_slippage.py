@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from backtest_audit.costs import turnover
-from backtest_audit.slippage import SlippageModel
+from backtest_audit.costs import cost_sensitivity, turnover
+from backtest_audit.slippage import SlippageModel, capacity_curve
 
 # ------------------------------------------------------------- linear terms
 
@@ -135,3 +135,133 @@ def test_capital_validation(capital):
 def test_participation_needs_volume():
     with pytest.raises(ValueError, match="dollar_volume"):
         SlippageModel(fixed_bps=1.0).participation(np.ones(3), 1e6)
+
+
+# ----------------------------------------------------------- capacity curve
+
+
+@pytest.fixture(scope="module")
+def panel():
+    """Three assets with a weak cross-sectional momentum edge and real volumes."""
+    rng = np.random.default_rng(11)
+    T, N = 2_500, 3
+    vol = np.array([0.01, 0.015, 0.02])
+    eps = rng.normal(0.0, 1.0, size=(T, N)) * vol
+    r = np.empty_like(eps)
+    r[0] = eps[0]
+    for t in range(1, T):
+        r[t] = 0.08 * r[t - 1] + eps[t]
+    w = np.sign(r) / N
+    adv = np.array([2e8, 5e7, 1e7]) * rng.lognormal(0.0, 0.3, size=(T, N))
+    model = SlippageModel(fixed_bps=0.5, spread=0.0003, volatility=vol, dollar_volume=adv)
+    return w, r, model
+
+
+def _explicit(w, r, model, capital):
+    """Reference: build the net return series bar by bar."""
+    gross = (w[:-1] * r[1:]).sum(axis=1)
+    net = gross - model.cost(w, capital)[:-1]
+    return net.mean() / net.std(ddof=1), net.mean()
+
+
+def test_capacity_sharpe_matches_explicit_net_returns(panel):
+    w, r, model = panel
+    capitals = [1e5, 1e7, 1e9]
+    res = capacity_curve(w, r, model, capitals=capitals)
+    for k, sr, mu in zip(capitals, res.sharpe, res.mean_return_annualized, strict=True):
+        ref_sr, ref_mu = _explicit(w, r, model, k)
+        assert sr == pytest.approx(ref_sr, rel=1e-9)
+        assert mu == pytest.approx(ref_mu * 252, rel=1e-9)
+    assert res.at(3e8) == pytest.approx(_explicit(w, r, model, 3e8)[0] * np.sqrt(252), rel=1e-9)
+
+
+def test_net_sharpe_falls_with_capital(panel):
+    w, r, model = panel
+    res = capacity_curve(w, r, model, capitals=np.geomspace(1e4, 1e10, 13))
+    assert np.all(np.diff(res.sharpe) < 0)
+    assert np.all(np.diff(res.cost_annualized) > 0)
+    assert res.sharpe_annualized[0] < res.gross_sharpe_annualized
+
+
+def test_break_even_capital_has_zero_mean_net_return(panel):
+    w, r, model = panel
+    res = capacity_curve(w, r, model, capitals=[1e6])
+    k = res.break_even_capital
+    assert 0 < k < np.inf
+    assert _explicit(w, r, model, k)[1] == pytest.approx(0.0, abs=1e-12)
+    assert _explicit(w, r, model, 0.9 * k)[1] > 0
+
+
+@pytest.mark.parametrize("target", [1.0, 0.5, 0.0, -0.5])
+def test_capacity_at_target_sharpe(panel, target):
+    w, r, model = panel
+    res = capacity_curve(w, r, model, capitals=[1e6])
+    k = res.capacity(target)
+    assert 0 < k < np.inf
+    assert res.at(k) == pytest.approx(target, abs=1e-9)
+    assert res.at(0.99 * k) > target
+
+
+def test_capacity_at_zero_sharpe_is_break_even(panel):
+    w, r, model = panel
+    res = capacity_curve(w, r, model, capitals=[1e6])
+    assert res.capacity(0.0) == pytest.approx(res.break_even_capital, rel=1e-9)
+
+
+def test_capacity_above_the_small_size_sharpe_is_zero(panel):
+    w, r, model = panel
+    res = capacity_curve(w, r, model, capitals=[1e6])
+    assert res.capacity(res.gross_sharpe_annualized + 1.0) == 0.0
+
+
+def test_without_impact_matches_cost_sensitivity(panel):
+    w, r, _ = panel
+    res = capacity_curve(w, r, SlippageModel(fixed_bps=3.0), capitals=[1e3, 1e9])
+    expected = cost_sensitivity(w, r, costs_bps=[3.0]).sharpe[0]
+    np.testing.assert_allclose(res.sharpe, expected, rtol=1e-12)
+    assert res.break_even_capital == np.inf
+    assert res.capacity(0.5) == np.inf
+    assert np.all(np.isnan(res.max_participation))
+
+
+def test_linear_cost_above_break_even_gives_zero_capacity(panel):
+    w, r, _ = panel
+    res = capacity_curve(w, r, SlippageModel(fixed_bps=500.0), capitals=[1e6])
+    assert res.break_even_capital == 0.0
+    assert res.capacity(0.0) == 0.0
+
+
+def test_max_participation_scales_with_capital(panel):
+    w, r, model = panel
+    res = capacity_curve(w, r, model, capitals=[1e6, 1e8])
+    peak = model.participation(w, 1e6)[:-1].max()
+    np.testing.assert_allclose(res.max_participation, [peak, 100 * peak])
+
+
+def test_capacity_summary_lists_every_capital(panel):
+    w, r, model = panel
+    res = capacity_curve(w, r, model, capitals=[1e6, 1e8])
+    text = res.summary()
+    assert "break-even capital" in text
+    assert "1,000,000" in text and "100,000,000" in text
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"capitals": []},
+        {"capitals": [0.0]},
+        {"capitals": [[1e6]]},
+        {"capitals": [1e6], "periods_per_year": 0},
+    ],
+)
+def test_capacity_validation(panel, kwargs):
+    w, r, model = panel
+    with pytest.raises(ValueError):
+        capacity_curve(w, r, model, **kwargs)
+
+
+def test_capacity_shape_mismatch(panel):
+    w, r, model = panel
+    with pytest.raises(ValueError, match="same shape"):
+        capacity_curve(w, r[:, :2], model, capitals=[1e6])
