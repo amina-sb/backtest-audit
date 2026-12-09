@@ -38,4 +38,15 @@ All notable changes to this project are documented here. The format follows
 - `cost_sensitivity`: net Sharpe ratio and mean return across one-way costs in bps,
   computed exactly from the moments of gross P&L and turnover, with break-even cost,
   annual turnover, holding period and `CostSensitivity.at()` for any cost.
+- `backtest_audit.slippage.SlippageModel`: per-rebalance cost from commission, half the
+  quoted spread and square-root (or linear) market impact, with market data per asset,
+  per bar or as a panel; `.cost()` and `.participation()`.
+- `capacity_curve`: exact net Sharpe ratio, mean return and cost drag as a function of
+  capital, with break-even capital, P&L-maximising capital, peak participation and
+  `CapacityCurve.capacity(target_sharpe)`.
 - `docs/design.md`: formulas, design decisions and known limitations of every check.
+
+### Changed
+
+- CI checks formatting (`ruff format --check`) and types (`mypy`, untyped definitions and
+  bare generics disallowed).

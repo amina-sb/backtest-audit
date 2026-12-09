@@ -5,8 +5,8 @@
 
 Status legend: `[x]` done, `[ ]` planned.
 
-**Next up:** Stage C - slippage models (spread-proportional, square-root market
-impact) and a capacity curve (net Sharpe ratio vs capital).
+**Next up:** Stage D - `AuditReport` aggregating stages A-C, then Markdown and
+HTML renderers and the CLI.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -31,13 +31,15 @@ Given the returns of every strategy variant that was tried:
 - [x] Survivorship hints (universe that never shrinks, no delisted assets) -
       `survivorship_hints`
 
-## Stage C - Transaction-cost & slippage sensitivity
+## Stage C - Transaction-cost & slippage sensitivity (done)
 
 - [x] Turnover estimation from positions (`turnover`)
 - [x] Sharpe / return as a function of per-trade cost (bps) and break-even cost
       (`cost_sensitivity`)
-- [ ] Slippage models (fixed bps, spread-proportional, volume-participation)
-- [ ] Capacity: net Sharpe ratio as a function of capital under market impact
+- [x] Slippage models: fixed bps, half-spread, square-root / linear market
+      impact from volume participation (`SlippageModel`)
+- [x] Capacity: net Sharpe ratio as a function of capital, break-even and
+      P&L-maximising capital, capacity at a target Sharpe (`capacity_curve`)
 
 ## Stage D - Report card + CLI
 
@@ -53,3 +55,6 @@ Given the returns of every strategy variant that was tried:
 - pandas accessor (`df.audit.pbo()`)
 - Autocorrelation-adjusted Sharpe t-statistics for the haircut (Harvey & Liu)
 - Effective number of trials from clustering the trial correlation matrix
+- Transient-impact (propagator) model for strategies that trade the same names
+  on consecutive bars
+- Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])
