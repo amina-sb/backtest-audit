@@ -11,6 +11,8 @@ The package is organised by audit stage:
 * :mod:`backtest_audit.leakage` - look-ahead detection for signal pipelines.
 * :mod:`backtest_audit.survivorship` - survivorship-bias hints for asset universes.
 * :mod:`backtest_audit.costs` - turnover and transaction-cost sensitivity.
+* :mod:`backtest_audit.slippage` - size-dependent costs (spread, market impact)
+  and strategy capacity.
 * :mod:`backtest_audit.overfitting` - :func:`audit_overfitting`, one graded
   audit combining all of the above.
 """
@@ -45,6 +47,7 @@ from backtest_audit.sharpe import (
     probabilistic_sharpe_ratio,
     sharpe_standard_error,
 )
+from backtest_audit.slippage import CapacityCurve, SlippageModel, capacity_curve
 from backtest_audit.stats import (
     ReturnMoments,
     annualize_sharpe,
@@ -61,6 +64,7 @@ from backtest_audit.survivorship import (
 __version__ = "0.1.0.dev0"
 
 __all__ = [
+    "CapacityCurve",
     "Check",
     "CostSensitivity",
     "DeflatedSharpeResult",
@@ -71,6 +75,7 @@ __all__ = [
     "PBOResult",
     "PerturbationResult",
     "ReturnMoments",
+    "SlippageModel",
     "SurvivorshipReport",
     "Thresholds",
     "UniverseHint",
@@ -78,6 +83,7 @@ __all__ = [
     "adjust_pvalues",
     "annualize_sharpe",
     "audit_overfitting",
+    "capacity_curve",
     "cost_sensitivity",
     "deannualize_sharpe",
     "deflated_sharpe_ratio",

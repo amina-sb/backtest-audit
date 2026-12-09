@@ -14,8 +14,9 @@ for this problem into a small, tested Python library:
 - **Look-ahead leakage** - does the signal secretly use information from the
   future, or come from a survivor-only universe? (future-perturbation test,
   signal-delay profile, survivorship hints)
-- **Cost sensitivity** - does the edge survive realistic trading costs?
-  (turnover, Sharpe ratio as a function of cost, break-even cost)
+- **Cost sensitivity and capacity** - does the edge survive realistic trading
+  costs, and at what size? (turnover, Sharpe ratio as a function of cost,
+  break-even cost, spread and square-root market impact, capacity curve)
 - **Report card + CLI** - one command, one HTML/Markdown verdict. *(planned)*
 
 > Status: early development. See [ROADMAP.md](ROADMAP.md) for what is done
@@ -294,6 +295,55 @@ A gross Sharpe ratio of 1.5 looks attractive, but the strategy turns over its
 capital more than 200 times a year and is gone at about 10 bps per trade.
 `res.at(cost_bps)` gives the exact net Sharpe ratio at any other cost.
 
+### Capacity
+
+A flat cost per trade is fine for small orders, but large orders move the price.
+`SlippageModel` adds half the quoted spread and square-root market impact
+(`impact_coef * volatility * sqrt(traded value / bar volume)` per unit traded),
+and `capacity_curve` reports the net Sharpe ratio at each level of capital:
+
+```python
+import numpy as np
+from backtest_audit import SlippageModel, capacity_curve
+
+# 20 stocks, 6 years of daily data. A slow-moving forecast predicts next-day
+# returns weakly (information coefficient 0.02).
+rng = np.random.default_rng(7)
+T, N = 1_500, 20
+vol = rng.uniform(0.01, 0.03, size=N)  # daily volatility
+adv = rng.lognormal(np.log(2e8), 0.8, size=N)  # traded value per day
+forecast = np.empty((T, N))
+forecast[0] = rng.normal(size=N)
+for t in range(1, T):
+    forecast[t] = 0.98 * forecast[t - 1] + 0.2 * rng.normal(size=N)
+forecast /= forecast.std()
+returns = rng.normal(size=(T, N)) * vol
+returns[1:] += 0.02 * vol * forecast[:-1]
+
+positions = forecast / vol
+positions /= np.abs(positions).sum(axis=1, keepdims=True)  # gross exposure 1
+
+model = SlippageModel(fixed_bps=0.5, spread=0.0005, volatility=vol, dollar_volume=adv)
+curve = capacity_curve(positions, returns, model, capitals=[1e6, 1e7, 1e8, 1e9])
+print(curve.summary())
+print(f"capital at which the net Sharpe ratio falls to 1: {curve.capacity(1.0):,.0f}")
+```
+
+```text
+Capacity over 1499 periods: gross Sharpe 1.49, break-even capital 95,423,856.
+         capital  Sharpe (ann.)  mean return (ann.)  cost (ann.)  max participation
+       1,000,000           1.18              10.76%        2.82%              0.43%
+      10,000,000           0.89               8.10%        5.47%              4.33%
+     100,000,000          -0.03              -0.28%       13.86%             43.27%
+   1,000,000,000          -2.93             -26.81%       40.39%            432.73%
+capital at which the net Sharpe ratio falls to 1: 5,594,567
+```
+
+The edge is real but small: it is worth running with a few million, not with
+a hundred. Participation above about 10% of a bar's volume is outside the range
+the impact law was fitted on, so rows like the last two are an extrapolation
+and the true cost is likely higher.
+
 ## Conventions
 
 - Sharpe ratios are **per period and not annualised** (daily returns give a
@@ -323,6 +373,8 @@ capital more than 200 times a year and is gone at about 10 bps per trade.
 | `survivorship_hints(panel, periods_per_year=252)` | Universe entries/exits, gaps and survivorship-bias warnings |
 | `turnover(positions, initial=0.0)` | Traded fraction of capital per bar |
 | `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
+| `SlippageModel(fixed_bps, spread, volatility, dollar_volume)` | Commission + half-spread + square-root impact; `.cost()` and `.participation()` per bar |
+| `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even capital, `.capacity(target_sharpe)` |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 
@@ -341,6 +393,11 @@ in [docs/design.md](docs/design.md).
 - Bailey, D. H., Borwein, J., Lopez de Prado, M. and Zhu, Q. J. (2017). The
   Probability of Backtest Overfitting. *Journal of Computational Finance* 20(4).
 - Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio Management* 42(1).
+- Almgren, R., Thum, C., Hauptmann, E. and Li, H. (2005). Direct Estimation of Equity
+  Market Impact. *Risk* 18(7).
+- Toth, B., Lemperiere, Y., Deremble, C., de Lataillade, J., Kockelkoren, J. and
+  Bouchaud, J.-P. (2011). Anomalous Price Impact and the Critical Nature of Liquidity
+  in Financial Markets. *Physical Review X* 1(2).
 - Benjamini, Y. and Yekutieli, D. (2001). The Control of the False Discovery Rate in
   Multiple Testing under Dependency. *Annals of Statistics* 29(4).
 
