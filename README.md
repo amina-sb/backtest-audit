@@ -17,7 +17,8 @@ for this problem into a small, tested Python library:
 - **Cost sensitivity and capacity** - does the edge survive realistic trading
   costs, and at what size? (turnover, Sharpe ratio as a function of cost,
   break-even cost, spread and square-root market impact, capacity curve)
-- **Report card + CLI** - one command, one HTML/Markdown verdict. *(planned)*
+- **Report card** - every applicable check in one call, graded and rendered as
+  Markdown or self-contained HTML. *(command-line interface planned)*
 
 > Status: early development. See [ROADMAP.md](ROADMAP.md) for what is done
 > and what is next.
@@ -345,6 +346,71 @@ is already below 0.5. Participation above about 10% of a bar's volume is outside
 the impact law was fitted on, so rows like the last two are an extrapolation
 and the true cost is likely higher.
 
+## Report card
+
+`audit_backtest` runs every check its inputs allow and grades each section:
+the trial matrix enables the overfitting checks, the selected strategy's
+positions and returns enable the timing and cost checks, a price panel enables
+the survivorship hints, and a `SlippageModel` with the capital you intend to
+deploy enables the capacity check. The overall grade is the worst section grade.
+
+```python
+import numpy as np
+from backtest_audit import audit_backtest
+
+# One asset with mild autocorrelation (as in the cost example)
+rng = np.random.default_rng(3)
+eps = rng.normal(0.0, 0.01, size=3_000)
+returns = np.empty_like(eps)
+returns[0] = eps[0]
+for t in range(1, returns.size):
+    returns[t] = 0.1 * returns[t - 1] + eps[t]
+
+def momentum(k):
+    """Sign of the last k returns' sum, decided at each close."""
+    csum = np.cumsum(returns)
+    return np.sign(csum - np.concatenate([np.zeros(k), csum[:-k]]))
+
+# 40 look-backs were tried; every one of them goes into the audit
+signals = [momentum(k) for k in range(1, 41)]
+trials = np.column_stack([s[:-1] * returns[1:] for s in signals])
+best = int(np.argmax(trials.mean(0) / trials.std(0)))
+
+report = audit_backtest(
+    trials=trials,
+    positions=signals[best],
+    returns=returns,
+    cost_bps=5.0,
+)
+print(report.summary())
+```
+
+```text
+Backtest audit: WARN
+  Overfitting [PASS]
+    [PASS] deflated_sharpe_ratio: P(true SR > 0.0483, the expected best of 40 unskilled trials) = 0.996
+    [PASS] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 0.5% of 12870 CSCV splits
+    [PASS] multiple_testing_haircut: BHY-adjusted p-value 0.0000; haircut SR 1.24 vs 1.54 annualised
+    [PASS] min_track_record_length: 2999 observations vs minimum track record of 292
+  Execution timing [WARN]
+    [WARN] signal_delay: edge collapses with one extra bar of delay (Sharpe 1.54 -> 0.25); typical of signals aligned with the return they predict
+  Transaction costs [PASS]
+    [PASS] break_even_cost: break-even 10.6 bps one-way vs 5.0 bps assumed (2.1x margin); annual turnover 232.7x
+    [PASS] net_sharpe: annualised Sharpe 1.54 gross, 0.81 net of 5.0 bps
+```
+
+The search itself holds up, and the edge survives 5 bps with a 2x margin. The
+timing warning is the heuristic doing its job: this edge comes from one-bar
+autocorrelation, so it genuinely disappears with an extra bar of delay, and
+the warning asks you to confirm the timing (for example with
+`future_perturbation_test`) rather than claiming a leak. Timing and
+survivorship checks never grade worse than `warn` for this reason.
+
+`report.to_markdown()` and `report.to_html()` render the same content with the
+tables behind each section; the HTML is a single file with inline CSS and no
+scripts. `report.to_dict()` is strict JSON. Thresholds live in
+`ReportThresholds`.
+
 ## Conventions
 
 - Sharpe ratios are **per period and not annualised** (daily returns give a
@@ -376,6 +442,7 @@ and the true cost is likely higher.
 | `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume)` | Commission + half-spread + square-root impact; `.cost()` and `.participation()` per bar |
 | `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)` |
+| `audit_backtest(trials=..., positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 

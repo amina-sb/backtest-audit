@@ -14,7 +14,10 @@ The package is organised by audit stage:
 * :mod:`backtest_audit.slippage` - size-dependent costs (spread, market impact)
   and strategy capacity.
 * :mod:`backtest_audit.overfitting` - :func:`audit_overfitting`, one graded
-  audit combining all of the above.
+  audit of a strategy search.
+* :mod:`backtest_audit.report` - :func:`audit_backtest`, a graded report card
+  across every stage, rendered by :mod:`backtest_audit.render` as Markdown or
+  HTML.
 """
 
 from backtest_audit.costs import CostSensitivity, cost_sensitivity, turnover
@@ -38,6 +41,7 @@ from backtest_audit.overfitting import (
     audit_overfitting,
 )
 from backtest_audit.pbo import PBOResult, probability_of_backtest_overfitting
+from backtest_audit.report import AuditReport, ReportThresholds, Section, audit_backtest
 from backtest_audit.sharpe import (
     DeflatedSharpeResult,
     deflated_sharpe_ratio,
@@ -64,6 +68,7 @@ from backtest_audit.survivorship import (
 __version__ = "0.1.0.dev0"
 
 __all__ = [
+    "AuditReport",
     "CapacityCurve",
     "Check",
     "CostSensitivity",
@@ -74,7 +79,9 @@ __all__ = [
     "OverfittingAudit",
     "PBOResult",
     "PerturbationResult",
+    "ReportThresholds",
     "ReturnMoments",
+    "Section",
     "SlippageModel",
     "SurvivorshipReport",
     "Thresholds",
@@ -82,6 +89,7 @@ __all__ = [
     "__version__",
     "adjust_pvalues",
     "annualize_sharpe",
+    "audit_backtest",
     "audit_overfitting",
     "capacity_curve",
     "cost_sensitivity",
