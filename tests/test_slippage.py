@@ -192,6 +192,28 @@ def test_break_even_capital_has_zero_mean_net_return(panel):
     assert _explicit(w, r, model, 0.9 * k)[1] > 0
 
 
+@pytest.mark.parametrize("beta", [0.5, 1.0])
+def test_profit_maximizing_capital(panel, beta):
+    w, r, model = panel
+    model = SlippageModel(
+        fixed_bps=model.fixed_bps,
+        spread=model.spread,
+        volatility=model.volatility,
+        dollar_volume=model.dollar_volume,
+        impact_exponent=beta,
+    )
+    res = capacity_curve(w, r, model, capitals=[1e6])
+    k = res.profit_maximizing_capital
+    assert k == pytest.approx(res.break_even_capital * (1 + beta) ** (-1 / beta))
+    pnl = [c * _explicit(w, r, model, c)[1] for c in (0.95 * k, k, 1.05 * k)]
+    assert pnl[1] > pnl[0] and pnl[1] > pnl[2]
+
+
+def test_profit_maximizing_capital_without_impact(panel):
+    w, r, _ = panel
+    assert capacity_curve(w, r, SlippageModel(), capitals=[1e6]).profit_maximizing_capital == np.inf
+
+
 @pytest.mark.parametrize("target", [1.0, 0.5, 0.0, -0.5])
 def test_capacity_at_target_sharpe(panel, target):
     w, r, model = panel

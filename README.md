@@ -330,7 +330,7 @@ print(f"capital at which the net Sharpe ratio falls to 1: {curve.capacity(1.0):,
 ```
 
 ```text
-Capacity over 1499 periods: gross Sharpe 1.49, break-even capital 95,423,856.
+Capacity over 1499 periods: gross Sharpe 1.49, break-even capital 95,423,856, P&L-maximising capital 42,410,603.
          capital  Sharpe (ann.)  mean return (ann.)  cost (ann.)  max participation
        1,000,000           1.18              10.76%        2.82%              0.43%
       10,000,000           0.89               8.10%        5.47%              4.33%
@@ -339,8 +339,9 @@ Capacity over 1499 periods: gross Sharpe 1.49, break-even capital 95,423,856.
 capital at which the net Sharpe ratio falls to 1: 5,594,567
 ```
 
-The edge is real but small: it is worth running with a few million, not with
-a hundred. Participation above about 10% of a bar's volume is outside the range
+The edge is real but small: it keeps a net Sharpe ratio of 1 up to about 5.6
+million, and total dollar P&L peaks at about 42 million, where the Sharpe ratio
+is already below 0.5. Participation above about 10% of a bar's volume is outside the range
 the impact law was fitted on, so rows like the last two are an extrapolation
 and the true cost is likely higher.
 
@@ -374,7 +375,7 @@ and the true cost is likely higher.
 | `turnover(positions, initial=0.0)` | Traded fraction of capital per bar |
 | `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume)` | Commission + half-spread + square-root impact; `.cost()` and `.participation()` per bar |
-| `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even capital, `.capacity(target_sharpe)` |
+| `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)` |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 

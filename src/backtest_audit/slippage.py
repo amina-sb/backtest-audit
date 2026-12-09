@@ -229,6 +229,17 @@ class CapacityCurve:
     impact_exponent: float
     _moments: _PnlMoments = field(repr=False, compare=False)
 
+    @property
+    def profit_maximizing_capital(self) -> float:
+        """Capital that maximises expected net P&L in currency, ``K * mean(net return)``.
+
+        P&L ``K * (m - K ** beta * b)`` peaks at
+        ``break_even_capital * (1 + beta) ** (-1 / beta)``: 44% of break-even
+        under the square-root law, 50% under linear impact.
+        """
+        beta = self.impact_exponent
+        return self.break_even_capital * (1.0 + beta) ** (-1.0 / beta)
+
     def at(self, capital: float) -> float:
         """Annualised net Sharpe ratio at any capital (exact, not interpolated)."""
         s = np.asarray([capital**self.impact_exponent])
@@ -270,7 +281,8 @@ class CapacityCurve:
         """Human-readable table of net performance against capital."""
         lines = [
             f"Capacity over {self.n_obs} periods: gross Sharpe {self.gross_sharpe_annualized:.2f}, "
-            f"break-even capital {self.break_even_capital:,.0f}.",
+            f"break-even capital {self.break_even_capital:,.0f}, "
+            f"P&L-maximising capital {self.profit_maximizing_capital:,.0f}.",
             "         capital  Sharpe (ann.)  mean return (ann.)  cost (ann.)  max participation",
         ]
         for k, sr, mu, cost, part in zip(
