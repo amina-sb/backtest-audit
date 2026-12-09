@@ -287,3 +287,25 @@ def test_capacity_shape_mismatch(panel):
     w, r, model = panel
     with pytest.raises(ValueError, match="same shape"):
         capacity_curve(w, r[:, :2], model, capitals=[1e6])
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_capacity_is_the_first_crossing_on_random_strategies(seed):
+    rng = np.random.default_rng(seed)
+    T = 400
+    r = rng.normal(0.0005, 0.01, size=T)
+    w = np.clip(rng.normal(0.5, 0.5, size=T), -1.0, 1.0)
+    model = SlippageModel(
+        fixed_bps=rng.uniform(0.0, 2.0),
+        volatility=0.01,
+        dollar_volume=rng.lognormal(17.0, 1.0, size=T),
+    )
+    res = capacity_curve(w, r, model, capitals=[1e6])
+    for target in (-0.5, 0.3, 1.0):
+        k = res.capacity(target)
+        if k == 0.0:
+            assert res.at(1e-3) <= target
+        elif np.isfinite(k):
+            assert res.at(k) == pytest.approx(target, abs=1e-7)
+            grid = np.geomspace(1e-3, 0.999 * k, 200)
+            assert all(res.at(c) > target for c in grid)
