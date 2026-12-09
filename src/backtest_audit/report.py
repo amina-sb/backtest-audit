@@ -38,7 +38,7 @@ from backtest_audit.overfitting import (
     Thresholds,
     audit_overfitting,
 )
-from backtest_audit.render import to_markdown
+from backtest_audit.render import to_html, to_markdown
 from backtest_audit.slippage import CapacityCurve, SlippageModel, capacity_curve
 from backtest_audit.survivorship import SurvivorshipReport, survivorship_hints
 
@@ -135,6 +135,10 @@ class AuditReport:
     def to_markdown(self) -> str:
         """GitHub-flavoured Markdown report (see :func:`backtest_audit.render.to_markdown`)."""
         return to_markdown(self)
+
+    def to_html(self, *, title: str = "Backtest audit") -> str:
+        """Self-contained HTML report (see :func:`backtest_audit.render.to_html`)."""
+        return to_html(self, title=title)
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-friendly dictionary of grades and checks.

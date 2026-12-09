@@ -1,5 +1,7 @@
+import html
 import re
 from dataclasses import replace
+from html.parser import HTMLParser
 
 import numpy as np
 import pytest
@@ -60,3 +62,46 @@ def test_markdown_states_assumptions(full_report):
     md = full_report.to_markdown()
     assert "assumed one-way cost 5 bps" in md
     assert "deployed capital 10,000,000" in md
+
+
+class _Collector(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack: list[str] = []
+        self.tags: list[str] = []
+        self.attrs: list[tuple[str, str | None]] = []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append(tag)
+        self.attrs += attrs
+        if tag not in {"meta", "br", "!doctype"}:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        assert self.stack and self.stack[-1] == tag, (self.stack, tag)
+        self.stack.pop()
+
+
+def test_html_is_balanced_and_self_contained(full_report):
+    page = full_report.to_html()
+    parser = _Collector()
+    parser.feed(page)
+    assert parser.stack == []
+    assert "script" not in parser.tags and "link" not in parser.tags
+    assert not any(k in {"src", "href"} for k, _ in parser.attrs)
+    assert page.count("<table>") == 1 + 2 * len(full_report.sections)
+
+
+def test_html_marks_grades(full_report):
+    page = full_report.to_html()
+    g = full_report.grade
+    assert f'<span class="grade {g}">{g.upper()}</span>' in page
+    for s in full_report.sections:
+        for c in s.checks:
+            assert html.escape(c.detail) in page
+
+
+def test_html_escapes_text(full_report):
+    page = full_report.to_html(title="<b>alpha & beta</b>")
+    assert "<b>" not in page
+    assert "&lt;b&gt;alpha &amp; beta&lt;/b&gt;" in page

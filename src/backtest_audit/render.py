@@ -1,12 +1,15 @@
-"""Markdown renderer for :class:`~backtest_audit.report.AuditReport`.
+"""Markdown and HTML renderers for :class:`~backtest_audit.report.AuditReport`.
 
-The report shows the overall grade, one table of graded checks per section,
-and the supporting table behind each section (Sharpe ratio against delay,
-cost or capital).
+Both renderers show the same content: the overall grade, one table of graded
+checks per section, and the supporting table behind each section (Sharpe
+ratio against delay, cost or capital). The HTML is a single self-contained
+file with inline CSS and no scripts, so it can be attached to a pull request
+or archived next to the backtest.
 """
 
 from __future__ import annotations
 
+import html
 import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, NamedTuple
@@ -14,7 +17,7 @@ from typing import TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     from backtest_audit.report import AuditReport, Section
 
-__all__ = ["to_markdown"]
+__all__ = ["to_html", "to_markdown"]
 
 
 class Table(NamedTuple):
@@ -172,3 +175,76 @@ def to_markdown(report: AuditReport) -> str:
             lines += [""] + _md_table(detail)
     lines += ["", "---", "", _FOOTER.format(th=_thresholds(report)), ""]
     return "\n".join(lines)
+
+
+# --- HTML ---------------------------------------------------------------------
+
+_CSS = """
+:root { --fg: #1b1f24; --bg: #ffffff; --muted: #59636e; --line: #d1d9e0;
+  --pass: #1a7f37; --warn: #9a6700; --fail: #cf222e; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #e6edf3; --bg: #0d1117; --muted: #9198a1; --line: #3d444d;
+    --pass: #3fb950; --warn: #d29922; --fail: #f85149; }
+}
+body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg);
+  background: var(--bg); max-width: 980px; margin: 0 auto; padding: 24px 16px; }
+h1 { font-size: 1.6em; margin: 0 0 4px; }
+h2 { font-size: 1.2em; margin: 32px 0 8px; border-bottom: 1px solid var(--line);
+  padding-bottom: 4px; }
+p.meta, footer { color: var(--muted); font-size: 0.9em; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; margin: 8px 0 16px; }
+th, td { border: 1px solid var(--line); padding: 4px 10px; text-align: left;
+  vertical-align: top; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.grade { font-weight: 700; letter-spacing: 0.03em; }
+.pass { color: var(--pass); } .warn { color: var(--warn); } .fail { color: var(--fail); }
+"""
+
+_GRADES = {"PASS", "WARN", "FAIL"}
+
+
+def _html_cell(text: str, numeric: bool) -> str:
+    if text in _GRADES:
+        return f'<td class="grade {text.lower()}">{text}</td>'
+    cls = ' class="num"' if numeric else ""
+    return f"<td{cls}>{html.escape(text)}</td>"
+
+
+def _html_table(table: Table) -> str:
+    head = "".join(f"<th>{html.escape(h)}</th>" for h in table.headers)
+    body = "".join(
+        "<tr>" + "".join(_html_cell(c, i in table.numeric) for i, c in enumerate(row)) + "</tr>"
+        for row in table.rows
+    )
+    return (
+        f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def to_html(report: AuditReport, *, title: str = "Backtest audit") -> str:
+    """Render the report as a self-contained HTML page (inline CSS, no scripts)."""
+    g = report.grade.upper()
+    parts = [
+        "<!doctype html>",
+        '<html lang="en"><head><meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f"<title>{html.escape(title)}: {g}</title>",
+        f"<style>{_CSS}</style></head><body>",
+        f'<h1>{html.escape(title)}: <span class="grade {g.lower()}">{g}</span></h1>',
+        f'<p class="meta">Assumptions: {html.escape(", ".join(_assumptions(report)))}.</p>',
+        _html_table(_overview(report)),
+    ]
+    for s in report.sections:
+        sg = s.grade.upper()
+        parts.append(
+            f'<h2>{html.escape(s.title)}: <span class="grade {sg.lower()}">{sg}</span></h2>'
+        )
+        parts.append(_html_table(_check_table(s)))
+        detail = _detail_table(report, s.key)
+        if detail is not None:
+            parts.append(_html_table(detail))
+    parts.append(f"<footer>{html.escape(_FOOTER.format(th=_thresholds(report)))}</footer>")
+    parts.append("</body></html>")
+    return "\n".join(parts) + "\n"
