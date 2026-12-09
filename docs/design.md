@@ -429,7 +429,90 @@ There is no single definition, so the curve reports three numbers:
 - `Y`, `sigma` and `V` are inputs. The capacity estimate is only as good as
   their calibration; a sensitivity check over `Y` in [0.5, 1.5] is advisable.
 
-## 9. Known limitations (all stages)
+## 9. Report card (`report.py`, `render.py`)
+
+### Sections follow the inputs
+
+`audit_backtest` takes keyword groups rather than a single "backtest" object.
+Users arrive with different artefacts: a researcher has the full trial matrix
+but maybe not positions; a reviewer of a finished strategy has positions and
+returns but no record of the search. Each group enables the sections it can
+support, and the report states which ran. A missing section is never graded
+as a pass.
+
+### Aggregation
+
+As in section 5, the overall grade is the worst section grade and a section's
+grade is the worst of its checks. Two kinds of check are capped at `warn`:
+
+- **Execution timing.** A collapse of the edge after one bar of delay is what
+  look-ahead looks like, but it is also what a genuine one-bar effect looks
+  like (the README example is an AR(1) return with no leak at all). Only the
+  future-perturbation test can prove a leak, and it needs the pipeline, not
+  just its output.
+- **Survivorship.** A universe that never loses a member is suspicious, not
+  wrong; some universes (a fixed set of futures contracts) legitimately never
+  shrink.
+
+### Cost grade
+
+The cost check compares the break-even cost `c* = mean(g) / mean(u)` from
+section 7 with the cost the user expects to pay, `c`:
+
+| Condition | Grade |
+| --- | --- |
+| `c* <= c` | fail: expected net return is not positive |
+| `c < c* < m c` | warn |
+| `c* >= m c` | pass |
+
+with margin `m = 2` by default. A margin is needed because `c` is itself an
+estimate: realised costs for the same order flow differ across brokers,
+venues and periods, and a strategy that breaks even at 1.2 times the assumed
+cost has no room for that error. A second check reports the net Sharpe ratio
+at `c` and fails only if it is not positive; it is there so the report shows
+the number people ask for first. The default `c = 5` bps is a round number
+of the right order for liquid large-cap equities including spread; it is
+printed in the report's assumptions so it cannot be missed.
+
+### Capacity grade
+
+With the curve of section 8, the deployed capital `K` is graded against the
+two capacity definitions that do not depend on a user-chosen target:
+
+- `K >= K_be` (break-even capital): fail.
+- `K_opt < K < K_be`: warn. Above the P&L-maximising capital, adding money
+  *reduces* dollar P&L, which no one would do knowingly.
+- `K <= K_opt`: pass.
+
+A separate check warns when peak single-bar participation at `K` exceeds 10%,
+the range the square-root law is fitted on (Almgren et al. 2005). Its value is
+exact because participation is linear in capital.
+
+### Rendering
+
+Both renderers build the same intermediate tables (headers, rows, numeric
+columns) and differ only in markup, so Markdown and HTML cannot drift apart.
+
+- *No template engine.* Jinja2 was considered; the output is a handful of
+  tables, and string building keeps the runtime dependencies at NumPy and
+  SciPy.
+- *Self-contained HTML, no scripts.* Reports get archived and attached to
+  reviews, so the file must render offline, years later, and be safe to open.
+  Every piece of text goes through `html.escape`.
+- *Strict JSON.* `to_dict()` writes non-finite values (an infinite MinTRL) as
+  `null`, since `NaN` and `Infinity` are not JSON and break other parsers.
+- *No charts yet.* An inline SVG of Sharpe ratio against cost or capital would
+  help; it is deferred until the table layout has settled.
+
+### Alternatives considered
+
+- *A single 0-100 score.* Rejected for the same reason as averaging in
+  section 5: it lets a strong check hide a failing one, and the number has no
+  meaning a reviewer can check.
+- *Grading costs against a fixed break-even (say 10 bps).* Rejected: whether
+  10 bps is safe depends entirely on what the strategy trades.
+
+## 10. Known limitations (all stages)
 
 - All inference assumes i.i.d. returns. Autocorrelated returns (e.g. from
   overlapping holding periods) understate the Sharpe-ratio standard error.
