@@ -44,6 +44,12 @@ All notable changes to this project are documented here. The format follows
 - `capacity_curve`: exact net Sharpe ratio, mean return and cost drag as a function of
   capital, with break-even capital, P&L-maximising capital, peak participation and
   `CapacityCurve.capacity(target_sharpe)`.
+- `backtest_audit.report.audit_backtest`: graded report card that runs every check its
+  inputs allow (overfitting, execution timing, survivorship, costs against an assumed cost,
+  capacity at a deployed capital) and returns an `AuditReport` with `summary()`,
+  `section()`, and strict-JSON `to_dict()`; thresholds in `ReportThresholds`.
+- `AuditReport.to_markdown()` and `AuditReport.to_html()`: Markdown and self-contained
+  HTML (inline CSS, no scripts) renderings of the report with the supporting tables.
 - `docs/design.md`: formulas, design decisions and known limitations of every check.
 
 ### Changed

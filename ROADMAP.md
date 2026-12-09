@@ -5,8 +5,8 @@
 
 Status legend: `[x]` done, `[ ]` planned.
 
-**Next up:** Stage D - `AuditReport` aggregating stages A-C, then Markdown and
-HTML renderers and the CLI.
+**Next up:** Stage D - the `backtest-audit` CLI and a bundled synthetic example
+dataset for an end-to-end run.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -43,8 +43,9 @@ Given the returns of every strategy variant that was tried:
 
 ## Stage D - Report card + CLI
 
-- [ ] `AuditReport` aggregating stages A-C with pass/warn/fail grades
-- [ ] Markdown and self-contained HTML renderers
+- [x] `AuditReport` aggregating stages A-C with pass/warn/fail grades
+      (`audit_backtest`)
+- [x] Markdown and self-contained HTML renderers
 - [ ] `backtest-audit` CLI reading CSV/Parquet returns
 - [ ] End-to-end example on bundled synthetic data in the README
 
@@ -58,3 +59,4 @@ Given the returns of every strategy variant that was tried:
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars
 - Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])
+- Inline SVG charts in the HTML report (Sharpe ratio vs cost and vs capital)
