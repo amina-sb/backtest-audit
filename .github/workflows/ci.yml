@@ -30,3 +30,11 @@ jobs:
         run: mypy
       - name: Test
         run: pytest --cov=backtest_audit --cov-report=term-missing
+      - name: Run the installed command on the bundled example
+        run: |
+          backtest-audit --version
+          backtest-audit --trials examples/data/trials.csv \
+            --positions examples/data/positions.csv --returns examples/data/returns.csv \
+            --capital 2e7 --volatility examples/data/volatility.csv \
+            --dollar-volume examples/data/dollar_volume.csv --fee-bps 0.5 --spread-bps 4 \
+            --universe examples/data/prices.csv --fail-on never -o audit.html
