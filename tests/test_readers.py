@@ -119,3 +119,16 @@ def test_parquet_round_trip(tmp_path):
     df.reset_index().to_parquet(tmp_path / "y.parquet", index=False)
     t2 = read_table(tmp_path / "y.parquet")
     assert t2.columns == ("a", "b") and t2.index == t.index
+
+
+def test_long_column_mismatch_is_abbreviated():
+    a = Table(np.zeros((1, 2)), ("x", "y"), None, "a.csv")
+    b = Table(np.zeros((1, 9)), tuple(f"c{i}" for i in range(9)), None, "b.csv")
+    with pytest.raises(ValueError, match=r"unexpected \['c0', 'c1', 'c2', 'c3', 'c4'\] and 4 more"):
+        b.aligned_to(a)
+
+
+def test_align_columns_only():
+    a = Table(np.zeros((3, 2)), ("x", "y"), None, "a.csv")
+    one_row = Table(np.array([[2.0, 1.0]]), ("y", "x"), None, "c.csv")
+    assert one_row.aligned_to(a, check_rows=False).values.tolist() == [[1.0, 2.0]]

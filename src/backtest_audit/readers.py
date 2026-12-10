@@ -68,14 +68,7 @@ class Table:
             )
         return pos
 
-    def aligned_to(self, other: Table) -> Table:
-        """This table with columns reordered to match ``other``.
-
-        Rows must already correspond: the row counts and, when both tables
-        have row labels, the labels themselves must be equal. Nothing is
-        dropped or filled in, because silently aligning two misaligned
-        backtest files is how look-ahead bugs are made.
-        """
+    def _check_rows_match(self, other: Table) -> None:
         if self.shape[0] != other.shape[0]:
             raise ValueError(
                 f"{self.source} has {self.shape[0]} rows but {other.source} has {other.shape[0]}"
@@ -87,17 +80,36 @@ class Table:
                 f"row labels of {self.source} and {other.source} differ at row {row}: "
                 f"{self.index[row]!r} vs {other.index[row]!r}"
             )
+
+    def aligned_to(self, other: Table, *, check_rows: bool = True) -> Table:
+        """This table with columns reordered to match ``other``.
+
+        Rows must already correspond: the row counts and, when both tables
+        have row labels, the labels themselves must be equal. Nothing is
+        dropped or filled in, because silently aligning two misaligned
+        backtest files is how look-ahead bugs are made. ``check_rows=False``
+        matches columns only, for per-asset constants stored as one row.
+        """
+        if check_rows:
+            self._check_rows_match(other)
         if self.columns == other.columns:
             return self
         if set(self.columns) != set(other.columns) or len(self.columns) != len(other.columns):
-            missing = sorted(set(other.columns) - set(self.columns))
-            extra = sorted(set(self.columns) - set(other.columns))
+            missing = _preview(set(other.columns) - set(self.columns))
+            extra = _preview(set(self.columns) - set(other.columns))
             raise ValueError(
                 f"columns of {self.source} do not match {other.source} "
                 f"(missing {missing}, unexpected {extra})"
             )
         order = [self.columns.index(c) for c in other.columns]
         return Table(self.values[:, order], other.columns, self.index, self.source)
+
+
+def _preview(names: set[str], k: int = 5) -> str:
+    """Up to ``k`` sorted names, with a count of the rest."""
+    first = sorted(names)[:k]
+    more = len(names) - len(first)
+    return f"{first} and {more} more" if more else str(first)
 
 
 def _parse_float(cell: str) -> float:
