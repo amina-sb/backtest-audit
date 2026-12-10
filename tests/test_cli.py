@@ -1,0 +1,200 @@
+import json
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+from backtest_audit import SlippageModel, __version__, audit_backtest
+from backtest_audit.cli import main
+
+ASSETS = ("AAA", "BBB", "CCC")
+
+
+def write_csv(path, values, columns, dates=True):
+    values = np.atleast_2d(values)
+    lines = [("date," if dates else "") + ",".join(columns)]
+    for i, row in enumerate(values):
+        label = f"d{i:05d}," if dates else ""
+        lines.append(label + ",".join(repr(float(x)) for x in row))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return str(path)
+
+
+@pytest.fixture(scope="module")
+def data():
+    """Three assets with mild autocorrelation, traded on the sign of the last bar."""
+    rng = np.random.default_rng(11)
+    eps = rng.normal(0.0, 0.01, size=(2_000, 3))
+    r = np.empty_like(eps)
+    r[0] = eps[0]
+    for t in range(1, r.shape[0]):
+        r[t] = 0.1 * r[t - 1] + eps[t]
+    w = np.sign(r) / 3
+    trials = rng.normal(0.0, 0.01, size=(1_000, 20))
+    trials[:, 7] += 0.0015
+    return {"positions": w, "returns": r, "trials": trials}
+
+
+@pytest.fixture
+def files(tmp_path, data):
+    return {
+        "positions": write_csv(tmp_path / "pos.csv", data["positions"], ASSETS),
+        "returns": write_csv(tmp_path / "ret.csv", data["returns"], ASSETS),
+        "trials": write_csv(
+            tmp_path / "trials.csv", data["trials"], [f"cfg{i}" for i in range(20)]
+        ),
+        "vol": write_csv(tmp_path / "vol.csv", [0.01, 0.02, 0.015], ASSETS, dates=False),
+        "adv": write_csv(tmp_path / "adv.csv", [5e7, 2e8, 1e8], ASSETS, dates=False),
+    }
+
+
+def run(argv, capsys):
+    code = main([str(a) for a in argv])
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def test_text_report_matches_python_api(files, data, capsys):
+    code, out, _ = run(
+        [
+            "--trials",
+            files["trials"],
+            "--positions",
+            files["positions"],
+            "--returns",
+            files["returns"],
+        ],
+        capsys,
+    )
+    expected = audit_backtest(
+        trials=data["trials"], positions=data["positions"], returns=data["returns"]
+    )
+    assert out == expected.summary() + "\n"
+    assert code == (1 if expected.grade == "fail" else 0)
+
+
+@pytest.mark.parametrize(
+    ("cost", "fail_on", "grade", "code"),
+    [
+        # the one-bar-lag signal trips the timing heuristic, so the best grade is WARN
+        (1.0, "fail", "WARN", 0),
+        (1.0, "warn", "WARN", 1),
+        (40.0, "fail", "FAIL", 1),
+        (40.0, "never", "FAIL", 0),
+    ],
+)
+def test_exit_status_follows_grade(files, capsys, cost, fail_on, grade, code):
+    argv = ["--positions", files["positions"], "--returns", files["returns"]]
+    rc, out, _ = run([*argv, "--cost-bps", cost, "--fail-on", fail_on], capsys)
+    assert out.startswith(f"Backtest audit: {grade}")
+    assert rc == code
+
+
+@pytest.mark.parametrize(
+    ("name", "check"),
+    [
+        ("r.json", lambda s: json.loads(s)["sections"][0]["key"] == "overfitting"),
+        ("r.html", lambda s: s.startswith("<!doctype html>") and "<script" not in s),
+        ("r.md", lambda s: s.startswith("# Backtest audit: ")),
+        ("r.txt", lambda s: s.startswith("Backtest audit: ")),
+    ],
+)
+def test_output_format_from_extension(files, tmp_path, capsys, name, check):
+    out_path = tmp_path / name
+    code, out, err = run(["--trials", files["trials"], "-o", out_path], capsys)
+    assert out == ""
+    assert err.startswith(f"{out_path}: ")
+    assert check(out_path.read_text(encoding="utf-8"))
+
+
+def test_explicit_format_wins(files, capsys):
+    _, out, _ = run(["--trials", files["trials"], "--format", "json"], capsys)
+    assert json.loads(out)["grade"] in ("pass", "warn", "fail")
+
+
+def test_selected_by_name_or_number(files, data, capsys):
+    _, by_name, _ = run(["--trials", files["trials"], "--selected", "cfg3", "-f", "json"], capsys)
+    _, by_num, _ = run(["--trials", files["trials"], "--selected", "3", "-f", "json"], capsys)
+    assert by_name == by_num
+    expected = audit_backtest(trials=data["trials"], selected=3).to_dict()
+    assert json.loads(by_name) == json.loads(json.dumps(expected))
+
+
+def test_returns_columns_are_reordered(files, data, tmp_path, capsys):
+    shuffled = write_csv(tmp_path / "shuffled.csv", data["returns"][:, ::-1], ASSETS[::-1])
+    argv = ["--positions", files["positions"], "-f", "json"]
+    _, a, _ = run([*argv, "--returns", files["returns"]], capsys)
+    _, b, _ = run([*argv, "--returns", shuffled], capsys)
+    assert a == b
+
+
+def test_capacity_from_per_asset_files(files, data, capsys):
+    argv = ["--positions", files["positions"], "--returns", files["returns"], "-f", "json"]
+    argv += ["--capital", "1e6", "--volatility", files["vol"], "--dollar-volume", files["adv"]]
+    argv += ["--fee-bps", "0.5", "--spread-bps", "4"]
+    _, out, _ = run(argv, capsys)
+    model = SlippageModel(
+        fixed_bps=0.5,
+        spread=4e-4,
+        volatility=np.array([0.01, 0.02, 0.015]),
+        dollar_volume=np.array([5e7, 2e8, 1e8]),
+    )
+    expected = audit_backtest(
+        positions=data["positions"], returns=data["returns"], slippage=model, capital=1e6
+    )
+    got = json.loads(out)
+    assert got == json.loads(json.dumps(expected.to_dict()))
+    assert got["sections"][-1]["key"] == "capacity"
+
+
+def test_misaligned_rows_are_an_error(files, data, tmp_path, capsys):
+    short = write_csv(tmp_path / "short.csv", data["returns"][1:], ASSETS)
+    code, out, err = run(["--positions", files["positions"], "--returns", short], capsys)
+    assert code == 2 and out == ""
+    assert "has 1999 rows but" in err
+
+
+def test_unknown_selected_column(files, capsys):
+    code, _, err = run(["--trials", files["trials"], "--selected", "best"], capsys)
+    assert code == 2
+    assert err.strip().endswith("no column 'best'")
+
+
+def test_unreadable_file(tmp_path, capsys):
+    code, _, err = run(["--universe", tmp_path / "missing.csv"], capsys)
+    assert code == 2
+    assert "cannot read" in err and "missing.csv" in err
+
+
+def test_library_validation_errors_exit_2(files, capsys):
+    code, _, err = run(["--trials", files["trials"], "--n-trials", "0"], capsys)
+    assert code == 2 and err.startswith("backtest-audit: error: ")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["--positions", "p.csv"],
+        ["--trials", "t.csv", "--capital", "1e6"],
+        ["--positions", "p.csv", "--returns", "r.csv", "--capital", "1e6"],
+        ["--positions", "p.csv", "--returns", "r.csv", "--volatility", "v.csv"],
+        ["--universe", "u.csv", "--selected", "0"],
+    ],
+)
+def test_usage_errors(argv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    assert exc.value.code == 2
+    assert "backtest-audit: error:" in capsys.readouterr().err
+
+
+def test_module_entry_point():
+    res = subprocess.run(
+        [sys.executable, "-m", "backtest_audit", "--version"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert res.stdout.strip() == f"backtest-audit {__version__}"

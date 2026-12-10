@@ -44,6 +44,9 @@ dev = [
     "scipy-stubs>=1.14",
 ]
 
+[project.scripts]
+backtest-audit = "backtest_audit.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/amina-sb/backtest-audit"
 Issues = "https://github.com/amina-sb/backtest-audit/issues"

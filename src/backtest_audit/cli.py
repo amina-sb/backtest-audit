@@ -1,0 +1,251 @@
+"""``backtest-audit`` command: run :func:`audit_backtest` on files.
+
+Each input file is a table with one row per bar and one column per asset or
+trial configuration (see :mod:`backtest_audit.readers`). The report goes to
+stdout or ``--output``; the exit status reflects the grade so the command can
+gate a research pipeline:
+
+* ``0`` - the overall grade is better than ``--fail-on``
+* ``1`` - the overall grade is at or worse than ``--fail-on``
+* ``2`` - bad arguments or unreadable input
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from backtest_audit import __version__
+from backtest_audit.overfitting import _SEVERITY
+from backtest_audit.readers import Table, read_table
+from backtest_audit.report import AuditReport, audit_backtest
+from backtest_audit.slippage import SlippageModel
+
+__all__ = ["main"]
+
+_FORMATS = ("text", "markdown", "html", "json")
+_SUFFIX_FORMAT = {
+    ".md": "markdown",
+    ".markdown": "markdown",
+    ".html": "html",
+    ".htm": "html",
+    ".json": "json",
+}
+
+
+class InputError(Exception):
+    """A problem with the user's files or options, reported without a traceback."""
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="backtest-audit",
+        description=(
+            "Audit a backtest for overfitting, look-ahead timing, survivorship, transaction "
+            "costs and capacity. Every check whose inputs are given is run."
+        ),
+        epilog=(
+            "Files are CSV or Parquet with one row per bar (optionally labelled by a first "
+            "date column) and one column per asset or trial. Exit status: 0 below the "
+            "--fail-on grade, 1 at or above it, 2 on bad input."
+        ),
+    )
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+
+    g = p.add_argument_group("overfitting")
+    g.add_argument("--trials", metavar="FILE", help="returns of every configuration tried")
+    g.add_argument(
+        "--selected",
+        metavar="COLUMN",
+        help="configuration you intend to trade, by column name or 0-based number "
+        "(default: best in-sample Sharpe ratio)",
+    )
+    g.add_argument(
+        "--n-trials",
+        type=int,
+        metavar="N",
+        help="effective number of independent trials (default: number of columns)",
+    )
+    g.add_argument(
+        "--haircut-method",
+        choices=("bonferroni", "sidak", "holm", "bh", "bhy"),
+        default="bhy",
+        help="p-value adjustment for the Sharpe-ratio haircut (default: %(default)s)",
+    )
+
+    g = p.add_argument_group("strategy (timing and cost sections)")
+    g.add_argument("--positions", metavar="FILE", help="weights decided at the close of each bar")
+    g.add_argument("--returns", metavar="FILE", help="asset returns over each bar")
+    g.add_argument(
+        "--cost-bps",
+        type=float,
+        default=5.0,
+        metavar="BPS",
+        help="one-way cost you expect to pay (default: %(default)s)",
+    )
+
+    g = p.add_argument_group("capacity (needs --positions and --returns)")
+    g.add_argument("--capital", type=float, metavar="AMOUNT", help="capital you plan to deploy")
+    g.add_argument(
+        "--volatility",
+        metavar="FILE",
+        help="per-bar return volatility per asset: one row, or one row per bar",
+    )
+    g.add_argument(
+        "--dollar-volume",
+        metavar="FILE",
+        help="traded value per bar per asset, same layout as --volatility",
+    )
+    g.add_argument("--fee-bps", type=float, default=0.0, metavar="BPS", help="commission and fees")
+    g.add_argument(
+        "--spread-bps", type=float, default=0.0, metavar="BPS", help="quoted bid-ask spread"
+    )
+    g.add_argument(
+        "--impact-coef",
+        type=float,
+        default=1.0,
+        metavar="Y",
+        help="square-root impact coefficient (default: %(default)s)",
+    )
+
+    g = p.add_argument_group("universe")
+    g.add_argument(
+        "--universe", metavar="FILE", help="price panel, empty where an asset is not listed"
+    )
+
+    g = p.add_argument_group("output")
+    g.add_argument(
+        "--periods-per-year",
+        type=float,
+        default=252.0,
+        metavar="N",
+        help="bars per year (default: %(default)s)",
+    )
+    g.add_argument(
+        "-f",
+        "--format",
+        choices=_FORMATS,
+        help="report format (default: from the --output extension, else text)",
+    )
+    g.add_argument("-o", "--output", metavar="FILE", help="write the report here, not stdout")
+    g.add_argument("--title", default="Backtest audit", help="title of the HTML report")
+    g.add_argument(
+        "--fail-on",
+        choices=("warn", "fail", "never"),
+        default="fail",
+        help="exit with status 1 when the overall grade is at least this (default: %(default)s)",
+    )
+    return p
+
+
+def _read(path: str) -> Table:
+    try:
+        return read_table(path)
+    except OSError as e:
+        raise InputError(f"cannot read {path}: {e.strerror or e}") from None
+    except (ValueError, ImportError) as e:
+        raise InputError(str(e)) from None
+
+
+def _aligned(path: str, like: Table, *, allow_single_row: bool = False) -> Table:
+    table = _read(path)
+    try:
+        return table.aligned_to(like, check_rows=not (allow_single_row and table.shape[0] == 1))
+    except ValueError as e:
+        raise InputError(str(e)) from None
+
+
+def _selected(trials: Table, key: str | None) -> int | None:
+    if key is None:
+        return None
+    try:
+        return trials.column(key)
+    except KeyError as e:
+        raise InputError(e.args[0]) from None
+
+
+def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[str, Any]:
+    if (args.positions is None) != (args.returns is None):
+        parser.error("--positions and --returns must be given together")
+    if args.trials is None and args.positions is None and args.universe is None:
+        parser.error("nothing to audit: give --trials, --positions/--returns or --universe")
+    if (args.selected is not None or args.n_trials is not None) and args.trials is None:
+        parser.error("--selected and --n-trials need --trials")
+    market = (args.volatility, args.dollar_volume)
+    if args.capital is not None:
+        if args.positions is None:
+            parser.error("--capital needs --positions and --returns")
+        if None in market:
+            parser.error("--capital needs --volatility and --dollar-volume for market impact")
+    elif any(m is not None for m in market):
+        parser.error("--volatility and --dollar-volume are only used with --capital")
+
+    kw: dict[str, Any] = {}
+    if args.trials is not None:
+        trials = _read(args.trials)
+        kw.update(
+            trials=trials.values, selected=_selected(trials, args.selected), n_trials=args.n_trials
+        )
+    if args.positions is not None:
+        positions = _read(args.positions)
+        kw.update(positions=positions.values, returns=_aligned(args.returns, positions).values)
+        if args.capital is not None:
+            kw["slippage"] = SlippageModel(
+                fixed_bps=args.fee_bps,
+                spread=args.spread_bps * 1e-4,
+                volatility=_aligned(args.volatility, positions, allow_single_row=True).values,
+                dollar_volume=_aligned(args.dollar_volume, positions, allow_single_row=True).values,
+                impact_coef=args.impact_coef,
+            )
+            kw["capital"] = args.capital
+    if args.universe is not None:
+        kw["universe"] = _read(args.universe).values
+    return kw
+
+
+def _render(report: AuditReport, fmt: str, title: str) -> str:
+    if fmt == "markdown":
+        return report.to_markdown()
+    if fmt == "html":
+        return report.to_html(title=title)
+    if fmt == "json":
+        return json.dumps(report.to_dict(), indent=2, allow_nan=False) + "\n"
+    return report.summary() + "\n"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command line; returns the exit status."""
+    parser = _parser()
+    args = parser.parse_args(argv)
+    fmt = args.format or (
+        _SUFFIX_FORMAT.get(Path(args.output).suffix.lower(), "text") if args.output else "text"
+    )
+    try:
+        report = audit_backtest(
+            **_inputs(args, parser),
+            cost_bps=args.cost_bps,
+            periods_per_year=args.periods_per_year,
+            haircut_method=args.haircut_method,
+        )
+    except (InputError, ValueError) as e:
+        print(f"backtest-audit: error: {e}", file=sys.stderr)
+        return 2
+
+    text = _render(report, fmt, args.title)
+    if args.output:
+        try:
+            Path(args.output).write_text(text, encoding="utf-8")
+        except OSError as e:
+            print(f"backtest-audit: error: cannot write {args.output}: {e}", file=sys.stderr)
+            return 2
+        print(f"{args.output}: {report.grade.upper()}", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+
+    if args.fail_on != "never" and _SEVERITY[report.grade] >= _SEVERITY[args.fail_on]:
+        return 1
+    return 0
