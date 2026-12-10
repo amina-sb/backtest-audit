@@ -28,7 +28,7 @@ for this problem into a small, tested Python library:
 ## Install
 
 ```bash
-pip install "backtest-audit @ git+https://github.com/amina-sb/backtest-audit@v0.1.0"
+pip install "backtest-audit @ git+https://github.com/amina-sb/backtest-audit"
 ```
 
 Requires Python 3.10+, NumPy and SciPy; add `[parquet]` after the package
