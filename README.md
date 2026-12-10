@@ -18,7 +18,8 @@ for this problem into a small, tested Python library:
   costs, and at what size? (turnover, Sharpe ratio as a function of cost,
   break-even cost, spread and square-root market impact, capacity curve)
 - **Report card** - every applicable check in one call, graded and rendered as
-  Markdown or self-contained HTML. *(command-line interface planned)*
+  Markdown, self-contained HTML or JSON, from Python or the `backtest-audit`
+  command.
 
 > Status: early development. See [ROADMAP.md](ROADMAP.md) for what is done
 > and what is next.
@@ -410,6 +411,41 @@ survivorship checks never grade worse than `warn` for this reason.
 tables behind each section; the HTML is a single file with inline CSS and no
 scripts. `report.to_dict()` is strict JSON. Thresholds live in
 `ReportThresholds`.
+
+### Command line
+
+The `backtest-audit` command runs the same report on files. Each file is a CSV
+(or Parquet, with `pip install -e ".[parquet]"`) table with one row per bar,
+an optional first column of dates, and one column per asset or per trial:
+
+```text
+date,AAPL,MSFT,XOM
+2021-01-04,0.0125,-0.0031,0.0207
+2021-01-05,-0.0089,0.0004,0.0118
+```
+
+```bash
+backtest-audit \
+    --trials trials.csv --selected mom_20 \
+    --positions weights.csv --returns returns.csv --cost-bps 5 \
+    --capital 5e7 --volatility vol.csv --dollar-volume adv.csv --spread-bps 3 \
+    --universe prices.csv \
+    -o audit.html
+```
+
+Every option group is optional and enables the matching sections, as in
+Python. `--selected` takes a column name or 0-based number; without it the
+best in-sample trial is audited. Returns, volatility and dollar volume are
+matched to the positions file by column name, and their dates must line up
+row for row; the command refuses to align files with different rows rather
+than guess. Volatility and dollar volume can be a single row of per-asset
+values.
+
+The format follows the `--output` extension (`.md`, `.html`, `.json`, else
+text) or `--format`. The exit status is `1` when the overall grade reaches
+`--fail-on` (`fail` by default, or `warn`/`never`) and `2` for bad input, so
+the command can gate a research pipeline. `backtest-audit --help` lists every
+option.
 
 ## Conventions
 
