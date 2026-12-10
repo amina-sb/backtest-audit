@@ -45,6 +45,36 @@ def _as_positions(positions: Any) -> NDArray[np.float64]:
     return np.where(np.isnan(w), 0.0, w)
 
 
+def _held_returns(w: NDArray[np.float64], returns: Any) -> NDArray[np.float64]:
+    """Returns aligned with flat-filled weights ``w``, with unheld NaNs set to 0.
+
+    A NaN return (an asset that is not listed on that bar) is harmless where
+    the position carried into the bar, ``w[t - 1]``, is zero: the bar earns
+    nothing from that asset. Where a position is held, it is a data gap the
+    caller has to resolve, so it is an error rather than a silent zero.
+    """
+    r = np.asarray(returns, dtype=np.float64)
+    if r.shape != w.shape:
+        raise ValueError(
+            f"positions and returns must have the same shape, got {w.shape} and {r.shape}"
+        )
+    if np.any(np.isinf(r)):
+        raise ValueError("returns contains infinite values")
+    missing = np.isnan(r)
+    if not missing.any():
+        return r
+    held = np.zeros(w.shape, dtype=bool)
+    held[1:] = w[:-1] != 0.0
+    bad = missing & held
+    if bad.any():
+        loc = np.argwhere(bad)[0]
+        where = f"bar {loc[0]}" + (f", asset {loc[1]}" if loc.size > 1 else "")
+        raise ValueError(
+            f"returns is NaN at {where}, where the strategy holds a position from the previous bar"
+        )
+    return np.where(missing, 0.0, r)
+
+
 def turnover(positions: Any, *, initial: Any = 0.0) -> NDArray[np.float64]:
     """Traded fraction of capital at each bar.
 
@@ -178,7 +208,8 @@ def cost_sensitivity(
         NaN means flat.
     returns:
         Asset returns per bar with the same shape; ``returns[t]`` is the
-        return realised over bar ``t``.
+        return realised over bar ``t``. NaN (asset not listed) is allowed
+        where no position is held into the bar.
     costs_bps:
         One-way costs to evaluate, in basis points of traded notional.
     periods_per_year:
@@ -197,13 +228,7 @@ def cost_sensitivity(
     data, not one backtest per cost.
     """
     w = _as_positions(positions)
-    r = np.asarray(returns, dtype=np.float64)
-    if r.shape != w.shape:
-        raise ValueError(
-            f"positions and returns must have the same shape, got {w.shape} and {r.shape}"
-        )
-    if not np.all(np.isfinite(r)):
-        raise ValueError("returns contains NaN or infinite values")
+    r = _held_returns(w, returns)
     if w.shape[0] < 3:
         raise ValueError("need at least 3 bars")
     if periods_per_year <= 0:

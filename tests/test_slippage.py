@@ -309,3 +309,18 @@ def test_capacity_is_the_first_crossing_on_random_strategies(seed):
             assert res.at(k) == pytest.approx(target, abs=1e-7)
             grid = np.geomspace(1e-3, 0.999 * k, 200)
             assert all(res.at(c) > target for c in grid)
+
+
+def test_capacity_ignores_nan_returns_of_unheld_assets():
+    rng = np.random.default_rng(4)
+    r = rng.normal(0.0005, 0.01, size=(400, 2))
+    r[300:, 1] = np.nan
+    w = np.full((400, 2), 0.5)
+    w[299:] = [1.0, 0.0]
+    model = SlippageModel(spread=2e-4, volatility=0.01, dollar_volume=1e8)
+    res = capacity_curve(w, r, model, capitals=[1e6, 1e8])
+    ref = capacity_curve(w, np.nan_to_num(r), model, capitals=[1e6, 1e8])
+    np.testing.assert_array_equal(res.sharpe, ref.sharpe)
+    w[299, 1] = 0.5
+    with pytest.raises(ValueError, match="NaN at bar 300, asset 1"):
+        capacity_curve(w, r, model, capitals=[1e6])

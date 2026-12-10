@@ -128,11 +128,47 @@ def test_pandas_input_and_summary(momentum):
     assert len(text.splitlines()) == 2 + res.costs_bps.size
 
 
+def _delisted_panel(seed=0):
+    """Three assets; asset 2 lists at bar 50 and delists after bar 199."""
+    rng = np.random.default_rng(seed)
+    r = rng.normal(0.0, 0.01, size=(300, 3))
+    r[:50, 2] = np.nan
+    r[200:, 2] = np.nan
+    w = np.sign(rng.normal(size=(300, 3))) / 3
+    w[:50, 2] = np.nan  # not listed yet: flat
+    w[199:, 2] = 0.0  # closed at the last listed close
+    return w, r
+
+
+def test_unheld_nan_returns_contribute_nothing():
+    w, r = _delisted_panel()
+    res = cost_sensitivity(w, r, costs_bps=[0.0, 5.0])
+    ref = cost_sensitivity(w, np.nan_to_num(r), costs_bps=[0.0, 5.0])
+    np.testing.assert_array_equal(res.sharpe, ref.sharpe)
+    assert res.break_even_bps == ref.break_even_bps
+
+
+def test_nan_return_on_a_held_position_names_bar_and_asset():
+    w, r = _delisted_panel()
+    w[199, 2] = 1 / 3  # still holding into the first delisted bar
+    with pytest.raises(ValueError, match="NaN at bar 200, asset 2"):
+        cost_sensitivity(w, r)
+    with pytest.raises(ValueError, match="NaN at bar 4,"):
+        cost_sensitivity(np.ones(10), np.r_[np.zeros(4), np.nan, np.zeros(5)])
+
+
+def test_nan_return_on_the_first_bar_is_never_earned():
+    r = np.r_[np.nan, np.random.default_rng(1).normal(0.0, 0.01, size=50)]
+    res = cost_sensitivity(np.ones(51), r, costs_bps=[0.0])
+    assert np.isfinite(res.sharpe[0])
+
+
 @pytest.mark.parametrize(
     "w, r, kwargs",
     [
         (np.zeros(10), np.zeros(9), {}),
-        (np.zeros(10), np.full(10, np.nan), {}),
+        (np.ones(10), np.full(10, np.nan), {}),
+        (np.zeros(10), np.full(10, np.inf), {}),
         (np.zeros(2), np.zeros(2), {}),
         (np.zeros(10), np.zeros(10), {"costs_bps": [-1.0]}),
         (np.zeros(10), np.zeros(10), {"costs_bps": []}),

@@ -30,7 +30,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from backtest_audit.costs import BPS, _as_positions, _PnlMoments
+from backtest_audit.costs import BPS, _as_positions, _held_returns, _PnlMoments
 
 __all__ = ["CapacityCurve", "SlippageModel", "capacity_curve"]
 
@@ -314,7 +314,8 @@ def capacity_curve(
         Weights decided at the close of each bar, shape ``(T,)`` or ``(T, N)``.
         NaN means flat.
     returns:
-        Asset returns per bar with the same shape.
+        Asset returns per bar with the same shape. NaN (asset not listed) is
+        allowed where no position is held into the bar.
     model:
         The trading-cost model, including the market data it needs.
     capitals:
@@ -336,13 +337,7 @@ def capacity_curve(
     in closed form.
     """
     w = _as_positions(positions)
-    r = np.asarray(returns, dtype=np.float64)
-    if r.shape != w.shape:
-        raise ValueError(
-            f"positions and returns must have the same shape, got {w.shape} and {r.shape}"
-        )
-    if not np.all(np.isfinite(r)):
-        raise ValueError("returns contains NaN or infinite values")
+    r = _held_returns(w, returns)
     if w.shape[0] < 3:
         raise ValueError("need at least 3 bars")
     if periods_per_year <= 0:
