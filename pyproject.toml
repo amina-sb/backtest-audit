@@ -33,11 +33,13 @@ classifiers = [
 dependencies = ["numpy>=1.23", "scipy>=1.9"]
 
 [project.optional-dependencies]
+parquet = ["pandas>=1.5", "pyarrow>=12"]
 dev = [
     "pytest>=7.4",
     "pytest-cov>=4.1",
     "ruff>=0.4",
     "pandas>=1.5",
+    "pyarrow>=12",
     "mypy>=1.10",
     "scipy-stubs>=1.14",
 ]
@@ -70,3 +72,7 @@ disallow_any_generics = true
 no_implicit_reexport = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = ["pandas", "pandas.*"]
+ignore_missing_imports = true
