@@ -59,5 +59,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Returns may be NaN (asset not listed) wherever no position is held into the bar, in
+  `cost_sensitivity`, `capacity_curve`, `signal_delay_profile`, `audit_backtest` and the
+  CLI. A NaN return on a held position is an error that names the bar and asset (#3).
 - CI checks formatting (`ruff format --check`) and types (`mypy`, untyped definitions and
   bare generics disallowed).

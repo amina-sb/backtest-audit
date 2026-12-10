@@ -294,6 +294,19 @@ also reduce the variance of net returns, so the Sharpe ratio falls more slowly
 than the mean; with negative correlation it falls faster. Subtracting an
 average cost from the mean return, a common shortcut, misses both effects.
 
+### Missing returns
+
+A universe that changes over time has no return for an asset before it lists
+or after it delists. A NaN return is accepted where the position carried into
+the bar, `w[t-1]`, is zero: that asset contributes nothing to `g[t]` whatever
+the value. Where a position is held, NaN is an error naming the bar and asset.
+Treating it as zero would book a delisting as a flat day, and delisting returns
+are often large and negative (Shumway 1997); the caller must supply the
+delisting return or close the position first. The same rule applies to the
+capacity curve and to the standard timing of the signal-delay profile. In the
+re-timed variants of the profile a shifted position can land on an unlisted
+bar; it could not have been traded, so it earns zero there.
+
 ### Holding period
 
 `holding_period = 2 * mean gross exposure / mean turnover`. A position of size
@@ -597,6 +610,7 @@ survivorship heuristics warn on legitimate strategies.
   Crisis in Financial Research. *Journal of Financial Data Science* 1(1).
 - Mertens, E. (2002). Comments on Variance of the IID Estimator in Lo (2002).
   Working paper, University of Basel.
+- Shumway, T. (1997). The Delisting Bias in CRSP Data. *Journal of Finance* 52(1).
 - Toth, B., Lemperiere, Y., Deremble, C., de Lataillade, J., Kockelkoren, J.
   and Bouchaud, J.-P. (2011). Anomalous Price Impact and the Critical Nature of
   Liquidity in Financial Markets. *Physical Review X* 1(2).
