@@ -512,12 +512,59 @@ columns) and differ only in markup, so Markdown and HTML cannot drift apart.
 - *Grading costs against a fixed break-even (say 10 bps).* Rejected: whether
   10 bps is safe depends entirely on what the strategy trades.
 
-## 10. Known limitations (all stages)
+## 10. Command line (`cli.py`, `readers.py`)
+
+### File layout
+
+Every input is a "wide" table: one row per bar, one column per asset (or per
+trial), and an optional first column of row labels. This is the layout
+`audit_backtest` takes as arrays and what `DataFrame.to_csv()` writes, so a
+backtest in pandas needs no reshaping. A long layout (date, asset, value) was
+considered and rejected for the first version: it needs a pivot with choices
+about duplicates and gaps that the user should make, not the tool.
+
+The first column is treated as labels when its header is empty or any of its
+cells is not a number. That covers dates, tickers and the unnamed index pandas
+writes. The alternative, an explicit `--index-col` option on every file, adds
+five flags for a case the heuristic gets right in practice. The one layout it
+misreads is a numeric label column with a header (say `bar`), which is read
+as data (see the limitations below).
+
+### No silent alignment
+
+Positions and returns are matched by column name, because column order in
+exported files is arbitrary and reordering is lossless. Rows are never
+aligned: the row counts, and the date labels when both files have them, must
+be equal. An inner join on dates would hide exactly the off-by-one errors in
+the user's export that cause look-ahead (returns shifted a day relative to
+weights), and the timing check would then audit the shifted data. Failing
+with the first differing row is more useful.
+
+### Dependencies
+
+CSV is parsed with the `csv` module and NumPy so the package still depends
+only on NumPy and SciPy; files of a few thousand rows and a few hundred
+columns parse in well under a second (about 0.3 s for ten years of daily data
+on 300 assets). Parquet goes through pandas and pyarrow, which are an
+optional extra and imported only when a `.parquet` file is read.
+
+### Exit status
+
+`0` below the `--fail-on` grade, `1` at or above it, `2` for bad arguments or
+input (argparse's convention for usage errors). Distinguishing "the audit
+ran and the strategy failed" from "the audit could not run" matters in CI:
+the first is a research finding, the second a broken pipeline. The default
+`--fail-on fail` treats warnings as informational, since the timing and
+survivorship heuristics warn on legitimate strategies.
+
+## 11. Known limitations (all stages)
 
 - All inference assumes i.i.d. returns. Autocorrelated returns (e.g. from
   overlapping holding periods) understate the Sharpe-ratio standard error.
 - DSR and the haircut need an honest count of trials; the library cannot know
   how many were run.
+- The CLI reads a first column of numeric bar numbers with a header as data,
+  not labels. Write such files without the column, or with an unnamed one.
 - The perturbation test multiplies every numeric column, including columns
   where scaling is meaningless (dummy variables, IDs). Users should pass only
   the market data the pipeline reads.
