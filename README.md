@@ -21,18 +21,24 @@ for this problem into a small, tested Python library:
   Markdown, self-contained HTML or JSON, from Python or the `backtest-audit`
   command.
 
-> Status: early development. See [ROADMAP.md](ROADMAP.md) for what is done
-> and what is next.
+> Status: 0.1.0, the first release. The API may change before 1.0. See
+> [ROADMAP.md](ROADMAP.md) for what is next and [CHANGELOG.md](CHANGELOG.md)
+> for what changed.
 
 ## Install
+
+```bash
+pip install "backtest-audit @ git+https://github.com/amina-sb/backtest-audit@v0.1.0"
+```
+
+Requires Python 3.10+, NumPy and SciPy; add `[parquet]` after the package
+name to read Parquet files. To work on the code or run the bundled example:
 
 ```bash
 git clone https://github.com/amina-sb/backtest-audit.git
 cd backtest-audit
 pip install -e ".[dev]"
 ```
-
-Requires Python 3.10+, NumPy and SciPy.
 
 ## Quickstart
 
