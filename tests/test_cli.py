@@ -148,6 +148,25 @@ def test_capacity_from_per_asset_files(files, data, capsys):
     assert got["sections"][-1]["key"] == "capacity"
 
 
+def test_blank_returns_for_an_unlisted_asset(files, data, tmp_path, capsys):
+    w = data["positions"].copy()
+    w[1_500:, 2] = 0.0
+    lines = ["date," + ",".join(ASSETS)]
+    for i, row in enumerate(data["returns"]):
+        cells = [repr(float(x)) for x in row]
+        if i > 1_500:
+            cells[2] = ""
+        lines.append(f"d{i:05d}," + ",".join(cells))
+    (tmp_path / "gaps.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    pos = write_csv(tmp_path / "pos_gaps.csv", w, ASSETS)
+
+    code, out, err = run(["--positions", pos, "--returns", tmp_path / "gaps.csv"], capsys)
+    assert code in (0, 1), err
+    r = data["returns"].copy()
+    r[1_501:, 2] = 0.0
+    assert out == audit_backtest(positions=w, returns=r).summary() + "\n"
+
+
 def test_misaligned_rows_are_an_error(files, data, tmp_path, capsys):
     short = write_csv(tmp_path / "short.csv", data["returns"][1:], ASSETS)
     code, out, err = run(["--positions", files["positions"], "--returns", short], capsys)
