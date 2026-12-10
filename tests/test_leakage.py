@@ -253,6 +253,24 @@ def test_implausible_sharpe_threshold_is_configurable():
     assert any("exceeds 0.5" in w for w in prof.warnings)
 
 
+def test_delay_profile_with_a_delisted_asset():
+    from backtest_audit.leakage import signal_delay_profile
+
+    rng = np.random.default_rng(8)
+    returns = rng.normal(0.0, 0.01, size=(500, 2))
+    returns[400:, 1] = np.nan
+    signal = np.sign(rng.normal(size=(500, 2)))
+    signal[399:, 1] = 0.0
+    prof = signal_delay_profile(signal, returns)
+    ref = signal_delay_profile(signal, np.nan_to_num(returns))
+    # Re-timed positions that land on the unlisted bars earn nothing.
+    np.testing.assert_array_equal(prof.sharpe, ref.sharpe)
+
+    signal[399, 1] = 1.0
+    with pytest.raises(ValueError, match="NaN at bar 400, asset 1"):
+        signal_delay_profile(signal, returns)
+
+
 @pytest.mark.parametrize(
     "sig,ret,kwargs,match",
     [

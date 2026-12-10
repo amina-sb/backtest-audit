@@ -27,6 +27,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from backtest_audit.costs import _held_returns
+
 __all__ = [
     "DelayProfile",
     "LeakageViolation",
@@ -348,7 +350,9 @@ def signal_delay_profile(
         or ``(T, N)`` for ``N`` assets. NaN means no position.
     returns:
         Per-bar asset returns aligned with ``signal`` (``returns[t]`` is the
-        return realised over bar ``t``), same shape.
+        return realised over bar ``t``), same shape. NaN (asset not listed) is
+        allowed where the signal holds no position into the bar at delay 0;
+        re-timed positions on such bars earn zero.
     max_delay:
         Largest extra delay to evaluate.
     periods_per_year:
@@ -376,8 +380,9 @@ def signal_delay_profile(
             f"signal and returns must have the same 1-D or 2-D shape, got {sig.shape} "
             f"and {ret.shape}"
         )
-    if not np.all(np.isfinite(ret)):
-        raise ValueError("returns contains NaN or infinite values")
+    # The standard timing must not hold an unlisted asset; a re-timed position
+    # that lands on one could not have been traded, so it earns nothing.
+    ret = _held_returns(sig, ret)
     if max_delay < 1:
         raise ValueError("max_delay must be at least 1")
     if sig.shape[0] < max_delay + 10:
