@@ -1,11 +1,13 @@
 # Roadmap
 
 `backtest-audit` answers one question before capital is committed:
-*how much of this backtest should I believe?* The MVP is built in four stages.
+*how much of this backtest should I believe?* The MVP was built in four stages.
 
 Status legend: `[x]` done, `[ ]` planned.
 
-**Next up:** the 0.1.0 release.
+**Released:** 0.1.0 completes the MVP (stages A-D).
+
+**Next up:** stage E, a compiled core for the expensive loops.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -47,6 +49,14 @@ Given the returns of every strategy variant that was tried:
 - [x] Markdown and self-contained HTML renderers
 - [x] `backtest-audit` CLI reading CSV/Parquet returns
 - [x] End-to-end example on bundled synthetic data in the README (`examples/`)
+
+## Stage E - C++ core (planned)
+
+- [ ] Profile CSCV and record baseline timings for `S` in {12, 16, 20} and `N` up to 1,000
+- [ ] C++20 core for the CSCV split loop, built with scikit-build-core + CMake and bound
+      with nanobind; the NumPy path stays as the fallback and the reference
+- [ ] C++ unit tests (GoogleTest via FetchContent) and Python tests that compare both paths
+- [ ] Wheels in CI; benchmarks in the README from measured runs only
 
 ## Ideas (post-MVP)
 
