@@ -63,6 +63,8 @@ def _detail_table(report: AuditReport, key: str) -> Table | None:
             ),
             ("Haircut", f"{a.haircut:.1%}"),
         ]
+        if a.pbo is not None:
+            rows.append(("OOS loss probability of the IS winner", f"{a.pbo.prob_oos_loss:.1%}"))
         return Table(("Quantity", "Value"), rows, frozenset({1}))
     if key == "timing" and report.timing is not None:
         p = report.timing

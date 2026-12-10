@@ -41,6 +41,14 @@ def test_genuine_edge_passes(edge_trials):
     assert 0 <= audit.haircut < 1
 
 
+def test_pbo_check_reports_the_oos_loss_probability(edge_trials, noise_trials):
+    for trials in (edge_trials, noise_trials):
+        audit = audit_overfitting(trials)
+        assert audit.pbo is not None
+        (check,) = [c for c in audit.checks() if c.name == "probability_of_backtest_overfitting"]
+        assert check.detail.endswith(f"lost money OOS in {audit.pbo.prob_oos_loss:.1%}")
+
+
 def test_audit_numbers_match_building_blocks(noise_trials):
     audit = audit_overfitting(noise_trials, periods_per_year=252)
     ref = deflated_sharpe_ratio_from_trials(noise_trials)

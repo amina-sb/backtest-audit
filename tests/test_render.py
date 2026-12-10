@@ -41,6 +41,11 @@ def test_markdown_has_every_section_and_check(full_report):
             assert f"| {c.name} | {c.grade.upper()} |" in md
 
 
+def test_markdown_shows_the_oos_loss_probability(full_report):
+    loss = full_report.overfitting.pbo.prob_oos_loss
+    assert f"| OOS loss probability of the IS winner | {loss:.1%} |" in full_report.to_markdown()
+
+
 def test_markdown_tables_are_well_formed(full_report):
     md = full_report.to_markdown()
     blocks = re.findall(r"(?:^\|.*\|\n)+", md + "\n", flags=re.M)

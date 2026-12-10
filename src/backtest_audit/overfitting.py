@@ -126,7 +126,8 @@ class OverfittingAudit:
                     p,
                     grade,
                     f"IS winner ranked in the OOS bottom half in {p:.1%} of "
-                    f"{self.pbo.n_combinations} CSCV splits",
+                    f"{self.pbo.n_combinations} CSCV splits and lost money OOS in "
+                    f"{self.pbo.prob_oos_loss:.1%}",
                 )
             )
 

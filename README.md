@@ -96,7 +96,7 @@ Overfitting audit: PASS
   Sharpe (annualised)    : 2.47
   PSR vs 0               : 1.000
   [PASS] deflated_sharpe_ratio: P(true SR > 0.0743, the expected best of 50 unskilled trials) = 1.000
-  [PASS] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 0.0% of 12870 CSCV splits
+  [PASS] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 0.0% of 12870 CSCV splits and lost money OOS in 0.0%
   [PASS] multiple_testing_haircut: BHY-adjusted p-value 0.0000; haircut SR 2.18 vs 2.47 annualised
   [PASS] min_track_record_length: 2000 observations vs minimum track record of 115
 ```
@@ -390,7 +390,7 @@ print(report.summary())
 Backtest audit: WARN
   Overfitting [PASS]
     [PASS] deflated_sharpe_ratio: P(true SR > 0.0483, the expected best of 40 unskilled trials) = 0.996
-    [PASS] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 0.5% of 12870 CSCV splits
+    [PASS] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 0.5% of 12870 CSCV splits and lost money OOS in 0.1%
     [PASS] multiple_testing_haircut: BHY-adjusted p-value 0.0000; haircut SR 1.24 vs 1.54 annualised
     [PASS] min_track_record_length: 2999 observations vs minimum track record of 292
   Execution timing [WARN]
