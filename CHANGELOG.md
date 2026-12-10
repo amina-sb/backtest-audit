@@ -6,9 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-10
+
+First release: the MVP (stages A-D of the roadmap).
+
 ### Added
 
-- Project skeleton: `src/` layout, `pyproject.toml`, MIT license, GitHub Actions CI.
+- Project skeleton: `src/` layout, `pyproject.toml`, MIT license, GitHub Actions CI with
+  tests on Python 3.10-3.13, `ruff` lint and format checks and strict `mypy`.
 - `backtest_audit.stats`: per-period Sharpe ratio, return moments (skewness and
   non-excess kurtosis), annualisation helpers and input validation.
 - `backtest_audit.sharpe`: Sharpe-ratio standard error under skew and fat tails,
@@ -59,13 +64,11 @@ All notable changes to this project are documented here. The format follows
 - `examples/`: a synthetic cross-sectional momentum research project (24 look-backs,
   12 stocks with a listing and two delistings) with its generator, run end to end by
   the README and the test suite.
-
-### Changed
-
-- The PBO check and the report's overfitting table show how often the in-sample winner
-  loses money out of sample, next to PBO.
 - Returns may be NaN (asset not listed) wherever no position is held into the bar, in
   `cost_sensitivity`, `capacity_curve`, `signal_delay_profile`, `audit_backtest` and the
   CLI. A NaN return on a held position is an error that names the bar and asset (#3).
-- CI checks formatting (`ruff format --check`) and types (`mypy`, untyped definitions and
-  bare generics disallowed).
+- The PBO check and the report's overfitting table show how often the in-sample winner
+  loses money out of sample, next to PBO.
+
+[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/amina-sb/backtest-audit/releases/tag/v0.1.0
