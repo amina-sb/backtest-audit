@@ -447,6 +447,65 @@ text) or `--format`. The exit status is `1` when the overall grade reaches
 the command can gate a research pipeline. `backtest-audit --help` lists every
 option.
 
+### End-to-end example
+
+[`examples/data`](examples/data) holds a complete synthetic research project
+as CSV files, made by [`examples/make_example.py`](examples/make_example.py):
+a daily-rebalanced, dollar-neutral cross-sectional momentum strategy on 12
+stocks over four years, with 24 look-back windows tried (`mom_5` to
+`mom_120`). The stocks share a market factor and a slowly varying drift that
+momentum partly captures, so the family has a real edge. One stock lists during
+the sample and two delist; their returns and prices are blank where they are
+not listed. From the repository root:
+
+```bash
+backtest-audit \
+    --trials examples/data/trials.csv \
+    --positions examples/data/positions.csv --returns examples/data/returns.csv --cost-bps 5 \
+    --capital 2e7 --volatility examples/data/volatility.csv \
+    --dollar-volume examples/data/dollar_volume.csv --fee-bps 0.5 --spread-bps 4 \
+    --universe examples/data/prices.csv
+```
+
+```text
+Backtest audit: FAIL
+  Overfitting [FAIL]
+    [PASS] deflated_sharpe_ratio: P(true SR > 0.0263, the expected best of 24 unskilled trials) = 0.996
+    [FAIL] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 83.1% of 12870 CSCV splits and lost money OOS in 2.3%
+    [PASS] multiple_testing_haircut: BHY-adjusted p-value 0.0240; haircut SR 1.13 vs 1.74 annualised
+    [PASS] min_track_record_length: 1008 observations vs minimum track record of 230
+  Execution timing [PASS]
+    [PASS] signal_delay: annualised Sharpe 1.75 at the standard timing, 1.22 with one extra bar of delay
+  Universe survivorship [PASS]
+    [PASS] survivorship: 12 assets over 4.0 years; 1 entered, 2 exited
+  Transaction costs [PASS]
+    [PASS] break_even_cost: break-even 26.9 bps one-way vs 5.0 bps assumed (5.4x margin); annual turnover 86.4x
+    [PASS] net_sharpe: annualised Sharpe 1.75 gross, 1.43 net of 5.0 bps
+  Capacity [WARN]
+    [WARN] deployed_capital: 20,000,000 deployed vs break-even 25,454,825 and P&L-maximising 11,313,256; above the P&L-maximising capital: adding capital lowers dollar P&L; net Sharpe 0.18
+    [WARN] participation: peak single-bar participation 11.7% (impact law fitted up to about 10%)
+```
+
+Reading it top to bottom:
+
+- The edge survives the search: the deflated Sharpe ratio and the BHY haircut
+  both pass with 24 trials. But PBO fails, and the second number on that line
+  explains why: the in-sample winner almost never loses money out of sample,
+  it just rarely stays the *best* look-back. The 24 windows are nearly
+  interchangeable, so picking `mom_15` over its neighbours adds nothing - expect
+  the family's typical Sharpe ratio (about 1.4 here), not the winner's 1.74.
+  [docs/design.md](docs/design.md#3-probability-of-backtest-overfitting-pbopy)
+  explains why PBO exceeds 0.5 in this situation.
+- Timing, survivorship and linear costs are fine: the edge decays gradually with
+  delay, the universe gains and loses members, and break-even is 27 bps.
+- At 20 million the strategy is past its P&L-maximising size (about 11
+  million) and trades up to 12% of a stock's daily volume, beyond the range the
+  impact law was fitted on.
+
+Add `-o audit.html` for the self-contained HTML report. The command exits with
+status 1 here because the overall grade is `FAIL`. `tests/test_example.py` runs
+this exact command and checks that the output above is current.
+
 ## Conventions
 
 - Sharpe ratios are **per period and not annualised** (daily returns give a
