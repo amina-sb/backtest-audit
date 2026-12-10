@@ -569,7 +569,7 @@ in [docs/design.md](docs/design.md).
 ```bash
 pip install -e ".[dev]"
 pytest
-ruff check src tests && ruff format --check src tests
+ruff check src tests examples && ruff format --check src tests examples
 mypy
 ```
 

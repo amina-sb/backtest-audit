@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -38,7 +39,7 @@ def _dates() -> list[str]:
     return [str(d) for d in np.busday_offset(first, np.arange(N_BARS), roll="forward")]
 
 
-def simulate(seed: int = SEED) -> dict[str, NDArray[np.float64]]:
+def simulate(seed: int = SEED) -> dict[str, NDArray[Any]]:
     """Daily returns, prices, a listing mask, volatility and dollar volume."""
     rng = np.random.default_rng(seed)
     total = WARM_UP + N_BARS
