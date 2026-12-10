@@ -5,8 +5,7 @@
 
 Status legend: `[x]` done, `[ ]` planned.
 
-**Next up:** Stage D - a bundled synthetic example dataset for an end-to-end
-run, then the 0.1.0 release.
+**Next up:** the 0.1.0 release.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -41,16 +40,19 @@ Given the returns of every strategy variant that was tried:
 - [x] Capacity: net Sharpe ratio as a function of capital, break-even and
       P&L-maximising capital, capacity at a target Sharpe (`capacity_curve`)
 
-## Stage D - Report card + CLI
+## Stage D - Report card + CLI (done)
 
 - [x] `AuditReport` aggregating stages A-C with pass/warn/fail grades
       (`audit_backtest`)
 - [x] Markdown and self-contained HTML renderers
 - [x] `backtest-audit` CLI reading CSV/Parquet returns
-- [ ] End-to-end example on bundled synthetic data in the README
+- [x] End-to-end example on bundled synthetic data in the README (`examples/`)
 
 ## Ideas (post-MVP)
 
+- Grade PBO together with the OOS loss probability of the IS winner, so a family of
+  interchangeable configurations with a shared edge is not graded like a fluke
+  (see docs/design.md, section 3)
 - Combinatorial purged cross-validation (CPCV) helper
 - Bootstrap confidence intervals for Sharpe under autocorrelation
 - pandas accessor (`df.audit.pbo()`)

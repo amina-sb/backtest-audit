@@ -56,6 +56,9 @@ All notable changes to this project are documented here. The format follows
 - `backtest_audit.readers.read_table`: numeric tables from CSV (standard library only) or
   Parquet (new `parquet` extra), with row-label detection and strict row alignment.
 - `docs/design.md`: formulas, design decisions and known limitations of every check.
+- `examples/`: a synthetic cross-sectional momentum research project (24 look-backs,
+  12 stocks with a listing and two delistings) with its generator, run end to end by
+  the README and the test suite.
 
 ### Changed
 
