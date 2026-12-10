@@ -18,6 +18,8 @@ The package is organised by audit stage:
 * :mod:`backtest_audit.report` - :func:`audit_backtest`, a graded report card
   across every stage, rendered by :mod:`backtest_audit.render` as Markdown or
   HTML.
+* :mod:`backtest_audit.cli` - the ``backtest-audit`` command, reading files
+  through :mod:`backtest_audit.readers`.
 """
 
 from backtest_audit.costs import CostSensitivity, cost_sensitivity, turnover

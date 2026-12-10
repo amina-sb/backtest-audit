@@ -5,8 +5,8 @@
 
 Status legend: `[x]` done, `[ ]` planned.
 
-**Next up:** Stage D - the `backtest-audit` CLI and a bundled synthetic example
-dataset for an end-to-end run.
+**Next up:** Stage D - a bundled synthetic example dataset for an end-to-end
+run, then the 0.1.0 release.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -46,7 +46,7 @@ Given the returns of every strategy variant that was tried:
 - [x] `AuditReport` aggregating stages A-C with pass/warn/fail grades
       (`audit_backtest`)
 - [x] Markdown and self-contained HTML renderers
-- [ ] `backtest-audit` CLI reading CSV/Parquet returns
+- [x] `backtest-audit` CLI reading CSV/Parquet returns
 - [ ] End-to-end example on bundled synthetic data in the README
 
 ## Ideas (post-MVP)

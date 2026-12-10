@@ -50,6 +50,11 @@ All notable changes to this project are documented here. The format follows
   `section()`, and strict-JSON `to_dict()`; thresholds in `ReportThresholds`.
 - `AuditReport.to_markdown()` and `AuditReport.to_html()`: Markdown and self-contained
   HTML (inline CSS, no scripts) renderings of the report with the supporting tables.
+- `backtest-audit` command (also `python -m backtest_audit`): runs `audit_backtest` on
+  CSV or Parquet files and writes text, Markdown, HTML or JSON; exit status 1 when the
+  grade reaches `--fail-on`, 2 for bad input.
+- `backtest_audit.readers.read_table`: numeric tables from CSV (standard library only) or
+  Parquet (new `parquet` extra), with row-label detection and strict row alignment.
 - `docs/design.md`: formulas, design decisions and known limitations of every check.
 
 ### Changed
