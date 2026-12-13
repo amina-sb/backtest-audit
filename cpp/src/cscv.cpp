@@ -1,0 +1,150 @@
+#include "backtest_audit/cscv.hpp"
+
+#include <cmath>
+#include <limits>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace backtest_audit {
+namespace {
+
+// Per-period Sharpe ratio (ddof = 1) from a count, a sum and a sum of squares,
+// with the same round-off guard as the NumPy path.
+double sharpe_from_sums(double n, double s1, double s2) {
+  const double mean = s1 / n;
+  double var = (s2 - n * mean * mean) / (n - 1.0);
+  if (var < 0.0) {
+    var = 0.0;
+  }
+  const double sr = mean / std::sqrt(var);
+  if (!std::isfinite(sr)) {
+    throw std::domain_error(
+        "a configuration has zero variance inside an IS/OOS split; "
+        "Sharpe ratio is undefined - drop constant columns or use fewer splits");
+  }
+  return sr;
+}
+
+// Advance `c` (strictly increasing indices into [0, n)) to the next combination
+// in lexicographic order. Returns false after the last one.
+bool next_combination(std::vector<std::size_t>& c, std::size_t n) {
+  const std::size_t k = c.size();
+  for (std::size_t i = k; i-- > 0;) {
+    if (c[i] != i + n - k) {
+      ++c[i];
+      for (std::size_t j = i + 1; j < k; ++j) {
+        c[j] = c[j - 1] + 1;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+void check_size(std::size_t actual, std::size_t expected, const char* name) {
+  if (actual != expected) {
+    throw std::invalid_argument(std::string(name) + " has " + std::to_string(actual) +
+                                " entries, expected " + std::to_string(expected));
+  }
+}
+
+}  // namespace
+
+std::uint64_t n_combinations(std::size_t n_blocks) {
+  if (n_blocks < 2 || n_blocks % 2 != 0) {
+    throw std::invalid_argument("n_blocks must be an even integer >= 2");
+  }
+  const std::uint64_t k = n_blocks / 2;
+  std::uint64_t c = 1;
+  // c = C(n_blocks - k + i, i) after step i; each step's product divides exactly.
+  for (std::uint64_t i = 1; i <= k; ++i) {
+    const std::uint64_t factor = n_blocks - k + i;
+    if (c > std::numeric_limits<std::uint64_t>::max() / factor) {
+      throw std::invalid_argument("C(n_blocks, n_blocks / 2) does not fit in 64 bits");
+    }
+    c = c * factor / i;
+  }
+  return c;
+}
+
+void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
+  const std::size_t n_blocks = stats.n_blocks;
+  const std::size_t n_trials = stats.n_trials;
+  if (n_trials < 2) {
+    throw std::invalid_argument("need at least 2 trials");
+  }
+  const std::uint64_t n_splits = n_combinations(n_blocks);
+  check_size(stats.count.size(), n_blocks, "count");
+  check_size(stats.sum.size(), n_blocks * n_trials, "sum");
+  check_size(stats.sum_sq.size(), n_blocks * n_trials, "sum_sq");
+  check_size(out.logit.size(), n_splits, "logit");
+  check_size(out.is_performance.size(), n_splits, "is_performance");
+  check_size(out.oos_performance.size(), n_splits, "oos_performance");
+  check_size(out.selected.size(), n_splits, "selected");
+
+  const double n_total = std::accumulate(stats.count.begin(), stats.count.end(), 0.0);
+  std::vector<double> total_s1(n_trials, 0.0);
+  std::vector<double> total_s2(n_trials, 0.0);
+  for (std::size_t b = 0; b < n_blocks; ++b) {
+    for (std::size_t j = 0; j < n_trials; ++j) {
+      total_s1[j] += stats.sum[b * n_trials + j];
+      total_s2[j] += stats.sum_sq[b * n_trials + j];
+    }
+  }
+
+  std::vector<double> is_s1(n_trials);
+  std::vector<double> is_s2(n_trials);
+  std::vector<double> oos_sr(n_trials);
+  std::vector<std::size_t> combo(n_blocks / 2);
+  std::iota(combo.begin(), combo.end(), std::size_t{0});
+  const double rank_scale = 1.0 / (static_cast<double>(n_trials) + 1.0);
+
+  for (std::uint64_t split = 0; split < n_splits; ++split) {
+    std::fill(is_s1.begin(), is_s1.end(), 0.0);
+    std::fill(is_s2.begin(), is_s2.end(), 0.0);
+    double n_is = 0.0;
+    for (const std::size_t b : combo) {
+      n_is += stats.count[b];
+      const double* s1 = stats.sum.data() + b * n_trials;
+      const double* s2 = stats.sum_sq.data() + b * n_trials;
+      for (std::size_t j = 0; j < n_trials; ++j) {
+        is_s1[j] += s1[j];
+        is_s2[j] += s2[j];
+      }
+    }
+    const double n_oos = n_total - n_is;
+
+    std::size_t best = 0;
+    double best_is = -std::numeric_limits<double>::infinity();
+    for (std::size_t j = 0; j < n_trials; ++j) {
+      const double is_sr = sharpe_from_sums(n_is, is_s1[j], is_s2[j]);
+      if (is_sr > best_is) {
+        best_is = is_sr;
+        best = j;
+      }
+      oos_sr[j] = sharpe_from_sums(n_oos, total_s1[j] - is_s1[j], total_s2[j] - is_s2[j]);
+    }
+
+    // Average rank (1 = lowest) of the winner's OOS Sharpe ratio, ties shared.
+    const double value = oos_sr[best];
+    std::size_t below = 0;
+    std::size_t equal = 0;
+    for (const double v : oos_sr) {
+      below += static_cast<std::size_t>(v < value);
+      equal += static_cast<std::size_t>(v == value);
+    }
+    const double rank = static_cast<double>(below) + (static_cast<double>(equal) + 1.0) / 2.0;
+    const double omega = rank * rank_scale;
+
+    out.logit[split] = std::log(omega / (1.0 - omega));
+    out.is_performance[split] = best_is;
+    out.oos_performance[split] = value;
+    out.selected[split] = static_cast<std::int64_t>(best);
+
+    next_combination(combo, n_blocks);
+  }
+}
+
+}  // namespace backtest_audit
