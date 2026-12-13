@@ -58,13 +58,18 @@ std::uint64_t n_combinations(std::size_t n_blocks) {
   }
   const std::uint64_t k = n_blocks / 2;
   std::uint64_t c = 1;
-  // c = C(n_blocks - k + i, i) after step i; each step's product divides exactly.
+  // After step i, c = C(n_blocks - k + i, i). i divides c * factor, so dividing
+  // c by g = gcd(c, i) first leaves i / g dividing factor: the step is exact and
+  // overflows only if the result itself does not fit.
   for (std::uint64_t i = 1; i <= k; ++i) {
     const std::uint64_t factor = n_blocks - k + i;
-    if (c > std::numeric_limits<std::uint64_t>::max() / factor) {
+    const std::uint64_t g = std::gcd(c, i);
+    const std::uint64_t lhs = c / g;
+    const std::uint64_t rhs = factor / (i / g);
+    if (lhs > std::numeric_limits<std::uint64_t>::max() / rhs) {
       throw std::invalid_argument("C(n_blocks, n_blocks / 2) does not fit in 64 bits");
     }
-    c = c * factor / i;
+    c = lhs * rhs;
   }
   return c;
 }
