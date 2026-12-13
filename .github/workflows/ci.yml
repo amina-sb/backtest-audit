@@ -28,6 +28,8 @@ jobs:
       - name: Type-check
         if: matrix.python-version == '3.12'
         run: mypy
+      - name: Check that the compiled kernel was built
+        run: python -c "import backtest_audit.pbo as p; assert p._cscv is not None"
       - name: Test
         run: pytest --cov=backtest_audit --cov-report=term-missing
       - name: Run the installed command on the bundled example
@@ -38,3 +40,40 @@ jobs:
             --capital 2e7 --volatility examples/data/volatility.csv \
             --dollar-volume examples/data/dollar_volume.csv --fee-bps 0.5 --spread-bps 4 \
             --universe examples/data/prices.csv --fail-on never -o audit.html
+
+  pure-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install without the compiled kernel
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[dev]" -Ccmake.define.BACKTEST_AUDIT_BUILD_PYTHON=OFF
+          python -c "import backtest_audit.pbo as p; assert p._cscv is None"
+      - name: Test the NumPy fallback
+        run: pytest --import-mode=importlib -p no:cacheprovider
+
+  cpp:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [{ cc: gcc, cxx: g++ }, { cc: clang, cxx: clang++ }]
+        preset: [dev, sanitize]
+    env:
+      CC: ${{ matrix.compiler.cc }}
+      CXX: ${{ matrix.compiler.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check formatting
+        if: matrix.compiler.cc == 'clang' && matrix.preset == 'dev'
+        run: clang-format --dry-run --Werror cpp/include/backtest_audit/*.hpp cpp/src/*.cpp cpp/tests/*.cpp cpp/python/*.cpp
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
