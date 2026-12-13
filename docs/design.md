@@ -163,6 +163,43 @@ is `C(S, S/2)` - doubling `S` from 16 to 32 multiplies it by about 46,000 - so
 `S` above 20 is impractical in pure Python. This loop is the main candidate for
 the planned C++ core.
 
+### Measured cost (baseline for stage E)
+
+`benchmarks/bench_cscv.py` times `probability_of_backtest_overfitting` with
+the default Sharpe-ratio metric on `T = 2,520` rows of noise (the values do
+not change the work). Best of three runs, NumPy 2.5, Python 3.13, one core of
+a 2.3 GHz Xeon (cloud VM); times on another machine will differ, the ratios
+should not by much:
+
+| S | splits | N = 10 | N = 100 | N = 1,000 |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 924 | 0.001 s | 0.007 s | 0.111 s |
+| 16 | 12,870 | 0.016 s | 0.098 s | 1.36 s |
+| 20 | 184,756 | 0.232 s | 1.37 s | 17.4 s |
+
+The cost per split is flat in `S` (about 1.3, 7.5 and 100 microseconds for
+`N` = 10, 100 and 1,000), as the block-sum fast path intends, so total time is
+`C(S, S/2)` times a per-split cost that grows slightly faster than linearly in
+`N`. A profile of `S = 16, N = 1,000` splits the 1.4 s as:
+
+| Step | Share |
+| --- | ---: |
+| `scipy.stats.rankdata` of every OOS row (sort of `N` values per split) | 59% |
+| Sharpe ratios from sums (`sqrt`, division) for IS and OOS | 25% |
+| Indicator matrix products and the rest of `_split_performance_sharpe` | 12% |
+| `put_along_axis` / `take_along_axis` and other glue | 4% |
+
+The largest item does more than it needs to: only the OOS rank of the IS
+winner is used, and one value's average rank is a count of smaller and equal
+values, `O(N)` instead of the `O(N log N)` sort. That is the first change to
+make, in NumPy, before any compiled code; the C++ core then has to beat the
+improved NumPy path, not this one.
+
+A custom `metric` takes the explicit loop: 0.94 s for `S = 12` and 9.1 s for
+`S = 16` at `N = 100`, about 90 times the fast path, almost all of it in the
+Python-level loop and the callable. A compiled core cannot speed up a Python
+callable, so stage E targets the Sharpe-ratio path only.
+
 ## 4. Multiple-testing haircuts (`haircut.py`)
 
 Harvey & Liu (2015): turn each Sharpe ratio into a t-statistic
