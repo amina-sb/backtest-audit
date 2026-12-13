@@ -160,8 +160,8 @@ means.
 Limitations: CSCV assumes the trial matrix contains *every* configuration that
 was tried, and that performance is roughly stationary across blocks. The cost
 is `C(S, S/2)` - doubling `S` from 16 to 32 multiplies it by about 46,000 - so
-`S` above 20 is impractical in pure Python. This loop is the main candidate for
-the planned C++ core.
+`S` above 20 takes seconds to minutes even in the compiled kernel described
+below.
 
 ### Measured cost (baseline for stage E)
 
@@ -209,6 +209,97 @@ A custom `metric` takes the explicit loop: 0.94 s for `S = 12` and 9.1 s for
 `S = 16` at `N = 100`, about 90 times the fast path, almost all of it in the
 Python-level loop and the callable. A compiled core cannot speed up a Python
 callable, so stage E targets the Sharpe-ratio path only.
+
+### Compiled kernel (stage E)
+
+The Sharpe-ratio path of CSCV also runs in a C++20 kernel
+(`cpp/src/cscv.cpp`), exposed to Python as `backtest_audit._cscv` and selected
+with `probability_of_backtest_overfitting(..., backend="auto" | "cpp" | "numpy")`.
+
+**What crosses the boundary.** Python still validates the input and reduces
+the `(T, N)` matrix to per-block counts, sums and sums of squares (`S x N`,
+computed once per run). The kernel receives only those and evaluates every
+split. This keeps the C++ side free of NaN handling, `array_split` row
+arithmetic and error messages about user input, and it makes the kernel
+testable on its own: the GoogleTest suite builds block statistics from raw
+returns and compares the kernel with a direct implementation (two-pass
+Sharpe ratios over the rows of each half, full sort for the rank). Outputs are
+NumPy arrays allocated by the caller and filled in place, so no ownership
+crosses the boundary, and the binding releases the GIL while the loop runs.
+
+**Same answers as NumPy.** Splits are enumerated in lexicographic order, the
+order of `itertools.combinations`, so the per-split arrays line up. The Sharpe
+ratio uses the same operations as `_sharpe_from_sums` (divide by `n`, clamp
+negative variance to 0), the IS winner is the first maximum (`numpy.argmax`)
+and the OOS rank is the same below/equal count. The two paths sum blocks in a
+different order (an explicit loop versus a 0/1 matrix product), so they agree
+to round-off, not bit for bit: the Python tests require identical selections,
+logits within `1e-12` and Sharpe ratios within a relative `1e-10` on uneven
+blocks, ties and several `(S, N)`. A near-tie between two configurations at the
+level of the last bit could in principle select differently; on data with
+real ties (identical columns) both paths pick the same first index.
+
+**Build.** scikit-build-core drives CMake, which builds a static core library,
+the GoogleTest suite (`cmake --preset dev` or `sanitize` for ASan + UBSan) and
+the nanobind module. `pip install .` therefore needs a C++20 compiler;
+`-Ccmake.define.BACKTEST_AUDIT_BUILD_PYTHON=OFF` installs without the
+extension, and `backend="auto"` then uses NumPy. CI runs the full suite both
+ways, so the fallback cannot rot.
+
+Alternatives considered:
+
+- *pybind11* instead of nanobind: more widely known, but larger binaries,
+  slower compile times and more call overhead; nanobind's `ndarray` covers
+  everything this binding needs (typed, contiguous, CPU arrays).
+- *Numba*: would avoid a compiler toolchain, but adds a heavy runtime
+  dependency and JIT warm-up to a library whose other modules need only
+  NumPy and SciPy, and the stage's purpose includes a tested native core.
+- *Passing the raw `(T, N)` matrix*: simpler interface, but duplicates the
+  validation and blocking logic in two languages for no speed gain, since
+  the block sums cost `O(T N)` once.
+
+**Vectorisation.** The first version threw the zero-variance error from inside
+the per-trial loop. That branch, and `errno` handling in `std::sqrt`, kept GCC
+from vectorising the loop. Filling the IS and OOS Sharpe ratios for all trials
+branch-free, checking finiteness afterwards and compiling the core with
+`-fno-math-errno` (nothing reads `errno`) cut the time per split by about a
+quarter. The results do not change: `-fno-math-errno` does not relax IEEE
+arithmetic the way `-ffast-math` would.
+
+**Measured speed-up.** `python benchmarks/bench_cscv.py --backends numpy cpp`,
+`T = 2,520`, best of three, NumPy 2.5, Python 3.13, one core of a 2.1 GHz
+Xeon (cloud VM, default `x86-64` target, so SSE2 only). Times in seconds:
+
+| S | splits | N | NumPy | C++ | NumPy / C++ |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 12,870 | 10 | 0.011 | 0.003 | 4.0x |
+| 20 | 184,756 | 10 | 0.167 | 0.038 | 4.4x |
+| 16 | 12,870 | 100 | 0.041 | 0.017 | 2.4x |
+| 20 | 184,756 | 100 | 0.527 | 0.243 | 2.2x |
+| 16 | 12,870 | 1,000 | 0.480 | 0.149 | 3.2x |
+| 20 | 184,756 | 1,000 | 6.27 | 1.98 | 3.2x |
+
+The NumPy column already includes a fix found while writing the kernel: the
+block sums used to be recomputed from the full matrix for every chunk of
+1,024 splits and are now computed once per run (on this machine, `S = 20`
+went from 0.19, 0.79 and 8.0 s to 0.14, 0.61 and 6.8 s for `N` = 10, 100 and
+1,000; the previous subsection's tables come from a different VM). A 2-4x gain is what one
+expects when the NumPy path is already vectorised over whole chunks: the
+kernel mainly saves temporaries and the 0/1 matrix products. The remaining
+cost per split is the `S/2` block additions for the IS sums and `2N` divisions
+and square roots for the Sharpe ratios.
+
+**Next steps, in order of expected gain.**
+
+1. *Revolving-door enumeration* (Knuth, TAOCP 4A, Algorithm 7.2.1.3R):
+   consecutive half-sets differ by one block swapped in and one out, so the IS
+   sums update in `O(N)` instead of `O(S N / 2)`. Each split's position in
+   lexicographic order is its rank in the combinatorial number system, an
+   `O(S)` computation, so the output order can stay unchanged. Accumulated
+   round-off from long chains of updates needs a bound or a periodic
+   recomputation from scratch.
+2. *Threads* over disjoint ranges of splits (the outputs are independent),
+   which pairs naturally with unranking a starting combination per thread.
 
 ## 4. Multiple-testing haircuts (`haircut.py`)
 
@@ -680,6 +771,8 @@ inventing delisting returns.
   University Press.
 - Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio
   Management* 42(1).
+- Knuth, D. E. (2011). *The Art of Computer Programming, Volume 4A:
+  Combinatorial Algorithms, Part 1*. Addison-Wesley. Section 7.2.1.3.
 - Kyle, A. S. (1985). Continuous Auctions and Insider Trading.
   *Econometrica* 53(6).
 - Lo, A. W. (2002). The Statistics of Sharpe Ratios. *Financial Analysts
