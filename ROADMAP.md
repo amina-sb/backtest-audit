@@ -50,9 +50,11 @@ Given the returns of every strategy variant that was tried:
 - [x] `backtest-audit` CLI reading CSV/Parquet returns
 - [x] End-to-end example on bundled synthetic data in the README (`examples/`)
 
-## Stage E - C++ core (planned)
+## Stage E - C++ core (in progress)
 
-- [ ] Profile CSCV and record baseline timings for `S` in {12, 16, 20} and `N` up to 1,000
+- [x] Profile CSCV and record baseline timings for `S` in {12, 16, 20} and `N` up to 1,000
+      (`benchmarks/bench_cscv.py`, docs/design.md section 3)
+- [x] Remove the full-row OOS ranking found by the profile (2.0-2.6x on the NumPy path)
 - [ ] C++20 core for the CSCV split loop, built with scikit-build-core + CMake and bound
       with nanobind; the NumPy path stays as the fallback and the reference
 - [ ] C++ unit tests (GoogleTest via FetchContent) and Python tests that compare both paths

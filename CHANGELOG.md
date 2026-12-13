@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `benchmarks/bench_cscv.py`: wall-time grid for `probability_of_backtest_overfitting`
+  over `S` and `N`; baseline and current timings are in docs/design.md, section 3.
+
+### Changed
+
+- `probability_of_backtest_overfitting` computes only the selected configuration's
+  OOS rank instead of ranking every OOS row: 2.0-2.6 times faster for 100 or more
+  configurations, same results.
+
 ## [0.1.0] - 2026-12-10
 
 First release: the MVP (stages A-D of the roadmap).
