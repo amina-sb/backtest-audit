@@ -1,0 +1,233 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+#include "backtest_audit/cscv.hpp"
+
+namespace {
+
+using backtest_audit::BlockStats;
+using backtest_audit::cscv_sharpe;
+using backtest_audit::n_combinations;
+using backtest_audit::SplitResults;
+
+// A (T, N) return matrix, row-major, cut into contiguous blocks the way
+// numpy.array_split does: the first T % S blocks get one extra row.
+struct Trials {
+  std::size_t n_obs;
+  std::size_t n_trials;
+  std::vector<double> values;
+
+  double at(std::size_t t, std::size_t j) const { return values[t * n_trials + j]; }
+
+  std::vector<std::size_t> block_starts(std::size_t n_blocks) const {
+    std::vector<std::size_t> starts{0};
+    for (std::size_t b = 0; b < n_blocks; ++b) {
+      starts.push_back(starts.back() + n_obs / n_blocks + (b < n_obs % n_blocks ? 1 : 0));
+    }
+    return starts;
+  }
+};
+
+struct Stats {
+  std::vector<double> count, sum, sum_sq;
+};
+
+Stats block_stats(const Trials& m, std::size_t n_blocks) {
+  const auto starts = m.block_starts(n_blocks);
+  Stats s{std::vector<double>(n_blocks), std::vector<double>(n_blocks * m.n_trials, 0.0),
+          std::vector<double>(n_blocks * m.n_trials, 0.0)};
+  for (std::size_t b = 0; b < n_blocks; ++b) {
+    s.count[b] = static_cast<double>(starts[b + 1] - starts[b]);
+    for (std::size_t t = starts[b]; t < starts[b + 1]; ++t) {
+      for (std::size_t j = 0; j < m.n_trials; ++j) {
+        s.sum[b * m.n_trials + j] += m.at(t, j);
+        s.sum_sq[b * m.n_trials + j] += m.at(t, j) * m.at(t, j);
+      }
+    }
+  }
+  return s;
+}
+
+struct Output {
+  std::vector<double> logit, is_perf, oos_perf;
+  std::vector<std::int64_t> selected;
+
+  explicit Output(std::size_t n) : logit(n), is_perf(n), oos_perf(n), selected(n) {}
+
+  SplitResults view() { return {logit, is_perf, oos_perf, selected}; }
+};
+
+Output run(const Trials& m, std::size_t n_blocks) {
+  const Stats s = block_stats(m, n_blocks);
+  Output out(n_combinations(n_blocks));
+  cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, n_blocks, m.n_trials}, out.view());
+  return out;
+}
+
+Trials random_trials(std::size_t n_obs, std::size_t n_trials, std::uint64_t seed) {
+  std::mt19937_64 rng(seed);
+  std::normal_distribution<double> noise(0.0005, 0.01);
+  Trials m{n_obs, n_trials, std::vector<double>(n_obs * n_trials)};
+  for (double& v : m.values) {
+    v = noise(rng);
+  }
+  return m;
+}
+
+// Two-pass Sharpe ratio of trial j over the given rows.
+double direct_sharpe(const Trials& m, const std::vector<std::size_t>& rows, std::size_t j) {
+  double mean = 0.0;
+  for (const std::size_t t : rows) {
+    mean += m.at(t, j);
+  }
+  mean /= static_cast<double>(rows.size());
+  double ss = 0.0;
+  for (const std::size_t t : rows) {
+    ss += (m.at(t, j) - mean) * (m.at(t, j) - mean);
+  }
+  return mean / std::sqrt(ss / static_cast<double>(rows.size() - 1));
+}
+
+void each_half(std::size_t n, std::size_t k, std::size_t first, std::vector<std::size_t>& chosen,
+               std::vector<std::vector<std::size_t>>& out) {
+  if (chosen.size() == k) {
+    out.push_back(chosen);
+    return;
+  }
+  for (std::size_t b = first; b < n; ++b) {
+    chosen.push_back(b);
+    each_half(n, k, b + 1, chosen, out);
+    chosen.pop_back();
+  }
+}
+
+// Reference CSCV straight from the definition: rows of each half, two-pass
+// Sharpe ratios, a full average-rank of the OOS row.
+Output reference(const Trials& m, std::size_t n_blocks) {
+  const auto starts = m.block_starts(n_blocks);
+  std::vector<std::vector<std::size_t>> halves;
+  std::vector<std::size_t> chosen;
+  each_half(n_blocks, n_blocks / 2, 0, chosen, halves);
+
+  Output out(halves.size());
+  for (std::size_t i = 0; i < halves.size(); ++i) {
+    std::vector<std::size_t> is_rows, oos_rows;
+    for (std::size_t b = 0; b < n_blocks; ++b) {
+      auto& rows =
+          std::find(halves[i].begin(), halves[i].end(), b) != halves[i].end() ? is_rows : oos_rows;
+      for (std::size_t t = starts[b]; t < starts[b + 1]; ++t) {
+        rows.push_back(t);
+      }
+    }
+    std::vector<double> is_sr(m.n_trials), oos_sr(m.n_trials);
+    for (std::size_t j = 0; j < m.n_trials; ++j) {
+      is_sr[j] = direct_sharpe(m, is_rows, j);
+      oos_sr[j] = direct_sharpe(m, oos_rows, j);
+    }
+    const auto best =
+        static_cast<std::size_t>(std::max_element(is_sr.begin(), is_sr.end()) - is_sr.begin());
+    std::vector<double> sorted = oos_sr;
+    std::sort(sorted.begin(), sorted.end());
+    const auto lo = std::lower_bound(sorted.begin(), sorted.end(), oos_sr[best]) - sorted.begin();
+    const auto hi = std::upper_bound(sorted.begin(), sorted.end(), oos_sr[best]) - sorted.begin();
+    const double rank = static_cast<double>(lo + 1 + hi) / 2.0;
+    const double omega = rank / (static_cast<double>(m.n_trials) + 1.0);
+    out.logit[i] = std::log(omega / (1.0 - omega));
+    out.is_perf[i] = is_sr[best];
+    out.oos_perf[i] = oos_sr[best];
+    out.selected[i] = static_cast<std::int64_t>(best);
+  }
+  return out;
+}
+
+TEST(NCombinations, CentralBinomialCoefficients) {
+  EXPECT_EQ(n_combinations(2), 2u);
+  EXPECT_EQ(n_combinations(4), 6u);
+  EXPECT_EQ(n_combinations(16), 12'870u);
+  EXPECT_EQ(n_combinations(20), 184'756u);
+  EXPECT_EQ(n_combinations(66), 7'219'428'434'016'265'740u);  // largest that fits
+}
+
+TEST(NCombinations, RejectsOddTooSmallAndOverflowing) {
+  EXPECT_THROW(n_combinations(0), std::invalid_argument);
+  EXPECT_THROW(n_combinations(7), std::invalid_argument);
+  EXPECT_THROW(n_combinations(68), std::invalid_argument);
+}
+
+TEST(CscvSharpe, HandWorkedTwoBlockExample) {
+  // Trial 0 beats trial 1 in both halves, so it is selected and ranks first OOS
+  // in both splits: w = 2 / 3, logit = log 2.
+  const Trials m{4, 2, {1.0, 0.0, 3.0, 1.0, 2.0, 1.0, 4.0, 4.0}};
+  const Output out = run(m, 2);
+  ASSERT_EQ(out.logit.size(), 2u);
+  for (std::size_t i = 0; i < 2; ++i) {
+    EXPECT_EQ(out.selected[i], 0);
+    EXPECT_DOUBLE_EQ(out.logit[i], std::log(2.0));
+  }
+  EXPECT_DOUBLE_EQ(out.is_perf[0], std::sqrt(2.0));         // rows {1, 3}: mean 2, sd sqrt 2
+  EXPECT_DOUBLE_EQ(out.oos_perf[0], 3.0 / std::sqrt(2.0));  // rows {2, 4}: mean 3, sd sqrt 2
+  EXPECT_DOUBLE_EQ(out.is_perf[1], out.oos_perf[0]);
+  EXPECT_DOUBLE_EQ(out.oos_perf[1], out.is_perf[0]);
+}
+
+TEST(CscvSharpe, MatchesDirectComputation) {
+  for (const auto [n_obs, n_trials, n_blocks] :
+       {std::tuple{40u, 3u, 2u}, std::tuple{97u, 7u, 6u}, std::tuple{250u, 25u, 10u}}) {
+    const Trials m = random_trials(n_obs, n_trials, 1234 + n_obs);
+    const Output got = run(m, n_blocks);
+    const Output want = reference(m, n_blocks);
+    ASSERT_EQ(got.logit.size(), want.logit.size());
+    for (std::size_t i = 0; i < got.logit.size(); ++i) {
+      ASSERT_EQ(got.selected[i], want.selected[i]) << "split " << i;
+      EXPECT_NEAR(got.logit[i], want.logit[i], 1e-12);
+      EXPECT_NEAR(got.is_perf[i], want.is_perf[i], 1e-10);
+      EXPECT_NEAR(got.oos_perf[i], want.oos_perf[i], 1e-10);
+    }
+  }
+}
+
+TEST(CscvSharpe, TiesSelectFirstTrialAndShareTheRank) {
+  // Trials 0 and 1 are identical and profitable; trial 2 mirrors them. The IS
+  // winner is trial 0, which shares ranks 2 and 3 OOS with trial 1: rank 2.5.
+  std::mt19937_64 rng(7);
+  std::uniform_real_distribution<double> gain(0.5, 1.5);
+  Trials m{24, 3, {}};
+  for (std::size_t t = 0; t < m.n_obs; ++t) {
+    const double v = gain(rng);
+    m.values.insert(m.values.end(), {v, v, -v});
+  }
+  const Output out = run(m, 4);
+  for (std::size_t i = 0; i < out.logit.size(); ++i) {
+    EXPECT_EQ(out.selected[i], 0);
+    EXPECT_DOUBLE_EQ(out.logit[i], std::log(0.625 / 0.375));
+  }
+}
+
+TEST(CscvSharpe, ZeroVarianceIsAnError) {
+  Trials m = random_trials(20, 3, 3);
+  for (std::size_t t = 0; t < m.n_obs; ++t) {
+    m.values[t * m.n_trials + 1] = 0.001;
+  }
+  EXPECT_THROW(run(m, 4), std::domain_error);
+}
+
+TEST(CscvSharpe, RejectsInconsistentSizes) {
+  const Trials m = random_trials(20, 3, 5);
+  const Stats s = block_stats(m, 4);
+  Output out(n_combinations(4));
+  EXPECT_THROW(cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, 4, 4}, out.view()),
+               std::invalid_argument);
+  Output short_out(n_combinations(4) - 1);
+  EXPECT_THROW(cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, 4, 3}, short_out.view()),
+               std::invalid_argument);
+  EXPECT_THROW(cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, 3, 3}, out.view()),
+               std::invalid_argument);
+}
+
+}  // namespace

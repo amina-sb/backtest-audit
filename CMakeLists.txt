@@ -26,3 +26,8 @@ if(MSVC)
 else()
   target_compile_options(backtest_audit_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 endif()
+
+if(BACKTEST_AUDIT_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(cpp/tests)
+endif()
