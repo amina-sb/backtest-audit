@@ -32,7 +32,6 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from scipy.stats import rankdata
 
 __all__ = ["PBOResult", "probability_of_backtest_overfitting"]
 
@@ -148,6 +147,18 @@ def _split_performance_sharpe(
     )
 
 
+def _rank_of_selected(perf: NDArray[np.float64], best: NDArray[np.int64]) -> NDArray[np.float64]:
+    """Average rank (1 = lowest) of ``perf[i, best[i]]`` within row ``i``.
+
+    Equal to ``rankdata(perf, method="average", axis=1)[rows, best]`` but counts
+    smaller and equal values instead of sorting every row: ``O(N)`` per row.
+    """
+    value = np.take_along_axis(perf, best[:, None], axis=1)
+    below = np.count_nonzero(perf < value, axis=1)
+    equal = np.count_nonzero(perf == value, axis=1)
+    return below + (equal + 1) / 2.0
+
+
 def _split_performance_custom(
     m: NDArray[np.float64],
     blocks: list[NDArray[np.int64]],
@@ -215,7 +226,7 @@ def probability_of_backtest_overfitting(
             is_perf, oos_perf = _split_performance_custom(m, blocks, chunk, metric)
         best = np.argmax(is_perf, axis=1)
         rows = np.arange(chunk.shape[0])
-        oos_rank = rankdata(oos_perf, method="average", axis=1)[rows, best]
+        oos_rank = _rank_of_selected(oos_perf, best)
         omega = oos_rank / (n_trials + 1.0)
         stop = start + chunk.shape[0]
         logits[start:stop] = np.log(omega / (1.0 - omega))

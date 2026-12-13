@@ -189,11 +189,21 @@ The cost per split is flat in `S` (about 1.3, 7.5 and 100 microseconds for
 | Indicator matrix products and the rest of `_split_performance_sharpe` | 12% |
 | `put_along_axis` / `take_along_axis` and other glue | 4% |
 
-The largest item does more than it needs to: only the OOS rank of the IS
+The largest item did more than it needed to: only the OOS rank of the IS
 winner is used, and one value's average rank is a count of smaller and equal
-values, `O(N)` instead of the `O(N log N)` sort. That is the first change to
-make, in NumPy, before any compiled code; the C++ core then has to beat the
-improved NumPy path, not this one.
+values (`rank = #below + (#equal + 1) / 2`), `O(N)` instead of the
+`O(N log N)` sort. With that change (`_rank_of_selected`, tested against
+`rankdata` on data with ties), same machine and settings:
+
+| S | splits | N = 10 | N = 100 | N = 1,000 |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 924 | 0.001 s | 0.003 s | 0.048 s |
+| 16 | 12,870 | 0.011 s | 0.044 s | 0.520 s |
+| 20 | 184,756 | 0.180 s | 0.654 s | 8.55 s |
+
+That is 2.0-2.6 times faster for `N` of 100 and more. Ranking is now 5% of the
+profile; computing the Sharpe ratios from the sums is 58% and the matrix
+products 29%. This NumPy path is the baseline the C++ core has to beat.
 
 A custom `metric` takes the explicit loop: 0.94 s for `S = 12` and 9.1 s for
 `S = 16` at `N = 100`, about 90 times the fast path, almost all of it in the

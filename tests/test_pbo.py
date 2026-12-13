@@ -1,9 +1,11 @@
+import itertools
 import math
 
 import numpy as np
 import pytest
+from scipy.stats import rankdata
 
-from backtest_audit.pbo import probability_of_backtest_overfitting
+from backtest_audit.pbo import _rank_of_selected, probability_of_backtest_overfitting
 
 
 def _sharpe_cols(x: np.ndarray) -> np.ndarray:
@@ -57,6 +59,30 @@ def test_vectorised_sharpe_path_matches_generic_metric_path():
     np.testing.assert_allclose(fast.oos_performance, slow.oos_performance)
     np.testing.assert_array_equal(fast.selected, slow.selected)
     assert fast.pbo == slow.pbo
+
+
+def test_rank_of_selected_matches_rankdata_with_ties():
+    rng = np.random.default_rng(5)
+    perf = rng.integers(0, 6, size=(400, 9)).astype(float)  # many ties
+    best = rng.integers(0, 9, size=400)
+    expected = rankdata(perf, method="average", axis=1)[np.arange(400), best]
+    np.testing.assert_array_equal(_rank_of_selected(perf, best), expected)
+
+
+def test_logits_match_a_direct_implementation_of_cscv():
+    # Integer-valued returns give exactly tied OOS Sharpe ratios in some splits.
+    rng = np.random.default_rng(6)
+    m = rng.integers(-3, 4, size=(120, 7)).astype(float)
+    res = probability_of_backtest_overfitting(m, n_splits=6, metric=lambda r: r.sum(axis=0))
+    blocks = np.array_split(np.arange(120), 6)
+    expected = []
+    for combo in itertools.combinations(range(6), 3):
+        is_rows = np.concatenate([blocks[j] for j in combo])
+        oos_rows = np.concatenate([blocks[j] for j in range(6) if j not in combo])
+        best = int(np.argmax(m[is_rows].sum(axis=0)))
+        w = rankdata(m[oos_rows].sum(axis=0))[best] / 8.0
+        expected.append(math.log(w / (1 - w)))
+    np.testing.assert_allclose(res.logits, expected)
 
 
 def test_custom_metric_total_return():
