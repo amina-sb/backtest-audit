@@ -10,12 +10,25 @@ All notable changes to this project are documented here. The format follows
 
 - `benchmarks/bench_cscv.py`: wall-time grid for `probability_of_backtest_overfitting`
   over `S` and `N`; baseline and current timings are in docs/design.md, section 3.
+  `--backends numpy cpp` times both backends side by side.
+- C++20 CSCV kernel for the Sharpe-ratio metric (`cpp/`), bound with nanobind as
+  `backtest_audit._cscv`, with a GoogleTest suite and CMake presets for debug and
+  ASan + UBSan builds. 2-4 times faster than the NumPy path, same results.
+- `probability_of_backtest_overfitting(..., backend="auto" | "cpp" | "numpy")` and
+  `PBOResult.backend`. `"auto"` uses the compiled kernel when it was built.
+- CI builds and tests the C++ core with GCC and Clang, with and without sanitizers,
+  checks clang-format, and runs the Python suite on an install without the extension.
 
 ### Changed
 
 - `probability_of_backtest_overfitting` computes only the selected configuration's
   OOS rank instead of ranking every OOS row: 2.0-2.6 times faster for 100 or more
   configurations, same results.
+- The NumPy CSCV path computes the block sums once per run instead of once per chunk
+  of 1,024 splits (1.2-1.4 times faster at `S = 20`).
+- The package builds with scikit-build-core and CMake instead of hatchling. Installing
+  needs a C++20 compiler unless `-Ccmake.define.BACKTEST_AUDIT_BUILD_PYTHON=OFF` is
+  passed.
 
 ## [0.1.0] - 2026-12-10
 

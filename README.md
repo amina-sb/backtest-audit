@@ -32,7 +32,16 @@ pip install "backtest-audit @ git+https://github.com/amina-sb/backtest-audit"
 ```
 
 Requires Python 3.10+, NumPy and SciPy; add `[parquet]` after the package
-name to read Parquet files. To work on the code or run the bundled example:
+name to read Parquet files. Installing builds a small C++20 extension that
+speeds up the PBO (tested with GCC 13 and Clang 18). Without a compiler, skip
+it and everything runs on NumPy:
+
+```bash
+pip install "backtest-audit @ git+https://github.com/amina-sb/backtest-audit" \
+  -Ccmake.define.BACKTEST_AUDIT_BUILD_PYTHON=OFF
+```
+
+To work on the code or run the bundled example:
 
 ```bash
 git clone https://github.com/amina-sb/backtest-audit.git
@@ -136,6 +145,12 @@ print(f"with edge  : PBO={res.pbo:.2f}, column 3 picked in "
 noise only : PBO=0.59 over 12870 splits
 with edge  : PBO=0.00, column 3 picked in 100% of splits
 ```
+
+CSCV evaluates `C(S, S/2)` splits, 184,756 for `S = 20`. With the default
+Sharpe-ratio metric they run in the compiled kernel when it was built
+(`res.backend == "cpp"`), 2-4 times faster than the NumPy path with the same
+results; pass `backend="numpy"` to force the reference implementation.
+Timings are in [docs/design.md](docs/design.md), section 3.
 
 ### Multiple-testing haircuts
 
@@ -534,7 +549,7 @@ this exact command and checks that the output above is current.
 | `expected_max_sharpe(N, var)` | Expected best Sharpe ratio of N unskilled trials |
 | `deflated_sharpe_ratio(sr, T, n_trials=N, sharpe_variance=var)` | PSR against the expected maximum - DSR |
 | `deflated_sharpe_ratio_from_trials(returns_matrix)` | DSR straight from a `(T, N)` matrix of trial returns |
-| `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
+| `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None, backend="auto")` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
 | `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
@@ -578,6 +593,18 @@ pytest
 ruff check src tests examples && ruff format --check src tests examples
 mypy
 ```
+
+The C++ kernel has its own GoogleTest suite (fetched by CMake unless installed),
+built and run through CMake presets; `sanitize` adds ASan and UBSan:
+
+```bash
+cmake --preset dev && cmake --build --preset dev && ctest --preset dev
+cmake --preset sanitize && cmake --build --preset sanitize && ctest --preset sanitize
+clang-format --dry-run --Werror cpp/*/*.cpp cpp/include/backtest_audit/*.hpp
+python benchmarks/bench_cscv.py --backends numpy cpp
+```
+
+After changing C++ code, rerun `pip install -e ".[dev]"` to rebuild the extension.
 
 ## License
 

@@ -55,10 +55,16 @@ Given the returns of every strategy variant that was tried:
 - [x] Profile CSCV and record baseline timings for `S` in {12, 16, 20} and `N` up to 1,000
       (`benchmarks/bench_cscv.py`, docs/design.md section 3)
 - [x] Remove the full-row OOS ranking found by the profile (2.0-2.6x on the NumPy path)
-- [ ] C++20 core for the CSCV split loop, built with scikit-build-core + CMake and bound
+- [x] Compute the block sums once per run in the NumPy path (1.2-1.4x at `S = 20`)
+- [x] C++20 core for the CSCV split loop, built with scikit-build-core + CMake and bound
       with nanobind; the NumPy path stays as the fallback and the reference
-- [ ] C++ unit tests (GoogleTest via FetchContent) and Python tests that compare both paths
-- [ ] Wheels in CI; benchmarks in the README from measured runs only
+- [x] C++ unit tests (GoogleTest via FetchContent, ASan + UBSan preset) and Python tests
+      that compare both paths; CI for GCC, Clang and the pure-Python install
+- [x] Measured timings for both backends (2-4x, docs/design.md section 3)
+- [ ] Revolving-door enumeration of the IS half-sets: `O(N)` instead of `O(S N / 2)`
+      per split for the IS sums, output order kept by ranking each combination
+- [ ] Threads over disjoint ranges of splits
+- [ ] Wheels in CI (cibuildwheel) so installing does not need a compiler
 
 ## Ideas (post-MVP)
 
