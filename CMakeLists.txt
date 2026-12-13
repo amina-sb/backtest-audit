@@ -32,6 +32,8 @@ if(MSVC)
   target_compile_options(backtest_audit_core PRIVATE /W4)
 else()
   target_compile_options(backtest_audit_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+  # std::sqrt may set errno, which stops GCC from vectorising it; nothing here reads errno.
+  target_compile_options(backtest_audit_core PRIVATE -fno-math-errno)
 endif()
 
 if(BACKTEST_AUDIT_BUILD_TESTS)

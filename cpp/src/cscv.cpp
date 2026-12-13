@@ -11,20 +11,21 @@ namespace backtest_audit {
 namespace {
 
 // Per-period Sharpe ratio (ddof = 1) from a count, a sum and a sum of squares,
-// with the same round-off guard as the NumPy path.
-double sharpe_from_sums(double n, double s1, double s2) {
+// with the same operations and round-off guard as the NumPy path.
+inline double sharpe_from_sums(double n, double s1, double s2) {
   const double mean = s1 / n;
-  double var = (s2 - n * mean * mean) / (n - 1.0);
-  if (var < 0.0) {
-    var = 0.0;
+  const double var = (s2 - n * mean * mean) / (n - 1.0);
+  return mean / std::sqrt(var < 0.0 ? 0.0 : var);
+}
+
+// True if every value is finite. Kept separate from the loops that produce the
+// values so those stay branch-free and vectorise.
+bool all_finite(const std::vector<double>& values) {
+  bool ok = true;
+  for (const double v : values) {
+    ok &= std::abs(v) <= std::numeric_limits<double>::max();  // false for inf and NaN
   }
-  const double sr = mean / std::sqrt(var);
-  if (!std::isfinite(sr)) {
-    throw std::domain_error(
-        "a configuration has zero variance inside an IS/OOS split; "
-        "Sharpe ratio is undefined - drop constant columns or use fewer splits");
-  }
-  return sr;
+  return ok;
 }
 
 // Advance `c` (strictly increasing indices into [0, n)) to the next combination
@@ -101,6 +102,7 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
 
   std::vector<double> is_s1(n_trials);
   std::vector<double> is_s2(n_trials);
+  std::vector<double> is_sr(n_trials);
   std::vector<double> oos_sr(n_trials);
   std::vector<std::size_t> combo(n_blocks / 2);
   std::iota(combo.begin(), combo.end(), std::size_t{0});
@@ -121,16 +123,24 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
     }
     const double n_oos = n_total - n_is;
 
-    std::size_t best = 0;
-    double best_is = -std::numeric_limits<double>::infinity();
     for (std::size_t j = 0; j < n_trials; ++j) {
-      const double is_sr = sharpe_from_sums(n_is, is_s1[j], is_s2[j]);
-      if (is_sr > best_is) {
-        best_is = is_sr;
-        best = j;
-      }
+      is_sr[j] = sharpe_from_sums(n_is, is_s1[j], is_s2[j]);
       oos_sr[j] = sharpe_from_sums(n_oos, total_s1[j] - is_s1[j], total_s2[j] - is_s2[j]);
     }
+    if (!all_finite(is_sr) || !all_finite(oos_sr)) {
+      throw std::domain_error(
+          "a configuration has zero variance inside an IS/OOS split; "
+          "Sharpe ratio is undefined - drop constant columns or use fewer splits");
+    }
+
+    // First maximum, like numpy.argmax.
+    std::size_t best = 0;
+    for (std::size_t j = 1; j < n_trials; ++j) {
+      if (is_sr[j] > is_sr[best]) {
+        best = j;
+      }
+    }
+    const double best_is = is_sr[best];
 
     // Average rank (1 = lowest) of the winner's OOS Sharpe ratio, ties shared.
     const double value = oos_sr[best];
