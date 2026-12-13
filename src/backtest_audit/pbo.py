@@ -128,14 +128,29 @@ def _sharpe_from_sums(
     return sr
 
 
+@dataclass(frozen=True)
+class _BlockStats:
+    """Row count, column sums and column sums of squares of each row block."""
+
+    count: NDArray[np.float64]  # (S,)
+    sum: NDArray[np.float64]  # (S, N)
+    sum_sq: NDArray[np.float64]  # (S, N)
+
+
+def _block_stats(m: NDArray[np.float64], blocks: list[NDArray[np.int64]]) -> _BlockStats:
+    return _BlockStats(
+        count=np.array([b.size for b in blocks], dtype=np.float64),
+        sum=np.stack([m[b].sum(axis=0) for b in blocks]),
+        sum_sq=np.stack([(m[b] ** 2).sum(axis=0) for b in blocks]),
+    )
+
+
 def _split_performance_sharpe(
-    m: NDArray[np.float64], blocks: list[NDArray[np.int64]], combos: NDArray[np.int64]
+    stats: _BlockStats, combos: NDArray[np.int64]
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Vectorised IS/OOS Sharpe ratios for a chunk of combinations."""
-    counts = np.array([b.size for b in blocks], dtype=np.float64)
-    s1 = np.stack([m[b].sum(axis=0) for b in blocks])  # (S, N)
-    s2 = np.stack([(m[b] ** 2).sum(axis=0) for b in blocks])
-    indicator = np.zeros((combos.shape[0], len(blocks)))
+    counts, s1, s2 = stats.count, stats.sum, stats.sum_sq
+    indicator = np.zeros((combos.shape[0], counts.size))
     np.put_along_axis(indicator, combos, 1.0, axis=1)
     n_is = (indicator @ counts)[:, None]
     s1_is, s2_is = indicator @ s1, indicator @ s2
@@ -217,12 +232,15 @@ def probability_of_backtest_overfitting(
     oos_sel = np.empty(n_comb)
     selected = np.empty(n_comb, dtype=np.int64)
 
+    stats = _block_stats(m, blocks) if metric is None else None
+
     start = 0
     while start < n_comb:
         chunk = np.array(list(itertools.islice(all_combos, _CHUNK)), dtype=np.int64)
-        if metric is None:
-            is_perf, oos_perf = _split_performance_sharpe(m, blocks, chunk)
+        if stats is not None:
+            is_perf, oos_perf = _split_performance_sharpe(stats, chunk)
         else:
+            assert metric is not None
             is_perf, oos_perf = _split_performance_custom(m, blocks, chunk, metric)
         best = np.argmax(is_perf, axis=1)
         rows = np.arange(chunk.shape[0])
