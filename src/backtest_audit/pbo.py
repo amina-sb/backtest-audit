@@ -29,13 +29,20 @@ import itertools
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+try:
+    from backtest_audit import _cscv
+except ImportError:  # installed with BACKTEST_AUDIT_BUILD_PYTHON=OFF
+    _cscv = None  # type: ignore[assignment]
+
 __all__ = ["PBOResult", "probability_of_backtest_overfitting"]
 
 Metric = Callable[[NDArray[np.float64]], NDArray[np.float64]]
+Backend = Literal["auto", "cpp", "numpy"]
 
 _CHUNK = 1024
 
@@ -68,6 +75,8 @@ class PBOResult:
         Number of row blocks ``S``.
     n_trials:
         Number of configurations ``N``.
+    backend:
+        ``"cpp"`` if the compiled kernel evaluated the splits, else ``"numpy"``.
     """
 
     pbo: float
@@ -80,6 +89,7 @@ class PBOResult:
     degradation_intercept: float
     n_splits: int
     n_trials: int
+    backend: str = "numpy"
 
     @property
     def n_combinations(self) -> int:
@@ -91,6 +101,23 @@ class PBOResult:
         """Share of splits in which each configuration was the IS winner."""
         counts = np.bincount(self.selected, minlength=self.n_trials)
         return counts / counts.sum()
+
+
+def _use_compiled(backend: str, metric: Metric | None) -> bool:
+    if backend == "numpy":
+        return False
+    if backend == "auto":
+        return metric is None and _cscv is not None
+    if backend != "cpp":
+        raise ValueError(f"backend must be 'auto', 'cpp' or 'numpy', got {backend!r}")
+    if metric is not None:
+        raise ValueError("the compiled backend supports only the default Sharpe-ratio metric")
+    if _cscv is None:
+        raise RuntimeError(
+            "backtest_audit was built without the compiled core; reinstall with a C++20 "
+            "compiler or use backend='numpy'"
+        )
+    return True
 
 
 def _validate(trial_returns: ArrayLike, n_splits: int) -> NDArray[np.float64]:
@@ -194,11 +221,45 @@ def _split_performance_custom(
     return is_perf, oos_perf
 
 
+def _cscv_numpy(
+    m: NDArray[np.float64],
+    blocks: list[NDArray[np.int64]],
+    metric: Metric | None,
+    logits: NDArray[np.float64],
+    is_sel: NDArray[np.float64],
+    oos_sel: NDArray[np.float64],
+    selected: NDArray[np.int64],
+) -> None:
+    """Fill the per-split outputs, 1,024 splits at a time."""
+    n_trials = m.shape[1]
+    all_combos = itertools.combinations(range(len(blocks)), len(blocks) // 2)
+    stats = _block_stats(m, blocks) if metric is None else None
+    start = 0
+    while start < logits.size:
+        chunk = np.array(list(itertools.islice(all_combos, _CHUNK)), dtype=np.int64)
+        if metric is None:
+            assert stats is not None
+            is_perf, oos_perf = _split_performance_sharpe(stats, chunk)
+        else:
+            is_perf, oos_perf = _split_performance_custom(m, blocks, chunk, metric)
+        best = np.argmax(is_perf, axis=1)
+        rows = np.arange(chunk.shape[0])
+        oos_rank = _rank_of_selected(oos_perf, best)
+        omega = oos_rank / (n_trials + 1.0)
+        stop = start + chunk.shape[0]
+        logits[start:stop] = np.log(omega / (1.0 - omega))
+        is_sel[start:stop] = is_perf[rows, best]
+        oos_sel[start:stop] = oos_perf[rows, best]
+        selected[start:stop] = best
+        start = stop
+
+
 def probability_of_backtest_overfitting(
     trial_returns: ArrayLike,
     *,
     n_splits: int = 16,
     metric: Metric | None = None,
+    backend: Backend = "auto",
 ) -> PBOResult:
     """Estimate the probability of backtest overfitting with CSCV.
 
@@ -215,16 +276,21 @@ def probability_of_backtest_overfitting(
         Performance measure used both to select IS and to rank OOS. Receives
         a ``(t, N)`` array of returns and must return ``N`` scores where
         higher is better. Defaults to the per-period Sharpe ratio, which uses
-        a fast vectorised path.
+        a fast path computed from per-block sums.
+    backend:
+        Where the Sharpe-ratio splits are evaluated: ``"cpp"`` (the compiled
+        kernel), ``"numpy"``, or ``"auto"`` (compiled if it was built, else
+        NumPy). Both give the same results up to floating-point round-off.
+        A custom ``metric`` always runs in Python.
 
     Returns
     -------
     PBOResult
     """
     m = _validate(trial_returns, n_splits)
+    use_cpp = _use_compiled(backend, metric)
     n_trials = m.shape[1]
     blocks = [np.asarray(b) for b in np.array_split(np.arange(m.shape[0]), n_splits)]
-    all_combos = itertools.combinations(range(n_splits), n_splits // 2)
     n_comb = math.comb(n_splits, n_splits // 2)
 
     logits = np.empty(n_comb)
@@ -232,26 +298,11 @@ def probability_of_backtest_overfitting(
     oos_sel = np.empty(n_comb)
     selected = np.empty(n_comb, dtype=np.int64)
 
-    stats = _block_stats(m, blocks) if metric is None else None
-
-    start = 0
-    while start < n_comb:
-        chunk = np.array(list(itertools.islice(all_combos, _CHUNK)), dtype=np.int64)
-        if stats is not None:
-            is_perf, oos_perf = _split_performance_sharpe(stats, chunk)
-        else:
-            assert metric is not None
-            is_perf, oos_perf = _split_performance_custom(m, blocks, chunk, metric)
-        best = np.argmax(is_perf, axis=1)
-        rows = np.arange(chunk.shape[0])
-        oos_rank = _rank_of_selected(oos_perf, best)
-        omega = oos_rank / (n_trials + 1.0)
-        stop = start + chunk.shape[0]
-        logits[start:stop] = np.log(omega / (1.0 - omega))
-        is_sel[start:stop] = is_perf[rows, best]
-        oos_sel[start:stop] = oos_perf[rows, best]
-        selected[start:stop] = best
-        start = stop
+    if use_cpp:
+        stats = _block_stats(m, blocks)
+        _cscv.cscv_sharpe(stats.count, stats.sum, stats.sum_sq, logits, is_sel, oos_sel, selected)
+    else:
+        _cscv_numpy(m, blocks, metric, logits, is_sel, oos_sel, selected)
 
     if np.ptp(is_sel) > 0:
         slope, intercept = np.polyfit(is_sel, oos_sel, 1)
@@ -269,4 +320,5 @@ def probability_of_backtest_overfitting(
         degradation_intercept=float(intercept),
         n_splits=n_splits,
         n_trials=n_trials,
+        backend="cpp" if use_cpp else "numpy",
     )

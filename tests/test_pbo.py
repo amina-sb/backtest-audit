@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from scipy.stats import rankdata
 
+from backtest_audit import pbo as pbo_module
 from backtest_audit.pbo import _rank_of_selected, probability_of_backtest_overfitting
 
 
@@ -142,3 +143,70 @@ def test_nan_and_constant_columns_rejected():
     m[:, 2] = 0.001
     with pytest.raises(ValueError, match="zero variance"):
         probability_of_backtest_overfitting(m, n_splits=4)
+
+
+compiled = pytest.mark.skipif(pbo_module._cscv is None, reason="built without the C++ core")
+
+
+@compiled
+@pytest.mark.parametrize(
+    ("t", "n", "s"), [(40, 2, 2), (97, 7, 6), (1_000, 30, 10), (2_520, 200, 12), (500, 5, 16)]
+)
+def test_compiled_and_numpy_backends_agree(t, n, s):
+    rng = np.random.default_rng(t + n + s)
+    m = rng.normal(0.0003, 0.01, size=(t, n))
+    m[:, 0] += 0.001  # a real edge somewhere, so selection is not pure noise
+    fast = probability_of_backtest_overfitting(m, n_splits=s, backend="cpp")
+    ref = probability_of_backtest_overfitting(m, n_splits=s, backend="numpy")
+    assert (fast.backend, ref.backend) == ("cpp", "numpy")
+    np.testing.assert_array_equal(fast.selected, ref.selected)
+    np.testing.assert_allclose(fast.logits, ref.logits, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(fast.is_performance, ref.is_performance, rtol=1e-10)
+    np.testing.assert_allclose(fast.oos_performance, ref.oos_performance, rtol=1e-10)
+    assert fast.pbo == ref.pbo
+    assert fast.prob_oos_loss == ref.prob_oos_loss
+
+
+@compiled
+def test_compiled_backend_shares_ranks_on_ties():
+    rng = np.random.default_rng(3)
+    base = rng.uniform(0.5, 1.5, size=(64, 1))
+    m = np.hstack([base, base, -base, rng.normal(0, 1, size=(64, 2))])
+    fast = probability_of_backtest_overfitting(m, n_splits=8, backend="cpp")
+    ref = probability_of_backtest_overfitting(m, n_splits=8, backend="numpy")
+    np.testing.assert_array_equal(fast.selected, ref.selected)
+    np.testing.assert_allclose(fast.logits, ref.logits, rtol=0, atol=1e-12)
+
+
+@compiled
+def test_compiled_backend_rejects_constant_columns_like_numpy():
+    m = np.random.default_rng(0).normal(size=(100, 4))
+    m[:, 2] = 0.01
+    for backend in ("cpp", "numpy"):
+        with pytest.raises(ValueError, match="zero variance"):
+            probability_of_backtest_overfitting(m, n_splits=4, backend=backend)
+
+
+def test_auto_backend_uses_numpy_for_custom_metrics():
+    m = np.random.default_rng(0).normal(size=(100, 4))
+    res = probability_of_backtest_overfitting(m, n_splits=4, metric=lambda x: x.sum(axis=0))
+    assert res.backend == "numpy"
+
+
+def test_auto_backend_falls_back_without_the_compiled_core(monkeypatch):
+    monkeypatch.setattr(pbo_module, "_cscv", None)
+    m = np.random.default_rng(0).normal(size=(100, 4))
+    assert probability_of_backtest_overfitting(m, n_splits=4).backend == "numpy"
+    with pytest.raises(RuntimeError, match="without the compiled core"):
+        probability_of_backtest_overfitting(m, n_splits=4, backend="cpp")
+
+
+def test_backend_argument_is_checked():
+    m = np.random.default_rng(0).normal(size=(100, 4))
+    with pytest.raises(ValueError, match="backend must be"):
+        probability_of_backtest_overfitting(m, n_splits=4, backend="fortran")  # type: ignore[arg-type]
+    if pbo_module._cscv is not None:
+        with pytest.raises(ValueError, match="only the default Sharpe-ratio metric"):
+            probability_of_backtest_overfitting(
+                m, n_splits=4, metric=lambda x: x.sum(axis=0), backend="cpp"
+            )
