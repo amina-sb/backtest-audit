@@ -8,17 +8,10 @@
 #include <vector>
 
 #include "backtest_audit/combinations.hpp"
+#include "backtest_audit/sharpe_sums.hpp"
 
 namespace backtest_audit {
 namespace {
-
-// Per-period Sharpe ratio (ddof = 1) from a count, a sum and a sum of squares,
-// with the same operations and round-off guard as the NumPy path.
-inline double sharpe_from_sums(double n, double s1, double s2) {
-  const double mean = s1 / n;
-  const double var = (s2 - n * mean * mean) / (n - 1.0);
-  return mean / std::sqrt(var < 0.0 ? 0.0 : var);
-}
 
 // True if every value is finite. Kept separate from the loops that produce the
 // values so those stay branch-free and vectorise.
