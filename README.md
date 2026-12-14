@@ -148,8 +148,9 @@ with edge  : PBO=0.00, column 3 picked in 100% of splits
 
 CSCV evaluates `C(S, S/2)` splits, 184,756 for `S = 20`. With the default
 Sharpe-ratio metric they run in the compiled kernel when it was built
-(`res.backend == "cpp"`), 2-4 times faster than the NumPy path with the same
-results; pass `backend="numpy"` to force the reference implementation.
+(`res.backend == "cpp"`), 4-8 times faster than the NumPy path on the machine
+measured, with the same results up to round-off in last-bit near-ties; pass
+`backend="numpy"` to force the reference implementation.
 Timings are in [docs/design.md](docs/design.md), section 3.
 
 ### Multiple-testing haircuts
