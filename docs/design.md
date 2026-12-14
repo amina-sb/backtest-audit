@@ -227,10 +227,12 @@ Sharpe ratios over the rows of each half, full sort for the rank). Outputs are
 NumPy arrays allocated by the caller and filled in place, so no ownership
 crosses the boundary, and the binding releases the GIL while the loop runs.
 
-**Same answers as NumPy.** Splits are enumerated in lexicographic order, the
-order of `itertools.combinations`, so the per-split arrays line up. The Sharpe
-ratio uses the same operations as `_sharpe_from_sums` (divide by `n`, clamp
-negative variance to 0), the IS winner is the first maximum (`numpy.argmax`)
+**Same answers as NumPy.** Split results are stored in lexicographic order of
+the IS half-sets, the order of `itertools.combinations`, so the per-split
+arrays line up (the kernel visits the splits in a different order; see
+"Incremental in-sample sums" below). The Sharpe ratio uses the same
+operations as `_sharpe_from_sums` (divide by `n`, clamp negative variance to
+0), the IS winner is the first maximum (`numpy.argmax`)
 and the OOS rank is the same below/equal count. The two paths sum blocks in a
 different order (an explicit loop versus a 0/1 matrix product), so they agree
 to round-off, not bit for bit: the Python tests require identical selections,
@@ -289,17 +291,71 @@ kernel mainly saves temporaries and the 0/1 matrix products. The remaining
 cost per split is the `S/2` block additions for the IS sums and `2N` divisions
 and square roots for the Sharpe ratios.
 
-**Next steps, in order of expected gain.**
+**Incremental in-sample sums.** The kernel visits the half-sets in
+revolving-door order (Knuth, TAOCP 4A, Algorithm 7.2.1.3R,
+`cpp/src/combinations.cpp`): each set differs from the previous one by one
+block removed and one added, so the IS sums of a split are the previous
+split's plus one block minus another, `O(N)` instead of `O(S N / 2)`. Two
+details keep the results where they were:
 
-1. *Revolving-door enumeration* (Knuth, TAOCP 4A, Algorithm 7.2.1.3R):
-   consecutive half-sets differ by one block swapped in and one out, so the IS
-   sums update in `O(N)` instead of `O(S N / 2)`. Each split's position in
-   lexicographic order is its rank in the combinatorial number system, an
-   `O(S)` computation, so the output order can stay unchanged. Accumulated
-   round-off from long chains of updates needs a bound or a periodic
-   recomputation from scratch.
-2. *Threads* over disjoint ranges of splits (the outputs are independent),
-   which pairs naturally with unranking a starting combination per thread.
+- *Order.* Each split's outputs are written at the lexicographic rank of its
+  half-set, which the combinatorial number system gives in `O(S)`: with the
+  set reflected to `d_i = S - 1 - c_i`, lexicographic order of `c` is reverse
+  colexicographic order of `d`, so
+  `rank(c) = C(S, S/2) - 1 - sum_i C(S - 1 - c_i, S/2 - i)`. The per-split
+  arrays therefore keep the `itertools.combinations` order. Both the
+  enumeration and the ranking are tested against brute force for every
+  `(n, k)` with `n <= 12`.
+- *Round-off.* An update `s <- s + (a - b)` adds at most about
+  `2u (|a| + |b| + |s|)` of absolute error (`u = 2^-53`), so after `r`
+  updates the error in a sum is `O(r u B)`, with `B` the largest absolute
+  block sum (the recursive-summation bound, Higham 2002, section 4.2). Returns
+  have means close to zero, so a half's sum is a small difference of larger
+  block sums and the error shows in the mean first. Measured at `S = 20`
+  (184,756 splits, `N = 100`, daily-like returns), chains that are never
+  restarted reach a relative error of `6e-8` in near-zero Sharpe ratios and
+  `1e-12` absolute, which breaks the agreement with NumPy promised above. The
+  kernel therefore rebuilds the sums from the blocks every 64 splits; the
+  error then stays below `1e-15` absolute, the same order as summing from
+  scratch, and the rebuilds cost `S / 128` of a block pass per split. A
+  GoogleTest case checks every split at `S = 20` against sums added up from
+  scratch with a `1e-14` tolerance and fails without the rebuild.
+
+Measured with `bench_cscv.py --backends cpp`, `T = 2,520`, best of three, two
+runs each, one core of a 2.3 GHz Xeon (cloud VM, SSE2 only). Microseconds per
+split, before and after:
+
+| S | N | lexicographic, rebuilt sums | revolving door | speed-up |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 10 | 0.19 | 0.17 | 1.1x |
+| 20 | 10 | 0.19 | 0.17 | 1.1x |
+| 16 | 100 | 1.10 | 0.92 | 1.2x |
+| 20 | 100 | 1.10 | 1.03 | 1.07x |
+| 16 | 1,000 | 10.1 | 8.3 | 1.2x |
+| 20 | 1,000 | 10.1 | 7.5 | 1.3x |
+
+Less than the `S / 2 = 10` vector additions saved suggested: those additions
+were cheap, vectorised and in L1 cache, while the rest of a split is
+unchanged. Timing variants of the kernel with the square root removed, and
+then the division as well, puts the square roots at about a quarter of the
+remaining time at `N = 1,000` and the divisions at a further tenth; the rest
+is the six other `O(N)` passes (IS update, two Sharpe-ratio fills, finiteness
+check, argmax, rank count). Against NumPy the kernel is now 3.3-5.3 times
+faster on this machine.
+
+**Next steps.**
+
+1. *Fewer square roots.* Only the IS winner's Sharpe ratio and the OOS
+   Sharpe ratio of that winner are reported; selection and ranking need only
+   comparisons, which `sign(m) m^2 / v` preserves without a square root.
+   Exact ties stay ties (identical inputs give identical values), but values
+   that differ in the last bit could order differently from the NumPy path,
+   so this needs the parity tests to say what "same results" means.
+2. *Threads* over disjoint ranges of splits. The revolving-door order is
+   recursive (`R(n, k)` is `R(n - 1, k)` followed by `R(n - 1, k - 1)`
+   reversed, each set extended by `n - 1`), so it splits into independent
+   sub-sequences whose starting sets are known, and the lexicographic ranks
+   already let each thread write its own outputs.
 
 ## 4. Multiple-testing haircuts (`haircut.py`)
 
@@ -771,6 +827,8 @@ inventing delisting returns.
   University Press.
 - Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio
   Management* 42(1).
+- Higham, N. J. (2002). *Accuracy and Stability of Numerical Algorithms*,
+  2nd ed. SIAM.
 - Knuth, D. E. (2011). *The Art of Computer Programming, Volume 4A:
   Combinatorial Algorithms, Part 1*. Addison-Wesley. Section 7.2.1.3.
 - Kyle, A. S. (1985). Continuous Auctions and Insider Trading.
