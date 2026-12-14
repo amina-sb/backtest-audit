@@ -28,6 +28,11 @@ All notable changes to this project are documented here. The format follows
   the in-sample sums with one block swap per split instead of re-adding half the
   blocks, rebuilding them every 64 splits to bound round-off. 1.1-1.3 times faster;
   results and their order are unchanged.
+- The compiled CSCV kernel selects and ranks trials on `sign(SR) SR^2 / (n - 1)`,
+  computed without a square root, and takes square roots only for the two reported
+  Sharpe ratios per split: 1.4-1.6 times faster for 100 or more configurations.
+  Selections can differ from the NumPy path only where two Sharpe ratios agree to a
+  few ulps (docs/design.md, section 3).
 - The NumPy CSCV path computes the block sums once per run instead of once per chunk
   of 1,024 splits (1.2-1.4 times faster at `S = 20`).
 - The package builds with scikit-build-core and CMake instead of hatchling. Installing

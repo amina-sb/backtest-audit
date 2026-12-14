@@ -64,8 +64,13 @@ Given the returns of every strategy variant that was tried:
 - [x] Revolving-door enumeration of the IS half-sets: `O(N)` instead of `O(S N / 2)`
       per split for the IS sums, output order kept by ranking each combination,
       periodic rebuild against round-off (1.1-1.3x; square roots now dominate)
-- [ ] Select and rank on `sign(m) m^2 / v` so only the two reported Sharpe ratios
-      need a square root; decide what parity with NumPy means for last-bit near-ties
+- [x] Select and rank on `sign(m) m^2 / v` so only the two reported Sharpe ratios
+      need a square root (1.4-1.6x); parity with NumPy defined and tested: exact and
+      power-of-two ties stay ties, other orders agree outside last-bit near-ties
+- [ ] Treat Sharpe ratios within a small relative tolerance as tied, in both paths:
+      copies of a trial rescaled by a non-power-of-two factor are true ties that
+      round-off breaks, which moves PBO (0.70 vs 0.65 between backends in one case;
+      docs/design.md, section 3, "Rescaled copies")
 - [ ] Threads over disjoint ranges of splits (sub-sequences of the revolving-door order)
 - [ ] Wheels in CI (cibuildwheel) so installing does not need a compiler
 
