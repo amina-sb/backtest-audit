@@ -61,9 +61,12 @@ Given the returns of every strategy variant that was tried:
 - [x] C++ unit tests (GoogleTest via FetchContent, ASan + UBSan preset) and Python tests
       that compare both paths; CI for GCC, Clang and the pure-Python install
 - [x] Measured timings for both backends (2-4x, docs/design.md section 3)
-- [ ] Revolving-door enumeration of the IS half-sets: `O(N)` instead of `O(S N / 2)`
-      per split for the IS sums, output order kept by ranking each combination
-- [ ] Threads over disjoint ranges of splits
+- [x] Revolving-door enumeration of the IS half-sets: `O(N)` instead of `O(S N / 2)`
+      per split for the IS sums, output order kept by ranking each combination,
+      periodic rebuild against round-off (1.1-1.3x; square roots now dominate)
+- [ ] Select and rank on `sign(m) m^2 / v` so only the two reported Sharpe ratios
+      need a square root; decide what parity with NumPy means for last-bit near-ties
+- [ ] Threads over disjoint ranges of splits (sub-sequences of the revolving-door order)
 - [ ] Wheels in CI (cibuildwheel) so installing does not need a compiler
 
 ## Ideas (post-MVP)

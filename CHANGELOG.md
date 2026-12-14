@@ -24,6 +24,10 @@ All notable changes to this project are documented here. The format follows
 - `probability_of_backtest_overfitting` computes only the selected configuration's
   OOS rank instead of ranking every OOS row: 2.0-2.6 times faster for 100 or more
   configurations, same results.
+- The compiled CSCV kernel visits the splits in revolving-door order and updates
+  the in-sample sums with one block swap per split instead of re-adding half the
+  blocks, rebuilding them every 64 splits to bound round-off. 1.1-1.3 times faster;
+  results and their order are unchanged.
 - The NumPy CSCV path computes the block sums once per run instead of once per chunk
   of 1,024 splits (1.2-1.4 times faster at `S = 20`).
 - The package builds with scikit-build-core and CMake instead of hatchling. Installing
