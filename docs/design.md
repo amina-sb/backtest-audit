@@ -230,16 +230,26 @@ crosses the boundary, and the binding releases the GIL while the loop runs.
 **Same answers as NumPy.** Split results are stored in lexicographic order of
 the IS half-sets, the order of `itertools.combinations`, so the per-split
 arrays line up (the kernel visits the splits in a different order; see
-"Incremental in-sample sums" below). The Sharpe ratio uses the same
+"Incremental in-sample sums" below). The reported Sharpe ratios use the same
 operations as `_sharpe_from_sums` (divide by `n`, clamp negative variance to
-0), the IS winner is the first maximum (`numpy.argmax`)
-and the OOS rank is the same below/equal count. The two paths sum blocks in a
-different order (an explicit loop versus a 0/1 matrix product), so they agree
-to round-off, not bit for bit: the Python tests require identical selections,
-logits within `1e-12` and Sharpe ratios within a relative `1e-10` on uneven
-blocks, ties and several `(S, N)`. A near-tie between two configurations at the
-level of the last bit could in principle select differently; on data with
-real ties (identical columns) both paths pick the same first index.
+0), the IS winner is the first maximum (`numpy.argmax`) and the OOS rank is
+the same below/equal count, although the kernel compares an order key rather
+than the Sharpe ratios themselves (see "Order key" below). The two paths sum
+blocks in a different order (an explicit loop versus a 0/1 matrix product),
+so they agree to round-off, not bit for bit. What "same results" means:
+
+- Exact ties stay ties in both paths: identical columns, and copies rescaled
+  by a power of two (2x, 0.5x leverage), whose sums differ only by an exact
+  power of two. Both pick the first such column and share its OOS rank.
+- Everywhere else the paths order trials identically unless two Sharpe ratios
+  agree to within a few ulps in some half, where either path's choice is
+  decided by round-off.
+- The Python tests require identical selections, logits within `1e-12` and
+  Sharpe ratios within a relative `1e-10` on uneven blocks, ties, power-of-two
+  copies and several `(S, N)`.
+
+Last-bit near-ties are not only a theoretical case; see "Rescaled copies"
+below.
 
 **Build.** scikit-build-core drives CMake, which builds a static core library,
 the GoogleTest suite (`cmake --preset dev` or `sanitize` for ASan + UBSan) and
@@ -343,14 +353,76 @@ is the six other `O(N)` passes (IS update, two Sharpe-ratio fills, finiteness
 check, argmax, rank count). Against NumPy the kernel is now 3.3-5.3 times
 faster on this machine.
 
+**Order key.** Only two Sharpe ratios per split are reported: the IS
+winner's IS and OOS values. Selection and ranking need only comparisons, and
+for trials with the same count `n` (all trials in one half of a split) the
+key
+
+    k = m |m| / v',   m = s1 / n,   v' = s2 - n m^2 = (n - 1) var
+
+equals `sign(SR) SR^2 / (n - 1)`, a strictly increasing function of the Sharpe
+ratio `SR = m / sqrt(var)`. Selecting and ranking on `k` therefore gives the
+same order without a square root (`cpp/include/backtest_audit/sharpe_sums.hpp`);
+the two reported values are computed with `sharpe_from_sums` afterwards.
+Details:
+
+- `v'` is the same expression as in `sharpe_from_sums` before the division
+  by `n - 1`, with the same clamp at 0, so `k` is non-finite exactly when the
+  Sharpe ratio is, and constant columns are rejected as before. The exceptions
+  are extremes no return series reaches: `m^2 / v'` overflowing (`|SR|` above
+  about `1e154`) or `v' / (n - 1)` underflowing to zero.
+- `k` and `SR` are rounded differently, so two Sharpe ratios a few ulps apart
+  can order differently under `k`. A GoogleTest case draws 20,000 pairs of
+  return series and requires the same order wherever the Sharpe ratios differ
+  by more than 8 ulps; identical inputs and power-of-two copies give identical
+  keys.
+- One division per trial remains. Comparing `m_a |m_a| v'_b` with
+  `m_b |m_b| v'_a` would remove it from the rank count, but not from the
+  argmax without making that loop sequential, and products of four small
+  numbers underflow much earlier than `k` does.
+
+Measured with `bench_cscv.py --backends cpp`, `T = 2,520`, best of three, two
+runs each, same 2.3 GHz Xeon (SSE2 only). Microseconds per split:
+
+| N | Sharpe ratios | order key | speed-up |
+| ---: | ---: | ---: | ---: |
+| 10 | 0.14 | 0.12 | 1.15x |
+| 100 | 0.88 | 0.60 | 1.45x |
+| 1,000 | 7.5 | 4.6 | 1.6x |
+
+The same for `S = 16` and `20`, since the cost per split does not depend on
+`S`. Against NumPy (`--backends numpy cpp`, one run) the kernel is now 4.2-7.9
+times faster, the larger gains at `N = 1,000`.
+
+**Rescaled copies.** A trial matrix often contains the same signal at several
+position sizes. A copy scaled by `c > 0` has exactly the same Sharpe ratio, so
+the two are a true tie, but unless `c` is a power of two the computed values
+differ in the last bits, and which copy leads - in the IS argmax and in the
+OOS count - is decided by round-off. With `T = 1,000`, `N = 6`, `S = 12` (924
+splits) and trial 1 set to `c` times trial 0:
+
+| c | selections that differ | PBO, C++ | PBO, NumPy |
+| ---: | ---: | ---: | ---: |
+| 2 | 0 | 0.214 | 0.214 |
+| 1.5 | 121 | 0.696 | 0.655 |
+| 0.7 | 69 | 0.517 | 0.508 |
+
+The NumPy figures are unchanged from before the order key (the C++ kernel
+comparing Sharpe ratios gave 0.701 and 0.513), so the order key did not cause
+this: the paths already summed in different orders. More importantly, each
+path's PBO on its own depends on round-off: the twin of the IS winner should
+share its OOS rank (`+0.5`) but lands just below (`+0`) or above (`+1`) it, which
+moves logits across zero when `N` is small. Treating Sharpe ratios within a
+small relative tolerance as tied would fix both, at the cost of choosing a
+tolerance that exceeds the round-off of the sums (which grows with `T` and with
+cancellation in near-zero means) without merging genuinely different trials;
+this is the next item on the roadmap. Until then, dropping exact rescaled
+duplicates before calling `probability_of_backtest_overfitting` avoids the
+problem; a rescaled copy adds nothing to the selection.
+
 **Next steps.**
 
-1. *Fewer square roots.* Only the IS winner's Sharpe ratio and the OOS
-   Sharpe ratio of that winner are reported; selection and ranking need only
-   comparisons, which `sign(m) m^2 / v` preserves without a square root.
-   Exact ties stay ties (identical inputs give identical values), but values
-   that differ in the last bit could order differently from the NumPy path,
-   so this needs the parity tests to say what "same results" means.
+1. *Near-tie tolerance* for rescaled copies, in both paths (above).
 2. *Threads* over disjoint ranges of splits. The revolving-door order is
    recursive (`R(n, k)` is `R(n - 1, k)` followed by `R(n - 1, k - 1)`
    reversed, each set extended by `n - 1`), so it splits into independent
@@ -803,6 +875,10 @@ inventing delisting returns.
   how many were run.
 - The CLI reads a first column of numeric bar numbers with a header as data,
   not labels. Write such files without the column, or with an unnamed one.
+- CSCV treats rescaled copies of a trial (same signal, different position
+  size) as distinct, and round-off decides their order; PBO with such copies
+  can move by a few hundredths between runs on different backends (section 3,
+  "Rescaled copies").
 - The perturbation test multiplies every numeric column, including columns
   where scaling is meaningless (dummy variables, IDs). Users should pass only
   the market data the pipeline reads.
