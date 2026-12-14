@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <random>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "backtest_audit/cscv.hpp"
@@ -189,6 +190,53 @@ TEST(CscvSharpe, MatchesDirectComputation) {
       EXPECT_NEAR(got.is_perf[i], want.is_perf[i], 1e-10);
       EXPECT_NEAR(got.oos_perf[i], want.oos_perf[i], 1e-10);
     }
+  }
+}
+
+// IS and OOS Sharpe ratios of each split's selected trial from block sums
+// added up from scratch, in lexicographic order: what the kernel computed
+// before it updated the sums incrementally.
+std::pair<std::vector<double>, std::vector<double>> from_scratch_sharpe(
+    const Stats& s, std::size_t n_blocks, std::size_t n_trials,
+    const std::vector<std::int64_t>& selected) {
+  std::vector<std::vector<std::size_t>> halves;
+  std::vector<std::size_t> chosen;
+  each_half(n_blocks, n_blocks / 2, 0, chosen, halves);
+  const auto sharpe = [](double n, double s1, double s2) {
+    const double mean = s1 / n;
+    return mean / std::sqrt((s2 - n * mean * mean) / (n - 1.0));
+  };
+  std::vector<double> is_sr(halves.size()), oos_sr(halves.size());
+  for (std::size_t i = 0; i < halves.size(); ++i) {
+    const auto j = static_cast<std::size_t>(selected[i]);
+    double n[2] = {0.0, 0.0}, s1[2] = {0.0, 0.0}, s2[2] = {0.0, 0.0};
+    for (std::size_t b = 0; b < n_blocks; ++b) {
+      const bool is = std::find(halves[i].begin(), halves[i].end(), b) != halves[i].end();
+      n[is] += s.count[b];
+      s1[is] += s.sum[b * n_trials + j];
+      s2[is] += s.sum_sq[b * n_trials + j];
+    }
+    is_sr[i] = sharpe(n[1], s1[1], s2[1]);
+    oos_sr[i] = sharpe(n[0], s1[0], s2[0]);
+  }
+  return {is_sr, oos_sr};
+}
+
+TEST(CscvSharpe, LongUpdateChainsStayAccurate) {
+  // S = 20: 184,756 splits. Round-off in the incremental updates grows with
+  // the length of the chain since the last rebuild; with a rebuild every 64
+  // splits the error stays below 1e-15, without one it reaches about 1e-12 on
+  // this data. Absolute, not relative: near-zero Sharpe ratios differ in
+  // relative terms even between two from-scratch summation orders.
+  const std::size_t n_blocks = 20;
+  const Trials m = random_trials(400, 8, 42);
+  const Stats s = block_stats(m, n_blocks);
+  Output out(n_combinations(n_blocks));
+  cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, n_blocks, m.n_trials}, out.view());
+  const auto [is_sr, oos_sr] = from_scratch_sharpe(s, n_blocks, m.n_trials, out.selected);
+  for (std::size_t i = 0; i < is_sr.size(); ++i) {
+    ASSERT_NEAR(out.is_perf[i], is_sr[i], 1e-14) << "split " << i;
+    ASSERT_NEAR(out.oos_perf[i], oos_sr[i], 1e-14) << "split " << i;
   }
 }
 

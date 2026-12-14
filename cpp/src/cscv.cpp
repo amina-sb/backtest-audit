@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "backtest_audit/combinations.hpp"
+
 namespace backtest_audit {
 namespace {
 
@@ -28,21 +30,10 @@ bool all_finite(const std::vector<double>& values) {
   return ok;
 }
 
-// Advance `c` (strictly increasing indices into [0, n)) to the next combination
-// in lexicographic order. Returns false after the last one.
-bool next_combination(std::vector<std::size_t>& c, std::size_t n) {
-  const std::size_t k = c.size();
-  for (std::size_t i = k; i-- > 0;) {
-    if (c[i] != i + n - k) {
-      ++c[i];
-      for (std::size_t j = i + 1; j < k; ++j) {
-        c[j] = c[j - 1] + 1;
-      }
-      return true;
-    }
-  }
-  return false;
-}
+// The in-sample sums are updated with one block swap per split and rebuilt
+// from the blocks every kRefresh splits, which bounds the round-off a long
+// chain of updates can accumulate (docs/design.md, section 3).
+constexpr std::uint64_t kRefresh = 64;
 
 void check_size(std::size_t actual, std::size_t expected, const char* name) {
   if (actual != expected) {
@@ -104,21 +95,40 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
   std::vector<double> is_s2(n_trials);
   std::vector<double> is_sr(n_trials);
   std::vector<double> oos_sr(n_trials);
-  std::vector<std::size_t> combo(n_blocks / 2);
-  std::iota(combo.begin(), combo.end(), std::size_t{0});
+  const std::size_t half = n_blocks / 2;
+  RevolvingDoor door(n_blocks, half);
+  const LexRanker ranker(n_blocks, half);
   const double rank_scale = 1.0 / (static_cast<double>(n_trials) + 1.0);
+  double n_is = 0.0;
 
-  for (std::uint64_t split = 0; split < n_splits; ++split) {
-    std::fill(is_s1.begin(), is_s1.end(), 0.0);
-    std::fill(is_s2.begin(), is_s2.end(), 0.0);
-    double n_is = 0.0;
-    for (const std::size_t b : combo) {
-      n_is += stats.count[b];
-      const double* s1 = stats.sum.data() + b * n_trials;
-      const double* s2 = stats.sum_sq.data() + b * n_trials;
+  for (std::uint64_t step = 0; step < n_splits; ++step) {
+    if (step > 0) {
+      door.next();
+    }
+    if (step % kRefresh == 0) {
+      std::fill(is_s1.begin(), is_s1.end(), 0.0);
+      std::fill(is_s2.begin(), is_s2.end(), 0.0);
+      n_is = 0.0;
+      for (const std::size_t b : door.current()) {
+        n_is += stats.count[b];
+        const double* s1 = stats.sum.data() + b * n_trials;
+        const double* s2 = stats.sum_sq.data() + b * n_trials;
+        for (std::size_t j = 0; j < n_trials; ++j) {
+          is_s1[j] += s1[j];
+          is_s2[j] += s2[j];
+        }
+      }
+    } else {
+      const std::size_t added = door.added();
+      const std::size_t removed = door.removed();
+      n_is += stats.count[added] - stats.count[removed];  // integers: exact
+      const double* s1_in = stats.sum.data() + added * n_trials;
+      const double* s1_out = stats.sum.data() + removed * n_trials;
+      const double* s2_in = stats.sum_sq.data() + added * n_trials;
+      const double* s2_out = stats.sum_sq.data() + removed * n_trials;
       for (std::size_t j = 0; j < n_trials; ++j) {
-        is_s1[j] += s1[j];
-        is_s2[j] += s2[j];
+        is_s1[j] += s1_in[j] - s1_out[j];
+        is_s2[j] += s2_in[j] - s2_out[j];
       }
     }
     const double n_oos = n_total - n_is;
@@ -153,12 +163,12 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
     const double rank = static_cast<double>(below) + (static_cast<double>(equal) + 1.0) / 2.0;
     const double omega = rank * rank_scale;
 
+    // Results go where itertools.combinations would put this half-set.
+    const std::uint64_t split = ranker.rank(door.current());
     out.logit[split] = std::log(omega / (1.0 - omega));
     out.is_performance[split] = best_is;
     out.oos_performance[split] = value;
     out.selected[split] = static_cast<std::int64_t>(best);
-
-    next_combination(combo, n_blocks);
   }
 }
 
