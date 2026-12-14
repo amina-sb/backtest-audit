@@ -25,7 +25,7 @@ if(BACKTEST_AUDIT_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_library(backtest_audit_core STATIC cpp/src/cscv.cpp)
+add_library(backtest_audit_core STATIC cpp/src/cscv.cpp cpp/src/combinations.cpp)
 target_include_directories(backtest_audit_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/cpp/include)
 set_target_properties(backtest_audit_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)

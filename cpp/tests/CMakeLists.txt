@@ -9,8 +9,9 @@ set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
-add_executable(cscv_test test_cscv.cpp)
-target_link_libraries(cscv_test PRIVATE backtest_audit_core GTest::gtest_main)
-
 include(GoogleTest)
-gtest_discover_tests(cscv_test)
+foreach(name cscv combinations)
+  add_executable(${name}_test test_${name}.cpp)
+  target_link_libraries(${name}_test PRIVATE backtest_audit_core GTest::gtest_main)
+  gtest_discover_tests(${name}_test)
+endforeach()
