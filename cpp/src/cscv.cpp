@@ -86,8 +86,8 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
 
   std::vector<double> is_s1(n_trials);
   std::vector<double> is_s2(n_trials);
-  std::vector<double> is_sr(n_trials);
-  std::vector<double> oos_sr(n_trials);
+  std::vector<double> is_key(n_trials);
+  std::vector<double> oos_key(n_trials);
   const std::size_t half = n_blocks / 2;
   RevolvingDoor door(n_blocks, half);
   const LexRanker ranker(n_blocks, half);
@@ -127,10 +127,10 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
     const double n_oos = n_total - n_is;
 
     for (std::size_t j = 0; j < n_trials; ++j) {
-      is_sr[j] = sharpe_from_sums(n_is, is_s1[j], is_s2[j]);
-      oos_sr[j] = sharpe_from_sums(n_oos, total_s1[j] - is_s1[j], total_s2[j] - is_s2[j]);
+      is_key[j] = sharpe_order_key(n_is, is_s1[j], is_s2[j]);
+      oos_key[j] = sharpe_order_key(n_oos, total_s1[j] - is_s1[j], total_s2[j] - is_s2[j]);
     }
-    if (!all_finite(is_sr) || !all_finite(oos_sr)) {
+    if (!all_finite(is_key) || !all_finite(oos_key)) {
       throw std::domain_error(
           "a configuration has zero variance inside an IS/OOS split; "
           "Sharpe ratio is undefined - drop constant columns or use fewer splits");
@@ -139,17 +139,16 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
     // First maximum, like numpy.argmax.
     std::size_t best = 0;
     for (std::size_t j = 1; j < n_trials; ++j) {
-      if (is_sr[j] > is_sr[best]) {
+      if (is_key[j] > is_key[best]) {
         best = j;
       }
     }
-    const double best_is = is_sr[best];
 
     // Average rank (1 = lowest) of the winner's OOS Sharpe ratio, ties shared.
-    const double value = oos_sr[best];
+    const double value = oos_key[best];
     std::size_t below = 0;
     std::size_t equal = 0;
-    for (const double v : oos_sr) {
+    for (const double v : oos_key) {
       below += static_cast<std::size_t>(v < value);
       equal += static_cast<std::size_t>(v == value);
     }
@@ -159,8 +158,9 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
     // Results go where itertools.combinations would put this half-set.
     const std::uint64_t split = ranker.rank(door.current());
     out.logit[split] = std::log(omega / (1.0 - omega));
-    out.is_performance[split] = best_is;
-    out.oos_performance[split] = value;
+    out.is_performance[split] = sharpe_from_sums(n_is, is_s1[best], is_s2[best]);
+    out.oos_performance[split] =
+        sharpe_from_sums(n_oos, total_s1[best] - is_s1[best], total_s2[best] - is_s2[best]);
     out.selected[split] = static_cast<std::int64_t>(best);
   }
 }
