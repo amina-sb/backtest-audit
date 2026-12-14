@@ -179,6 +179,23 @@ def test_compiled_backend_shares_ranks_on_ties():
 
 
 @compiled
+def test_backends_agree_on_copies_rescaled_by_a_power_of_two():
+    # 2x and 0.5x leverage copies of trial 0 have the same Sharpe ratio, and the
+    # scaling is exact in binary, so they tie exactly in both backends. Other
+    # factors give last-bit near-ties (docs/design.md, section 3).
+    rng = np.random.default_rng(12)
+    m = rng.normal(0.0003, 0.01, size=(600, 5))
+    m[:, 0] += 0.0008
+    m = np.hstack([m, 2.0 * m[:, :1], 0.5 * m[:, :1]])
+    fast = probability_of_backtest_overfitting(m, n_splits=10, backend="cpp")
+    ref = probability_of_backtest_overfitting(m, n_splits=10, backend="numpy")
+    np.testing.assert_array_equal(fast.selected, ref.selected)
+    np.testing.assert_allclose(fast.logits, ref.logits, rtol=0, atol=1e-12)
+    assert not np.isin(fast.selected, [5, 6]).any()  # the first of the tied copies wins
+    assert fast.pbo == ref.pbo
+
+
+@compiled
 def test_compiled_backend_rejects_constant_columns_like_numpy():
     m = np.random.default_rng(0).normal(size=(100, 4))
     m[:, 2] = 0.01
