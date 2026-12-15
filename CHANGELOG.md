@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
   `PBOResult.backend`. `"auto"` uses the compiled kernel when it was built.
 - CI builds and tests the C++ core with GCC and Clang, with and without sanitizers,
   checks clang-format, and runs the Python suite on an install without the extension.
+- `probability_of_backtest_overfitting(..., tie_tolerance=1e-9)`: performance values
+  within the tolerance count as tied, in the IS selection and the OOS rank, in both
+  backends. `benchmarks/bench_cscv.py --tie-tolerance` times it against exact
+  comparisons.
 
 ### Changed
 
@@ -33,6 +37,12 @@ All notable changes to this project are documented here. The format follows
   Sharpe ratios per split: 1.4-1.6 times faster for 100 or more configurations.
   Selections can differ from the NumPy path only where two Sharpe ratios agree to a
   few ulps (docs/design.md, section 3).
+- CSCV results no longer depend on round-off when the trial matrix contains copies of a
+  configuration at different leverage: such copies tie, as an identical copy always
+  did, so selections and PBO are the same in both backends (with `T = 1,000`, `N = 6`,
+  a 1.5x copy gave PBO 0.718 / 0.714 in C++ / NumPy, now 0.773 in both, as for an
+  exact duplicate). The kernel is 5-10% slower for it. Pass `tie_tolerance=0` for the
+  previous exact comparisons.
 - The NumPy CSCV path computes the block sums once per run instead of once per chunk
   of 1,024 splits (1.2-1.4 times faster at `S = 20`).
 - The package builds with scikit-build-core and CMake instead of hatchling. Installing

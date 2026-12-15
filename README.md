@@ -149,9 +149,11 @@ with edge  : PBO=0.00, column 3 picked in 100% of splits
 CSCV evaluates `C(S, S/2)` splits, 184,756 for `S = 20`. With the default
 Sharpe-ratio metric they run in the compiled kernel when it was built
 (`res.backend == "cpp"`), 4-8 times faster than the NumPy path on the machine
-measured, with the same results up to round-off in last-bit near-ties; pass
-`backend="numpy"` to force the reference implementation.
-Timings are in [docs/design.md](docs/design.md), section 3.
+measured, with the same results; pass `backend="numpy"` to force the reference
+implementation. Sharpe ratios within `tie_tolerance` (default `1e-9`) count as
+tied, so copies of a configuration at different leverage share a rank instead
+of being ordered by round-off. Timings and the choice of tolerance are in
+[docs/design.md](docs/design.md), section 3.
 
 ### Multiple-testing haircuts
 
@@ -550,7 +552,7 @@ this exact command and checks that the output above is current.
 | `expected_max_sharpe(N, var)` | Expected best Sharpe ratio of N unskilled trials |
 | `deflated_sharpe_ratio(sr, T, n_trials=N, sharpe_variance=var)` | PSR against the expected maximum - DSR |
 | `deflated_sharpe_ratio_from_trials(returns_matrix)` | DSR straight from a `(T, N)` matrix of trial returns |
-| `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None, backend="auto")` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
+| `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None, backend="auto", tie_tolerance=1e-9)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
 | `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |

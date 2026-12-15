@@ -67,10 +67,10 @@ Given the returns of every strategy variant that was tried:
 - [x] Select and rank on `sign(m) m^2 / v` so only the two reported Sharpe ratios
       need a square root (1.4-1.6x); parity with NumPy defined and tested: exact and
       power-of-two ties stay ties, other orders agree outside last-bit near-ties
-- [ ] Treat Sharpe ratios within a small relative tolerance as tied, in both paths:
-      copies of a trial rescaled by a non-power-of-two factor are true ties that
-      round-off breaks, which moves PBO (0.70 vs 0.65 between backends in one case;
-      docs/design.md, section 3, "Rescaled copies")
+- [x] Treat Sharpe ratios within an absolute tolerance (`tie_tolerance`, `1e-9`) as
+      tied in both paths, so copies of a trial at different leverage share a rank
+      instead of being ordered by round-off; bounds and timings in docs/design.md,
+      section 3, "Tie tolerance"
 - [ ] Threads over disjoint ranges of splits (sub-sequences of the revolving-door order)
 - [ ] Wheels in CI (cibuildwheel) so installing does not need a compiler
 
