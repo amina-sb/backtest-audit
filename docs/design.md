@@ -241,15 +241,14 @@ so they agree to round-off, not bit for bit. What "same results" means:
 - Exact ties stay ties in both paths: identical columns, and copies rescaled
   by a power of two (2x, 0.5x leverage), whose sums differ only by an exact
   power of two. Both pick the first such column and share its OOS rank.
-- Everywhere else the paths order trials identically unless two Sharpe ratios
-  agree to within a few ulps in some half, where either path's choice is
-  decided by round-off.
+- Sharpe ratios within `tie_tolerance` (default `1e-9`) of each other tie in
+  both paths, so last-bit near-ties are resolved the same way (see "Tie
+  tolerance" below). The paths can still disagree only where a difference
+  lies within a few ulps of the tolerance itself, or, with
+  `tie_tolerance=0`, wherever two Sharpe ratios agree to a few ulps.
 - The Python tests require identical selections, logits within `1e-12` and
   Sharpe ratios within a relative `1e-10` on uneven blocks, ties, power-of-two
-  copies and several `(S, N)`.
-
-Last-bit near-ties are not only a theoretical case; see "Rescaled copies"
-below.
+  and other rescaled copies, several `(S, N)` and tolerances.
 
 **Build.** scikit-build-core drives CMake, which builds a static core library,
 the GoogleTest suite (`cmake --preset dev` or `sanitize` for ASan + UBSan) and
@@ -410,20 +409,94 @@ splits) and trial 1 set to `c` times trial 0:
 The NumPy figures are unchanged from before the order key (the C++ kernel
 comparing Sharpe ratios gave 0.701 and 0.513), so the order key did not cause
 this: the paths already summed in different orders. More importantly, each
-path's PBO on its own depends on round-off: the twin of the IS winner should
-share its OOS rank (`+0.5`) but lands just below (`+0`) or above (`+1`) it, which
-moves logits across zero when `N` is small. Treating Sharpe ratios within a
-small relative tolerance as tied would fix both, at the cost of choosing a
-tolerance that exceeds the round-off of the sums (which grows with `T` and with
-cancellation in near-zero means) without merging genuinely different trials;
-this is the next item on the roadmap. Until then, dropping exact rescaled
-duplicates before calling `probability_of_backtest_overfitting` avoids the
-problem; a rescaled copy adds nothing to the selection.
+path's PBO on its own depended on round-off: the twin of the IS winner should
+share its OOS rank (`+0.5`) but landed just below (`+0`) or above (`+1`) it,
+which moves logits across zero when `N` is small. (The table above was
+measured with exact comparisons, before the tie tolerance.)
+
+**Tie tolerance.** Both paths now treat performance values within
+`tie_tolerance` of each other as equal: the IS winner is the first trial whose
+value is within the tolerance of the maximum, and OOS values within the
+tolerance of the winner's share its rank. Ties are anchored at the maximum
+(IS) and at the winner's value (OOS), so the rule is well defined even
+though "within `tol`" is not transitive: a cluster of trials spread over more
+than `tol` ties only where it is within `tol` of the anchor. `tie_tolerance=0`
+gives the exact comparisons of earlier versions.
+
+The tolerance is absolute, in Sharpe-ratio units, and has to sit between two
+scales:
+
+- *Above round-off.* With `x` the returns of one half, `n` its length and
+  `SR` the per-period Sharpe ratio, a sum of `k` terms is off by at most
+  `gamma_k sum |x|` with `gamma_k ~ k u` (Higham 2002, section 4.2). Since
+  `E|x| <= sqrt(E x^2) = sigma sqrt(1 + SR^2)`, the mean contributes an error
+  of at most about `k u sqrt(1 + SR^2)` to the Sharpe ratio, and the variance
+  `s2 - n m^2` a relative error of about `k u (1 + SR^2)`, i.e. a further
+  `|SR| k u (1 + SR^2) / 2`. For `k <= T = 10^5` and `|SR| <= 1` per period
+  (16 annualised on daily data) that is below `1e-10`. Measured gaps between
+  rescaled copies are far smaller, because rounding errors partly cancel and
+  NumPy sums pairwise: about `1e-16` on daily-like returns for `T` from
+  1,000 to 100,000, and `1.4e-12` at a per-period Sharpe ratio of 10. The
+  kernel's incremental sums stay within the same order (see "Incremental
+  in-sample sums").
+- *Below sampling error.* The standard error of a per-period Sharpe ratio is
+  about `sqrt((1 + SR^2 / 2) / T) >= 1 / sqrt(T)` (Lo 2002), at least `1e-3`
+  for `T <= 10^6`. Two trials whose Sharpe ratios differ by less than `1e-9`
+  are indistinguishable by six orders of magnitude, so tying them changes
+  no conclusion; it moves the winner's OOS rank by at most half a position
+  per merged trial.
+
+`1e-9` therefore leaves margin of an order of magnitude or more on both
+sides of any realistic input. With `T = 1,000`, `N = 6`, `S = 12`, returns
+`N(0.0002, 0.01^2)` and trial 1 set to `c` times trial 0:
+
+| c | tolerance | selections that differ | PBO, C++ | PBO, NumPy |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 (identical) | either | 0 | 0.773 | 0.773 |
+| 2 | either | 0 | 0.773 | 0.773 |
+| 1.5 | 0 | 7 | 0.718 | 0.714 |
+| 1.5 | `1e-9` | 0 | 0.773 | 0.773 |
+| 0.7 | 0 | 9 | 0.756 | 0.735 |
+| 0.7 | `1e-9` | 0 | 0.773 | 0.773 |
+
+With the tolerance, a rescaled copy behaves exactly like an identical copy
+in both backends, which is what its Sharpe ratio says it is. The bundled
+example's PBO (0.83) does not change.
+
+*In the kernel.* Trials are compared on the order key, so the tolerance is
+turned into key bounds once per half: with `SR*` the anchor's Sharpe ratio
+(one square root), `lo = key(SR* - tol)` and `hi = key(SR* + tol)`, and since
+the key is increasing in the Sharpe ratio, `lo <= key <= hi` is the same test
+up to a few ulps of rounding in the conversions. The rank count becomes
+`#(key < lo)` and `#(key <= hi)`, still branch-free; the winner is found
+with the first-maximum pass followed by a scan for the first trial at or
+above `lo`, which stops at the maximum. With a tolerance of 0 the bounds are
+the key itself, so exact comparisons are not disturbed by the conversions.
+Measured with `bench_cscv.py`, `T = 2,520`, best of three, two runs each,
+2-core Xeon (cloud VM): at `S = 20` the kernel takes 0.11-0.12, 0.57-0.60
+and 4.6-4.7 microseconds per split for `N` = 10, 100 and 1,000, against 0.11,
+0.53 and 4.4 with `--tie-tolerance 0`, i.e. 5-10% more (up to 11% at
+`S = 16`), mostly the scan, which does not vectorise. The NumPy path's cost rises by a similar or somewhat larger
+share; its timings vary more between runs.
+
+*For custom metrics* the tolerance is in the metric's units. `1e-9` suits
+return- or ratio-like metrics; a metric on a very different scale needs its
+own value, or `0`.
+
+Alternatives considered:
+
+- *A relative tolerance.* Round-off in a Sharpe ratio is absolute near
+  zero (it comes from the mean, see above), so a relative test either misses
+  near-zero ties or has to be loose for every other value.
+- *Dropping proportional columns before CSCV.* Exact for this case, but costs
+  `O(N^2 T)` to detect, needs its own tolerance to decide proportionality,
+  and silently changes `N`, which enters the OOS rank.
+- *Rounding Sharpe ratios to a grid.* Ties would depend on where the grid
+  lines fall: two values `1e-15` apart on either side of one never tie.
 
 **Next steps.**
 
-1. *Near-tie tolerance* for rescaled copies, in both paths (above).
-2. *Threads* over disjoint ranges of splits. The revolving-door order is
+1. *Threads* over disjoint ranges of splits. The revolving-door order is
    recursive (`R(n, k)` is `R(n - 1, k)` followed by `R(n - 1, k - 1)`
    reversed, each set extended by `n - 1`), so it splits into independent
    sub-sequences whose starting sets are known, and the lexicographic ranks
@@ -875,10 +948,11 @@ inventing delisting returns.
   how many were run.
 - The CLI reads a first column of numeric bar numbers with a header as data,
   not labels. Write such files without the column, or with an unnamed one.
-- CSCV treats rescaled copies of a trial (same signal, different position
-  size) as distinct, and round-off decides their order; PBO with such copies
-  can move by a few hundredths between runs on different backends (section 3,
-  "Rescaled copies").
+- CSCV ties trials whose Sharpe ratios differ by at most `tie_tolerance`
+  (`1e-9`), anchored at the IS maximum and at the winner's OOS value. Inputs
+  with per-period Sharpe ratios far above 1, or more than about `10^5`
+  observations with heavy cancellation, may need a larger value (section 3,
+  "Tie tolerance").
 - The perturbation test multiplies every numeric column, including columns
   where scaling is meaningless (dummy variables, IDs). Users should pass only
   the market data the pipeline reads.
