@@ -189,16 +189,32 @@ def _split_performance_sharpe(
     )
 
 
-def _rank_of_selected(perf: NDArray[np.float64], best: NDArray[np.int64]) -> NDArray[np.float64]:
+def _select_best(perf: NDArray[np.float64], tol: float) -> NDArray[np.int64]:
+    """Column of the first value within ``tol`` of each row's maximum.
+
+    With ``tol = 0`` this is ``numpy.argmax``.
+    """
+    if tol == 0.0:
+        return np.argmax(perf, axis=1)
+    threshold = perf.max(axis=1, keepdims=True) - tol
+    return np.argmax(perf >= threshold, axis=1)
+
+
+def _rank_of_selected(
+    perf: NDArray[np.float64], best: NDArray[np.int64], tol: float = 0.0
+) -> NDArray[np.float64]:
     """Average rank (1 = lowest) of ``perf[i, best[i]]`` within row ``i``.
 
-    Equal to ``rankdata(perf, method="average", axis=1)[rows, best]`` but counts
-    smaller and equal values instead of sorting every row: ``O(N)`` per row.
+    Values within ``tol`` of the selected one count as tied with it. With
+    ``tol = 0`` this equals ``rankdata(perf, method="average", axis=1)[rows, best]``,
+    but it counts smaller and tied values instead of sorting every row: ``O(N)``
+    per row.
     """
     value = np.take_along_axis(perf, best[:, None], axis=1)
-    below = np.count_nonzero(perf < value, axis=1)
-    equal = np.count_nonzero(perf == value, axis=1)
-    return below + (equal + 1) / 2.0
+    lo, hi = value - tol, value + tol
+    below = np.count_nonzero(perf < lo, axis=1)
+    tied = np.count_nonzero((perf >= lo) & (perf <= hi), axis=1)
+    return below + (tied + 1) / 2.0
 
 
 def _split_performance_custom(
@@ -225,6 +241,7 @@ def _cscv_numpy(
     m: NDArray[np.float64],
     blocks: list[NDArray[np.int64]],
     metric: Metric | None,
+    tol: float,
     logits: NDArray[np.float64],
     is_sel: NDArray[np.float64],
     oos_sel: NDArray[np.float64],
@@ -242,9 +259,9 @@ def _cscv_numpy(
             is_perf, oos_perf = _split_performance_sharpe(stats, chunk)
         else:
             is_perf, oos_perf = _split_performance_custom(m, blocks, chunk, metric)
-        best = np.argmax(is_perf, axis=1)
+        best = _select_best(is_perf, tol)
         rows = np.arange(chunk.shape[0])
-        oos_rank = _rank_of_selected(oos_perf, best)
+        oos_rank = _rank_of_selected(oos_perf, best, tol)
         omega = oos_rank / (n_trials + 1.0)
         stop = start + chunk.shape[0]
         logits[start:stop] = np.log(omega / (1.0 - omega))
@@ -260,6 +277,7 @@ def probability_of_backtest_overfitting(
     n_splits: int = 16,
     metric: Metric | None = None,
     backend: Backend = "auto",
+    tie_tolerance: float = 1e-9,
 ) -> PBOResult:
     """Estimate the probability of backtest overfitting with CSCV.
 
@@ -280,14 +298,26 @@ def probability_of_backtest_overfitting(
     backend:
         Where the Sharpe-ratio splits are evaluated: ``"cpp"`` (the compiled
         kernel), ``"numpy"``, or ``"auto"`` (compiled if it was built, else
-        NumPy). Both give the same results up to floating-point round-off.
-        A custom ``metric`` always runs in Python.
+        NumPy). Both give the same results up to floating-point round-off,
+        which ``tie_tolerance`` keeps from deciding selections. A custom
+        ``metric`` always runs in Python.
+    tie_tolerance:
+        Performance values that differ by at most this much (absolute, in
+        the units of ``metric``; per-period Sharpe ratio by default) are
+        treated as equal: the IS winner is the first configuration within
+        the tolerance of the best, and OOS values within the tolerance of
+        the winner's share its rank. The default is far above floating-point
+        round-off of the Sharpe ratio and far below its sampling error; it
+        makes copies of a configuration at different leverage tie, as they
+        should. ``0`` compares values exactly.
 
     Returns
     -------
     PBOResult
     """
     m = _validate(trial_returns, n_splits)
+    if not (math.isfinite(tie_tolerance) and tie_tolerance >= 0.0):
+        raise ValueError(f"tie_tolerance must be finite and >= 0, got {tie_tolerance}")
     use_cpp = _use_compiled(backend, metric)
     n_trials = m.shape[1]
     blocks = [np.asarray(b) for b in np.array_split(np.arange(m.shape[0]), n_splits)]
@@ -300,9 +330,11 @@ def probability_of_backtest_overfitting(
 
     if use_cpp:
         stats = _block_stats(m, blocks)
-        _cscv.cscv_sharpe(stats.count, stats.sum, stats.sum_sq, logits, is_sel, oos_sel, selected)
+        _cscv.cscv_sharpe(
+            stats.count, stats.sum, stats.sum_sq, logits, is_sel, oos_sel, selected, tie_tolerance
+        )
     else:
-        _cscv_numpy(m, blocks, metric, logits, is_sel, oos_sel, selected)
+        _cscv_numpy(m, blocks, metric, tie_tolerance, logits, is_sel, oos_sel, selected)
 
     if np.ptp(is_sel) > 0:
         slope, intercept = np.polyfit(is_sel, oos_sel, 1)

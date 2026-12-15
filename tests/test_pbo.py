@@ -6,7 +6,11 @@ import pytest
 from scipy.stats import rankdata
 
 from backtest_audit import pbo as pbo_module
-from backtest_audit.pbo import _rank_of_selected, probability_of_backtest_overfitting
+from backtest_audit.pbo import (
+    _rank_of_selected,
+    _select_best,
+    probability_of_backtest_overfitting,
+)
 
 
 def _sharpe_cols(x: np.ndarray) -> np.ndarray:
@@ -193,6 +197,83 @@ def test_backends_agree_on_copies_rescaled_by_a_power_of_two():
     np.testing.assert_allclose(fast.logits, ref.logits, rtol=0, atol=1e-12)
     assert not np.isin(fast.selected, [5, 6]).any()  # the first of the tied copies wins
     assert fast.pbo == ref.pbo
+
+
+def test_select_best_takes_first_value_within_tolerance_of_maximum():
+    perf = np.array([[0.10, 0.30, 0.30 - 1e-12, 0.2], [0.5, 0.1, 0.5 + 1e-12, 0.2]])
+    np.testing.assert_array_equal(_select_best(perf, 0.0), [1, 2])
+    np.testing.assert_array_equal(_select_best(perf, 1e-9), [1, 0])
+    np.testing.assert_array_equal(_select_best(perf, 0.25), [0, 0])
+
+
+def test_rank_of_selected_with_tolerance_shares_rank_with_near_ties():
+    perf = np.array([[0.1, 0.2, 0.2 + 1e-12, 0.2 - 1e-12, 0.4]])
+    best = np.array([1])
+    # Exact: 0.1 and 0.2 - 1e-12 are below, 0.2 is alone at rank 3.
+    assert _rank_of_selected(perf, best)[0] == 3.0
+    # Within 1e-9, ranks 2, 3 and 4 are shared.
+    assert _rank_of_selected(perf, best, 1e-9)[0] == 3.0
+    best = np.array([2])
+    assert _rank_of_selected(perf, best)[0] == 4.0
+    assert _rank_of_selected(perf, best, 1e-9)[0] == 3.0
+
+
+@pytest.mark.parametrize("backend", ["cpp", "numpy"])
+@pytest.mark.parametrize("factor", [1.5, 0.7, 3.0])
+def test_rescaled_copy_counts_as_a_tie(backend, factor):
+    # A copy at different leverage has the same Sharpe ratio; computed values
+    # differ in the last bits unless the factor is a power of two. With the
+    # default tolerance it must change nothing compared with an exact copy.
+    if backend == "cpp" and pbo_module._cscv is None:
+        pytest.skip("built without the C++ core")
+    rng = np.random.default_rng(5)
+    m = rng.normal(0.0002, 0.01, size=(1_000, 6))
+    rescaled, identical = m.copy(), m.copy()
+    rescaled[:, 1] = factor * m[:, 0]
+    identical[:, 1] = m[:, 0]
+    got = probability_of_backtest_overfitting(rescaled, n_splits=12, backend=backend)
+    want = probability_of_backtest_overfitting(identical, n_splits=12, backend=backend)
+    np.testing.assert_array_equal(got.selected, want.selected)
+    np.testing.assert_array_equal(got.logits, want.logits)
+    assert got.pbo == want.pbo
+    exact = probability_of_backtest_overfitting(
+        rescaled, n_splits=12, backend=backend, tie_tolerance=0.0
+    )
+    assert np.any(exact.selected != want.selected) or np.any(exact.logits != want.logits)
+
+
+@compiled
+@pytest.mark.parametrize("tol", [1e-9, 0.02])
+def test_backends_agree_for_any_tolerance(tol):
+    # Without a tolerance the 1.5x copy makes the backends disagree wherever
+    # it and trial 0 lead; that case is the reason for the tolerance.
+    rng = np.random.default_rng(17)
+    m = rng.normal(0.0003, 0.01, size=(600, 12))
+    m[:, 3] = 1.5 * m[:, 0]
+    fast = probability_of_backtest_overfitting(m, n_splits=10, backend="cpp", tie_tolerance=tol)
+    ref = probability_of_backtest_overfitting(m, n_splits=10, backend="numpy", tie_tolerance=tol)
+    np.testing.assert_array_equal(fast.selected, ref.selected)
+    np.testing.assert_allclose(fast.logits, ref.logits, rtol=0, atol=1e-12)
+    assert fast.pbo == ref.pbo
+
+
+def test_tolerance_applies_to_custom_metrics():
+    rng = np.random.default_rng(8)
+    m = rng.normal(0.0, 0.01, size=(200, 4))
+    m[:, 1] = m[:, 0] + 1e-13  # total return ties with trial 0 within 1e-9
+
+    def total(x):
+        return x.sum(axis=0)
+
+    res = probability_of_backtest_overfitting(m, n_splits=4, metric=total)
+    assert 1 not in res.selected
+
+
+@pytest.mark.parametrize("tol", [-1e-9, float("nan"), float("inf")])
+def test_tie_tolerance_is_checked(tol):
+    m = np.random.default_rng(0).normal(size=(100, 3))
+    with pytest.raises(ValueError, match="tie_tolerance"):
+        probability_of_backtest_overfitting(m, n_splits=4, tie_tolerance=tol)
 
 
 @compiled
