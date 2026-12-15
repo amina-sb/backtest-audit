@@ -32,12 +32,21 @@ struct SplitResults {
   std::span<std::int64_t> selected;   // column index of the IS winner (first on ties)
 };
 
+// Two Sharpe ratios tie when they differ by at most this much. The IS winner
+// is the first trial within the tolerance of the largest IS Sharpe ratio, and
+// OOS Sharpe ratios within the tolerance of the winner's share its rank.
+// 0 compares exactly. See docs/design.md, section 3, "Tie tolerance".
+struct TieTolerance {
+  double sharpe = 0.0;
+};
+
 // C(n_blocks, n_blocks / 2). Throws std::invalid_argument if n_blocks is odd,
 // below 2, or the count does not fit in 64 bits.
 std::uint64_t n_combinations(std::size_t n_blocks);
 
-// Evaluate every split. Throws std::invalid_argument on inconsistent sizes and
-// std::domain_error if a trial has zero variance inside an IS or OOS half.
-void cscv_sharpe(const BlockStats& stats, const SplitResults& out);
+// Evaluate every split. Throws std::invalid_argument on inconsistent sizes or a
+// negative or non-finite tolerance, and std::domain_error if a trial has zero
+// variance inside an IS or OOS half.
+void cscv_sharpe(const BlockStats& stats, const SplitResults& out, TieTolerance tol = {});
 
 }  // namespace backtest_audit

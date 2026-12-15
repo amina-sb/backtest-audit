@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <utility>
@@ -16,6 +17,7 @@ using backtest_audit::BlockStats;
 using backtest_audit::cscv_sharpe;
 using backtest_audit::n_combinations;
 using backtest_audit::SplitResults;
+using backtest_audit::TieTolerance;
 
 // A (T, N) return matrix, row-major, cut into contiguous blocks the way
 // numpy.array_split does: the first T % S blocks get one extra row.
@@ -64,10 +66,11 @@ struct Output {
   SplitResults view() { return {logit, is_perf, oos_perf, selected}; }
 };
 
-Output run(const Trials& m, std::size_t n_blocks) {
+Output run(const Trials& m, std::size_t n_blocks, double tol = 0.0) {
   const Stats s = block_stats(m, n_blocks);
   Output out(n_combinations(n_blocks));
-  cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, n_blocks, m.n_trials}, out.view());
+  cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, n_blocks, m.n_trials}, out.view(),
+              TieTolerance{tol});
   return out;
 }
 
@@ -109,8 +112,9 @@ void each_half(std::size_t n, std::size_t k, std::size_t first, std::vector<std:
 }
 
 // Reference CSCV straight from the definition: rows of each half, two-pass
-// Sharpe ratios, a full average-rank of the OOS row.
-Output reference(const Trials& m, std::size_t n_blocks) {
+// Sharpe ratios, a full average-rank of the OOS row. Sharpe ratios within
+// `tol` of the maximum (IS) or of the winner's (OOS) count as tied with it.
+Output reference(const Trials& m, std::size_t n_blocks, double tol = 0.0) {
   const auto starts = m.block_starts(n_blocks);
   std::vector<std::vector<std::size_t>> halves;
   std::vector<std::size_t> chosen;
@@ -131,12 +135,15 @@ Output reference(const Trials& m, std::size_t n_blocks) {
       is_sr[j] = direct_sharpe(m, is_rows, j);
       oos_sr[j] = direct_sharpe(m, oos_rows, j);
     }
-    const auto best =
-        static_cast<std::size_t>(std::max_element(is_sr.begin(), is_sr.end()) - is_sr.begin());
+    const double is_max = *std::max_element(is_sr.begin(), is_sr.end());
+    const auto best = static_cast<std::size_t>(
+        std::find_if(is_sr.begin(), is_sr.end(), [&](double v) { return v >= is_max - tol; }) -
+        is_sr.begin());
     std::vector<double> sorted = oos_sr;
     std::sort(sorted.begin(), sorted.end());
-    const auto lo = std::lower_bound(sorted.begin(), sorted.end(), oos_sr[best]) - sorted.begin();
-    const auto hi = std::upper_bound(sorted.begin(), sorted.end(), oos_sr[best]) - sorted.begin();
+    const double value = oos_sr[best];
+    const auto lo = std::lower_bound(sorted.begin(), sorted.end(), value - tol) - sorted.begin();
+    const auto hi = std::upper_bound(sorted.begin(), sorted.end(), value + tol) - sorted.begin();
     const double rank = static_cast<double>(lo + 1 + hi) / 2.0;
     const double omega = rank / (static_cast<double>(m.n_trials) + 1.0);
     out.logit[i] = std::log(omega / (1.0 - omega));
@@ -255,6 +262,55 @@ TEST(CscvSharpe, TiesSelectFirstTrialAndShareTheRank) {
     EXPECT_EQ(out.selected[i], 0);
     EXPECT_DOUBLE_EQ(out.logit[i], std::log(0.625 / 0.375));
   }
+}
+
+// A tolerance far above round-off, so that many splits contain trials that
+// tie only because of it, in the IS argmax and in the OOS rank alike.
+TEST(CscvSharpe, MatchesDirectComputationWithATolerance) {
+  const double tol = 0.02;
+  for (const auto [n_obs, n_trials, n_blocks] :
+       {std::tuple{97u, 7u, 6u}, std::tuple{250u, 25u, 10u}}) {
+    const Trials m = random_trials(n_obs, n_trials, 99 + n_obs);
+    const Output got = run(m, n_blocks, tol);
+    const Output want = reference(m, n_blocks, tol);
+    const Output exact = reference(m, n_blocks);
+    std::size_t moved = 0;
+    for (std::size_t i = 0; i < got.logit.size(); ++i) {
+      ASSERT_EQ(got.selected[i], want.selected[i]) << "split " << i;
+      EXPECT_NEAR(got.logit[i], want.logit[i], 1e-12);
+      EXPECT_NEAR(got.is_perf[i], want.is_perf[i], 1e-10);
+      EXPECT_NEAR(got.oos_perf[i], want.oos_perf[i], 1e-10);
+      moved += static_cast<std::size_t>(got.selected[i] != exact.selected[i] ||
+                                        got.logit[i] != exact.logit[i]);
+    }
+    EXPECT_GT(moved, got.logit.size() / 10) << "the tolerance should change many splits";
+  }
+}
+
+// A copy scaled by 1.5 has the same Sharpe ratio as the original, but the
+// computed values differ in the last bits. With a tolerance it must behave
+// exactly like an identical copy: same winners, same shared OOS ranks.
+TEST(CscvSharpe, RescaledCopyTiesLikeAnIdenticalCopy) {
+  Trials rescaled = random_trials(600, 5, 21);
+  Trials identical = rescaled;
+  for (std::size_t t = 0; t < rescaled.n_obs; ++t) {
+    const double v = rescaled.values[t * rescaled.n_trials];
+    rescaled.values[t * rescaled.n_trials + 1] = 1.5 * v;
+    identical.values[t * identical.n_trials + 1] = v;
+  }
+  const Output got = run(rescaled, 12, 1e-9);
+  const Output want = run(identical, 12, 1e-9);
+  for (std::size_t i = 0; i < got.logit.size(); ++i) {
+    ASSERT_EQ(got.selected[i], want.selected[i]) << "split " << i;
+    ASSERT_EQ(got.logit[i], want.logit[i]) << "split " << i;
+  }
+}
+
+TEST(CscvSharpe, RejectsNegativeOrNonFiniteTolerance) {
+  const Trials m = random_trials(20, 3, 5);
+  EXPECT_THROW(run(m, 4, -1e-9), std::invalid_argument);
+  EXPECT_THROW(run(m, 4, std::numeric_limits<double>::infinity()), std::invalid_argument);
+  EXPECT_THROW(run(m, 4, std::numeric_limits<double>::quiet_NaN()), std::invalid_argument);
 }
 
 TEST(CscvSharpe, ZeroVarianceIsAnError) {

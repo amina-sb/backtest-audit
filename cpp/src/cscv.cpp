@@ -35,6 +35,25 @@ void check_size(std::size_t actual, std::size_t expected, const char* name) {
   }
 }
 
+// Order-key bounds of the Sharpe ratios within `tol` of the one with key
+// `key`, for trials with count n. The key is increasing in the Sharpe ratio,
+// so `lo <= k <= hi` holds exactly when the Sharpe ratio behind k is within
+// `tol` (up to the rounding of the two conversions, a few ulps of the Sharpe
+// ratio). With tol = 0 both bounds are the key itself, so no conversion
+// round-off enters exact comparisons.
+struct KeyBounds {
+  double lo;
+  double hi;
+};
+
+KeyBounds tie_bounds(double n, double key, double tol) {
+  if (tol == 0.0) {
+    return {key, key};
+  }
+  const double sr = sharpe_from_order_key(n, key);
+  return {order_key_from_sharpe(n, sr - tol), order_key_from_sharpe(n, sr + tol)};
+}
+
 }  // namespace
 
 std::uint64_t n_combinations(std::size_t n_blocks) {
@@ -59,7 +78,10 @@ std::uint64_t n_combinations(std::size_t n_blocks) {
   return c;
 }
 
-void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
+void cscv_sharpe(const BlockStats& stats, const SplitResults& out, TieTolerance tol) {
+  if (!(tol.sharpe >= 0.0 && tol.sharpe <= std::numeric_limits<double>::max())) {
+    throw std::invalid_argument("tie tolerance must be finite and >= 0");
+  }
   const std::size_t n_blocks = stats.n_blocks;
   const std::size_t n_trials = stats.n_trials;
   if (n_trials < 2) {
@@ -136,23 +158,33 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out) {
           "Sharpe ratio is undefined - drop constant columns or use fewer splits");
     }
 
-    // First maximum, like numpy.argmax.
+    // First maximum, like numpy.argmax; then the first trial tied with it.
     std::size_t best = 0;
     for (std::size_t j = 1; j < n_trials; ++j) {
       if (is_key[j] > is_key[best]) {
         best = j;
       }
     }
+    if (tol.sharpe > 0.0) {
+      const double threshold = tie_bounds(n_is, is_key[best], tol.sharpe).lo;
+      for (std::size_t j = 0; j < best; ++j) {
+        if (is_key[j] >= threshold) {
+          best = j;
+          break;
+        }
+      }
+    }
 
     // Average rank (1 = lowest) of the winner's OOS Sharpe ratio, ties shared.
-    const double value = oos_key[best];
+    const KeyBounds bounds = tie_bounds(n_oos, oos_key[best], tol.sharpe);
     std::size_t below = 0;
-    std::size_t equal = 0;
+    std::size_t not_above = 0;
     for (const double v : oos_key) {
-      below += static_cast<std::size_t>(v < value);
-      equal += static_cast<std::size_t>(v == value);
+      below += static_cast<std::size_t>(v < bounds.lo);
+      not_above += static_cast<std::size_t>(v <= bounds.hi);
     }
-    const double rank = static_cast<double>(below) + (static_cast<double>(equal) + 1.0) / 2.0;
+    const auto tied = static_cast<double>(not_above - below);
+    const double rank = static_cast<double>(below) + (tied + 1.0) / 2.0;
     const double omega = rank * rank_scale;
 
     // Results go where itertools.combinations would put this half-set.
