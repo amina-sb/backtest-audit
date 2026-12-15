@@ -11,6 +11,8 @@
 
 namespace {
 
+using backtest_audit::order_key_from_sharpe;
+using backtest_audit::sharpe_from_order_key;
 using backtest_audit::sharpe_from_sums;
 using backtest_audit::sharpe_order_key;
 
@@ -96,6 +98,29 @@ TEST(SharpeOrderKey, NotFiniteForZeroVarianceLikeSharpeRatio) {
             std::isfinite(sharpe_from_sums(flat.n, flat.s1, flat.s2)));
   EXPECT_FALSE(std::isfinite(sharpe_order_key(4.0, 0.0, 0.0)));
   EXPECT_FALSE(std::isfinite(sharpe_from_sums(4.0, 0.0, 0.0)));
+}
+
+TEST(SharpeFromOrderKey, InvertsTheKey) {
+  for (const auto& x : {std::vector<double>{0.01, -0.02, 0.015, 0.003, -0.004, 0.02},
+                        std::vector<double>{-0.01, 0.02, -0.015, -0.003, 0.004, -0.02},
+                        std::vector<double>{0.5, 0.7, 0.6, 0.55, 0.65}}) {
+    const Sums s = sums_of(x);
+    const double sr = sharpe_from_sums(s.n, s.s1, s.s2);
+    const double key = sharpe_order_key(s.n, s.s1, s.s2);
+    EXPECT_NEAR(sharpe_from_order_key(s.n, key), sr, 1e-14 * std::max(1.0, std::abs(sr)));
+    EXPECT_NEAR(order_key_from_sharpe(s.n, sr), key, 1e-14 * std::max(1.0, std::abs(key)));
+  }
+  EXPECT_EQ(sharpe_from_order_key(10.0, 0.0), 0.0);
+  EXPECT_EQ(order_key_from_sharpe(10.0, 0.0), 0.0);
+}
+
+TEST(OrderKeyFromSharpe, IsIncreasing) {
+  double previous = order_key_from_sharpe(50.0, -3.0);
+  for (double sr = -2.99; sr <= 3.0; sr += 0.01) {
+    const double key = order_key_from_sharpe(50.0, sr);
+    EXPECT_GT(key, previous) << "sr = " << sr;
+    previous = key;
+  }
 }
 
 }  // namespace

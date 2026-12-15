@@ -30,4 +30,13 @@ inline double sharpe_order_key(double n, double s1, double s2) {
   return mean * std::abs(mean) / (var < 0.0 ? 0.0 : var);
 }
 
+// The two directions of the map between a Sharpe ratio and its order key for
+// a count n. Used to turn a tolerance on Sharpe ratios into bounds on keys, so
+// ties can be resolved without a square root per trial.
+inline double order_key_from_sharpe(double n, double sr) { return sr * std::abs(sr) / (n - 1.0); }
+
+inline double sharpe_from_order_key(double n, double key) {
+  return std::copysign(std::sqrt(std::abs(key) * (n - 1.0)), key);
+}
+
 }  // namespace backtest_audit
