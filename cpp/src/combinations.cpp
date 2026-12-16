@@ -7,13 +7,8 @@
 
 namespace backtest_audit {
 
-LexRanker::LexRanker(std::size_t n, std::size_t k) : n_(n), k_(k), table_((n + 1) * (k + 1), 0) {
-  if (k < 1 || k > n) {
-    throw std::invalid_argument("need 1 <= k <= n");
-  }
+BinomialTable::BinomialTable(std::size_t n, std::size_t k) : k_(k), table_((n + 1) * (k + 1), 0) {
   constexpr std::uint64_t kMax = std::numeric_limits<std::uint64_t>::max();
-  // Pascal's rule, saturating at kMax. Entries that saturate are larger than
-  // C(n, k) can be once it fits, so rank() never reads them.
   for (std::size_t a = 0; a <= n; ++a) {
     table_[a * (k + 1)] = 1;
     for (std::size_t b = 1; b <= std::min(a, k); ++b) {
@@ -22,7 +17,15 @@ LexRanker::LexRanker(std::size_t n, std::size_t k) : n_(n), k_(k), table_((n + 1
       table_[a * (k + 1) + b] = x > kMax - y ? kMax : x + y;
     }
   }
-  if (count() == kMax) {
+}
+
+LexRanker::LexRanker(std::size_t n, std::size_t k) : n_(n), k_(k), binom_(n, k) {
+  if (k < 1 || k > n) {
+    throw std::invalid_argument("need 1 <= k <= n");
+  }
+  // Entries that saturate are larger than C(n, k) can be once it fits, so
+  // rank() never reads them.
+  if (count() == std::numeric_limits<std::uint64_t>::max()) {
     throw std::invalid_argument("C(n, k) does not fit in 64 bits");
   }
 }
@@ -33,7 +36,7 @@ std::uint64_t LexRanker::rank(std::span<const std::size_t> combination) const {
   // sum_i C(n - 1 - c_i, k - i) (combinatorial number system, TAOCP 7.2.1.3).
   std::uint64_t colex = 0;
   for (std::size_t i = 0; i < k_; ++i) {
-    colex += binom(n_ - 1 - combination[i], k_ - i);
+    colex += binom_(n_ - 1 - combination[i], k_ - i);
   }
   return count() - 1 - colex;
 }
