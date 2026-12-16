@@ -580,6 +580,29 @@ Alternatives considered:
   flags to the wheel build, and the loop needs nothing beyond a fork-join of
   equal ranges, which `std::jthread` covers.
 
+### Wheels
+
+Installing from source needs a C++20 compiler and CMake, so CI builds wheels
+with cibuildwheel (configured in `pyproject.toml`, run by
+`.github/workflows/wheels.yml` when the build inputs change, on version tags and
+on demand). Every wheel is installed into a clean environment and tested from
+outside the source tree with `pytest --require-kernel`: the compiled-backend
+tests skip when the extension is missing, so without the flag a wheel that
+silently fell back to NumPy would pass.
+
+Covered: CPython 3.10-3.13 on Linux x86_64 and aarch64 (manylinux_2_28),
+macOS arm64 and Windows x86_64. Left out, with the reason:
+
+- *32-bit Windows*: PyArrow, used by the reader tests, publishes no wheels for
+  it, and 32-bit Python is rare for numerical work.
+- *musllinux*: the test dependencies would be built from source in every job.
+- *macOS x86_64*: GitHub's Intel macOS runners are being retired; Intel Macs
+  can build from the sdist, which CI installs and tests as well.
+
+The extension is not built against the stable ABI (`abi3`). nanobind supports
+it only from Python 3.12, so it would save wheels for 3.12+ only, and the
+per-version wheels are cheap to build.
+
 ## 4. Multiple-testing haircuts (`haircut.py`)
 
 Harvey & Liu (2015): turn each Sharpe ratio into a t-statistic
