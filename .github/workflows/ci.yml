@@ -62,7 +62,7 @@ jobs:
       fail-fast: false
       matrix:
         compiler: [{ cc: gcc, cxx: g++ }, { cc: clang, cxx: clang++ }]
-        preset: [dev, sanitize]
+        preset: [dev, sanitize, tsan]
     env:
       CC: ${{ matrix.compiler.cc }}
       CXX: ${{ matrix.compiler.cxx }}
