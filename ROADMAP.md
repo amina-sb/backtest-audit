@@ -7,7 +7,8 @@ Status legend: `[x]` done, `[ ]` planned.
 
 **Released:** 0.1.0 completes the MVP (stages A-D).
 
-**Next up:** post-MVP work from the ideas below; stage E is complete.
+**Next up:** serial dependence: a studentized interval and using the bootstrap
+standard error in the graded audits. Stage E is complete.
 
 ## Stage A - Overfitting auditor (done)
 
