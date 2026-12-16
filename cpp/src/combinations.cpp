@@ -49,6 +49,32 @@ RevolvingDoor::RevolvingDoor(std::size_t n, std::size_t k) : k_(k), c_(k + 1) {
   c_[k] = n;
 }
 
+RevolvingDoor::RevolvingDoor(std::size_t n, std::size_t k, std::uint64_t position)
+    : RevolvingDoor(n, k) {
+  const LexRanker sizes(n, k);  // checks that C(n, k) fits
+  if (position >= sizes.count()) {
+    throw std::invalid_argument("position must be below C(n, k)");
+  }
+  // The order satisfies R(m, t) = R(m - 1, t), then R(m - 1, t - 1) reversed
+  // with m - 1 added to each set (TAOCP 7.2.1.3). So the largest
+  // element of the set at position r of R(m, t) is the largest c with
+  // C(c, t) <= r, and the rest of the set sits at position
+  // C(c, t - 1) - 1 - (r - C(c, t)) of R(c, t - 1). Every coefficient read is
+  // at most C(n, k), so none has saturated.
+  const BinomialTable binom(n, k);
+  std::uint64_t r = position;
+  std::size_t bound = n;
+  for (std::size_t t = k; t >= 1; --t) {
+    std::size_t c = t - 1;
+    while (c + 1 < bound && binom(c + 1, t) <= r) {
+      ++c;
+    }
+    c_[t - 1] = c;
+    r = binom(c, t - 1) - 1 - (r - binom(c, t));
+    bound = c;
+  }
+}
+
 bool RevolvingDoor::next() {
   // Knuth's c_j is c_[j - 1] here; c_[k_] is his sentinel c_{t+1} = n.
   auto& c = c_;

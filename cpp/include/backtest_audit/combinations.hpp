@@ -56,6 +56,12 @@ class RevolvingDoor {
   // Throws std::invalid_argument unless 1 <= k < n.
   RevolvingDoor(std::size_t n, std::size_t k);
 
+  // Start at the set in position `position` of the order instead, so disjoint
+  // ranges of the order can be walked independently. O(n k). Throws
+  // std::invalid_argument unless 1 <= k < n, C(n, k) fits in 64 bits and
+  // position < C(n, k).
+  RevolvingDoor(std::size_t n, std::size_t k, std::uint64_t position);
+
   // The current set, ascending.
   std::span<const std::size_t> current() const { return {c_.data(), k_}; }
 

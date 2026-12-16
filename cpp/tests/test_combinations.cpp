@@ -90,9 +90,48 @@ TEST(RevolvingDoor, VisitsEverySetOnceWithOneSwapPerStep) {
   }
 }
 
+TEST(RevolvingDoor, StartsAtAnyPositionOfTheOrder) {
+  for (std::size_t n = 2; n <= 12; ++n) {
+    for (std::size_t k = 1; k < n; ++k) {
+      std::vector<Set> order;
+      RevolvingDoor door(n, k);
+      do {
+        order.emplace_back(door.current().begin(), door.current().end());
+      } while (door.next());
+      for (std::size_t r = 0; r < order.size(); ++r) {
+        RevolvingDoor started(n, k, r);
+        ASSERT_EQ(Set(started.current().begin(), started.current().end()), order[r])
+            << n << " choose " << k << " at " << r;
+        // The state is the set alone, so stepping on follows the same order.
+        if (r + 1 < order.size()) {
+          ASSERT_TRUE(started.next());
+          ASSERT_EQ(Set(started.current().begin(), started.current().end()), order[r + 1]);
+        } else {
+          ASSERT_FALSE(started.next());
+        }
+      }
+    }
+  }
+}
+
+TEST(RevolvingDoor, LastSetOfTheLargestCentralCoefficient) {
+  // R(n, k) ends with the first set of R(n - 1, k - 1) plus n - 1.
+  const std::uint64_t count = LexRanker(66, 33).count();
+  RevolvingDoor door(66, 33, count - 1);
+  Set last(33);
+  for (std::size_t i = 0; i < 32; ++i) {
+    last[i] = i;
+  }
+  last[32] = 65;
+  EXPECT_EQ(Set(door.current().begin(), door.current().end()), last);
+  EXPECT_FALSE(door.next());
+}
+
 TEST(RevolvingDoor, RejectsBadArguments) {
   EXPECT_THROW(RevolvingDoor(4, 0), std::invalid_argument);
   EXPECT_THROW(RevolvingDoor(4, 4), std::invalid_argument);
+  EXPECT_THROW(RevolvingDoor(4, 2, 6), std::invalid_argument);
+  EXPECT_THROW(RevolvingDoor(68, 34, 0), std::invalid_argument);
 }
 
 }  // namespace
