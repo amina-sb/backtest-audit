@@ -54,6 +54,130 @@ KeyBounds tie_bounds(double n, double key, double tol) {
   return {order_key_from_sharpe(n, sr - tol), order_key_from_sharpe(n, sr + tol)};
 }
 
+// Inputs shared by every range of splits.
+struct Problem {
+  Problem(const BlockStats& s, double tol)
+      : stats(s),
+        n_total(std::accumulate(s.count.begin(), s.count.end(), 0.0)),
+        total_s1(s.n_trials, 0.0),
+        total_s2(s.n_trials, 0.0),
+        ranker(s.n_blocks, s.n_blocks / 2),
+        tie_tolerance(tol) {
+    for (std::size_t b = 0; b < s.n_blocks; ++b) {
+      for (std::size_t j = 0; j < s.n_trials; ++j) {
+        total_s1[j] += s.sum[b * s.n_trials + j];
+        total_s2[j] += s.sum_sq[b * s.n_trials + j];
+      }
+    }
+  }
+
+  const BlockStats& stats;
+  double n_total;
+  std::vector<double> total_s1;
+  std::vector<double> total_s2;
+  LexRanker ranker;
+  double tie_tolerance;
+};
+
+// Evaluate the splits at positions [begin, end) of the revolving-door order.
+// The sums are rebuilt at begin and at every multiple of kRefresh, so a range
+// that starts at a multiple of kRefresh computes each split with exactly the
+// operations a single pass over all splits would.
+void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64_t begin,
+                    std::uint64_t end) {
+  const BlockStats& stats = problem.stats;
+  const std::size_t n_trials = stats.n_trials;
+  const double tol = problem.tie_tolerance;
+  std::vector<double> is_s1(n_trials);
+  std::vector<double> is_s2(n_trials);
+  std::vector<double> is_key(n_trials);
+  std::vector<double> oos_key(n_trials);
+  RevolvingDoor door(stats.n_blocks, stats.n_blocks / 2, begin);
+  const double rank_scale = 1.0 / (static_cast<double>(n_trials) + 1.0);
+  double n_is = 0.0;
+
+  for (std::uint64_t step = begin; step < end; ++step) {
+    if (step > begin) {
+      door.next();
+    }
+    if (step == begin || step % kRefresh == 0) {
+      std::fill(is_s1.begin(), is_s1.end(), 0.0);
+      std::fill(is_s2.begin(), is_s2.end(), 0.0);
+      n_is = 0.0;
+      for (const std::size_t b : door.current()) {
+        n_is += stats.count[b];
+        const double* s1 = stats.sum.data() + b * n_trials;
+        const double* s2 = stats.sum_sq.data() + b * n_trials;
+        for (std::size_t j = 0; j < n_trials; ++j) {
+          is_s1[j] += s1[j];
+          is_s2[j] += s2[j];
+        }
+      }
+    } else {
+      const std::size_t added = door.added();
+      const std::size_t removed = door.removed();
+      n_is += stats.count[added] - stats.count[removed];  // integers: exact
+      const double* s1_in = stats.sum.data() + added * n_trials;
+      const double* s1_out = stats.sum.data() + removed * n_trials;
+      const double* s2_in = stats.sum_sq.data() + added * n_trials;
+      const double* s2_out = stats.sum_sq.data() + removed * n_trials;
+      for (std::size_t j = 0; j < n_trials; ++j) {
+        is_s1[j] += s1_in[j] - s1_out[j];
+        is_s2[j] += s2_in[j] - s2_out[j];
+      }
+    }
+    const double n_oos = problem.n_total - n_is;
+
+    for (std::size_t j = 0; j < n_trials; ++j) {
+      is_key[j] = sharpe_order_key(n_is, is_s1[j], is_s2[j]);
+      oos_key[j] =
+          sharpe_order_key(n_oos, problem.total_s1[j] - is_s1[j], problem.total_s2[j] - is_s2[j]);
+    }
+    if (!all_finite(is_key) || !all_finite(oos_key)) {
+      throw std::domain_error(
+          "a configuration has zero variance inside an IS/OOS split; "
+          "Sharpe ratio is undefined - drop constant columns or use fewer splits");
+    }
+
+    // First maximum, like numpy.argmax; then the first trial tied with it.
+    std::size_t best = 0;
+    for (std::size_t j = 1; j < n_trials; ++j) {
+      if (is_key[j] > is_key[best]) {
+        best = j;
+      }
+    }
+    if (tol > 0.0) {
+      const double threshold = tie_bounds(n_is, is_key[best], tol).lo;
+      for (std::size_t j = 0; j < best; ++j) {
+        if (is_key[j] >= threshold) {
+          best = j;
+          break;
+        }
+      }
+    }
+
+    // Average rank (1 = lowest) of the winner's OOS Sharpe ratio, ties shared.
+    const KeyBounds bounds = tie_bounds(n_oos, oos_key[best], tol);
+    std::size_t below = 0;
+    std::size_t not_above = 0;
+    for (const double v : oos_key) {
+      below += static_cast<std::size_t>(v < bounds.lo);
+      not_above += static_cast<std::size_t>(v <= bounds.hi);
+    }
+    const auto tied = static_cast<double>(not_above - below);
+    const double rank = static_cast<double>(below) + (tied + 1.0) / 2.0;
+    const double omega = rank * rank_scale;
+
+    // Results go where itertools.combinations would put this half-set.
+    const std::uint64_t split = problem.ranker.rank(door.current());
+    out.logit[split] = std::log(omega / (1.0 - omega));
+    out.is_performance[split] = sharpe_from_sums(n_is, is_s1[best], is_s2[best]);
+    out.oos_performance[split] = sharpe_from_sums(n_oos, problem.total_s1[best] - is_s1[best],
+                                                  problem.total_s2[best] - is_s2[best]);
+    out.selected[split] = static_cast<std::int64_t>(best);
+  }
+}
+
 }  // namespace
 
 std::uint64_t n_combinations(std::size_t n_blocks) {
@@ -96,105 +220,8 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out, TieTolerance 
   check_size(out.oos_performance.size(), n_splits, "oos_performance");
   check_size(out.selected.size(), n_splits, "selected");
 
-  const double n_total = std::accumulate(stats.count.begin(), stats.count.end(), 0.0);
-  std::vector<double> total_s1(n_trials, 0.0);
-  std::vector<double> total_s2(n_trials, 0.0);
-  for (std::size_t b = 0; b < n_blocks; ++b) {
-    for (std::size_t j = 0; j < n_trials; ++j) {
-      total_s1[j] += stats.sum[b * n_trials + j];
-      total_s2[j] += stats.sum_sq[b * n_trials + j];
-    }
-  }
-
-  std::vector<double> is_s1(n_trials);
-  std::vector<double> is_s2(n_trials);
-  std::vector<double> is_key(n_trials);
-  std::vector<double> oos_key(n_trials);
-  const std::size_t half = n_blocks / 2;
-  RevolvingDoor door(n_blocks, half);
-  const LexRanker ranker(n_blocks, half);
-  const double rank_scale = 1.0 / (static_cast<double>(n_trials) + 1.0);
-  double n_is = 0.0;
-
-  for (std::uint64_t step = 0; step < n_splits; ++step) {
-    if (step > 0) {
-      door.next();
-    }
-    if (step % kRefresh == 0) {
-      std::fill(is_s1.begin(), is_s1.end(), 0.0);
-      std::fill(is_s2.begin(), is_s2.end(), 0.0);
-      n_is = 0.0;
-      for (const std::size_t b : door.current()) {
-        n_is += stats.count[b];
-        const double* s1 = stats.sum.data() + b * n_trials;
-        const double* s2 = stats.sum_sq.data() + b * n_trials;
-        for (std::size_t j = 0; j < n_trials; ++j) {
-          is_s1[j] += s1[j];
-          is_s2[j] += s2[j];
-        }
-      }
-    } else {
-      const std::size_t added = door.added();
-      const std::size_t removed = door.removed();
-      n_is += stats.count[added] - stats.count[removed];  // integers: exact
-      const double* s1_in = stats.sum.data() + added * n_trials;
-      const double* s1_out = stats.sum.data() + removed * n_trials;
-      const double* s2_in = stats.sum_sq.data() + added * n_trials;
-      const double* s2_out = stats.sum_sq.data() + removed * n_trials;
-      for (std::size_t j = 0; j < n_trials; ++j) {
-        is_s1[j] += s1_in[j] - s1_out[j];
-        is_s2[j] += s2_in[j] - s2_out[j];
-      }
-    }
-    const double n_oos = n_total - n_is;
-
-    for (std::size_t j = 0; j < n_trials; ++j) {
-      is_key[j] = sharpe_order_key(n_is, is_s1[j], is_s2[j]);
-      oos_key[j] = sharpe_order_key(n_oos, total_s1[j] - is_s1[j], total_s2[j] - is_s2[j]);
-    }
-    if (!all_finite(is_key) || !all_finite(oos_key)) {
-      throw std::domain_error(
-          "a configuration has zero variance inside an IS/OOS split; "
-          "Sharpe ratio is undefined - drop constant columns or use fewer splits");
-    }
-
-    // First maximum, like numpy.argmax; then the first trial tied with it.
-    std::size_t best = 0;
-    for (std::size_t j = 1; j < n_trials; ++j) {
-      if (is_key[j] > is_key[best]) {
-        best = j;
-      }
-    }
-    if (tol.sharpe > 0.0) {
-      const double threshold = tie_bounds(n_is, is_key[best], tol.sharpe).lo;
-      for (std::size_t j = 0; j < best; ++j) {
-        if (is_key[j] >= threshold) {
-          best = j;
-          break;
-        }
-      }
-    }
-
-    // Average rank (1 = lowest) of the winner's OOS Sharpe ratio, ties shared.
-    const KeyBounds bounds = tie_bounds(n_oos, oos_key[best], tol.sharpe);
-    std::size_t below = 0;
-    std::size_t not_above = 0;
-    for (const double v : oos_key) {
-      below += static_cast<std::size_t>(v < bounds.lo);
-      not_above += static_cast<std::size_t>(v <= bounds.hi);
-    }
-    const auto tied = static_cast<double>(not_above - below);
-    const double rank = static_cast<double>(below) + (tied + 1.0) / 2.0;
-    const double omega = rank * rank_scale;
-
-    // Results go where itertools.combinations would put this half-set.
-    const std::uint64_t split = ranker.rank(door.current());
-    out.logit[split] = std::log(omega / (1.0 - omega));
-    out.is_performance[split] = sharpe_from_sums(n_is, is_s1[best], is_s2[best]);
-    out.oos_performance[split] =
-        sharpe_from_sums(n_oos, total_s1[best] - is_s1[best], total_s2[best] - is_s2[best]);
-    out.selected[split] = static_cast<std::int64_t>(best);
-  }
+  const Problem problem(stats, tol.sharpe);
+  evaluate_range(problem, out, 0, n_splits);
 }
 
 }  // namespace backtest_audit
