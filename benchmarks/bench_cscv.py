@@ -8,6 +8,7 @@ depend on the values.
     python benchmarks/bench_cscv.py --splits 12 16 20 --trials 10 100 1000
     python benchmarks/bench_cscv.py --backends numpy cpp
     python benchmarks/bench_cscv.py --backends cpp --tie-tolerance 0
+    python benchmarks/bench_cscv.py --backends cpp --jobs 2
 """
 
 from __future__ import annotations
@@ -24,13 +25,22 @@ from backtest_audit.pbo import Backend
 
 
 def best_time(
-    returns: np.ndarray, n_splits: int, backend: Backend, repeat: int, tie_tolerance: float
+    returns: np.ndarray,
+    n_splits: int,
+    backend: Backend,
+    repeat: int,
+    tie_tolerance: float,
+    n_jobs: int,
 ) -> float:
     times = []
     for _ in range(repeat):
         start = time.perf_counter()
         probability_of_backtest_overfitting(
-            returns, n_splits=n_splits, backend=backend, tie_tolerance=tie_tolerance
+            returns,
+            n_splits=n_splits,
+            backend=backend,
+            tie_tolerance=tie_tolerance,
+            n_jobs=n_jobs,
         )
         times.append(time.perf_counter() - start)
     return min(times)
@@ -44,6 +54,7 @@ def main() -> None:
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--tie-tolerance", type=float, default=1e-9)
+    parser.add_argument("--jobs", type=int, default=1, help="threads for the cpp backend")
     parser.add_argument(
         "--backends", nargs="+", choices=["numpy", "cpp"], default=["numpy"], metavar="BACKEND"
     )
@@ -53,7 +64,7 @@ def main() -> None:
     rng = np.random.default_rng(args.seed)
     print(
         f"T = {args.obs}, best of {args.repeat}, tie tolerance {args.tie_tolerance:g}, "
-        f"numpy {np.__version__}, {platform.machine()}"
+        f"{args.jobs} job(s), numpy {np.__version__}, {platform.machine()}"
     )
     print()
     columns = [f"{b} s | {b} us/split" for b in backends]
@@ -66,7 +77,8 @@ def main() -> None:
         for n_splits in args.splits:
             n_comb = math.comb(n_splits, n_splits // 2)
             seconds = [
-                best_time(returns, n_splits, b, args.repeat, args.tie_tolerance) for b in backends
+                best_time(returns, n_splits, b, args.repeat, args.tie_tolerance, args.jobs)
+                for b in backends
             ]
             cells = [f"{s:.3f} | {s / n_comb * 1e6:.2f}" for s in seconds]
             if len(seconds) == 2:
