@@ -28,10 +28,8 @@ jobs:
       - name: Type-check
         if: matrix.python-version == '3.12'
         run: mypy
-      - name: Check that the compiled kernel was built
-        run: python -c "import backtest_audit.pbo as p; assert p._cscv is not None"
       - name: Test
-        run: pytest --cov=backtest_audit --cov-report=term-missing
+        run: pytest --require-kernel --cov=backtest_audit --cov-report=term-missing
       - name: Run the installed command on the bundled example
         run: |
           backtest-audit --version
