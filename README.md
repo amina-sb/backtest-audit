@@ -186,6 +186,39 @@ strategy 67: SR=0.075 -> haircut SR=0.000 (adj. p=1.000)
 The runner-up has a single-test p-value below 1%, yet after accounting for 100
 tests it carries no evidence of skill; the real strategy keeps most of its Sharpe ratio.
 
+### Serial dependence
+
+PSR, MinTRL and DSR assume i.i.d. returns. When positions overlap, returns are
+autocorrelated and those numbers are overconfident. A stationary bootstrap with a
+data-driven block length measures by how much:
+
+```python
+import numpy as np
+from backtest_audit import probabilistic_sharpe_ratio, sharpe_confidence_interval
+
+# A signal traded daily and held for five days: each day's return averages the
+# last five trades, so consecutive returns overlap and are autocorrelated.
+rng = np.random.default_rng(9)
+trades = rng.normal(0.0002, 0.01, size=1_264)
+daily = np.convolve(trades, np.ones(5) / 5, mode="valid")  # 1,260 days
+
+ci = sharpe_confidence_interval(daily, seed=0)
+psr = probabilistic_sharpe_ratio(ci.sharpe, len(daily))
+print(f"SR={ci.sharpe:.3f}, PSR assuming i.i.d. returns={psr:.3f}")
+print(f"bootstrap 95% CI=[{ci.lower:.3f}, {ci.upper:.3f}], block length {ci.block_length:.1f}")
+print(f"bootstrap SE / i.i.d. SE = {ci.standard_error_ratio:.2f}")
+```
+
+```text
+SR=0.060, PSR assuming i.i.d. returns=0.983
+bootstrap 95% CI=[-0.043, 0.163], block length 19.4
+bootstrap SE / i.i.d. SE = 1.87
+```
+
+Averaging five overlapping trades multiplies the variance of the mean by about 5,
+so the true standard error is about 2.2 times the i.i.d. one. The i.i.d. PSR
+calls this strategy skilled; the bootstrap interval includes zero.
+
 ### Look-ahead detection
 
 `future_perturbation_test` treats your signal pipeline as a black box. It
@@ -564,6 +597,8 @@ this exact command and checks that the output above is current.
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume)` | Commission + half-spread + square-root impact; `.cost()` and `.participation()` per bar |
 | `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)` |
 | `audit_backtest(trials=..., positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
+| `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, seed=None)` | Stationary-bootstrap interval and standard error of the Sharpe ratio, vs the i.i.d. standard error |
+| `optimal_block_length(returns)` / `stationary_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 
@@ -582,6 +617,11 @@ in [docs/design.md](docs/design.md).
 - Bailey, D. H., Borwein, J., Lopez de Prado, M. and Zhu, Q. J. (2017). The
   Probability of Backtest Overfitting. *Journal of Computational Finance* 20(4).
 - Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio Management* 42(1).
+- Politis, D. N. and Romano, J. P. (1994). The Stationary Bootstrap. *Journal of the
+  American Statistical Association* 89(428).
+- Politis, D. N. and White, H. (2004). Automatic Block-Length Selection for the
+  Dependent Bootstrap. *Econometric Reviews* 23(1); correction with Patton, A. (2009),
+  *Econometric Reviews* 28(4).
 - Almgren, R., Thum, C., Hauptmann, E. and Li, H. (2005). Direct Estimation of Equity
   Market Impact. *Risk* 18(7).
 - Toth, B., Lemperiere, Y., Deremble, C., de Lataillade, J., Kockelkoren, J. and

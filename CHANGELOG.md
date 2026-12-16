@@ -31,6 +31,11 @@ All notable changes to this project are documented here. The format follows
   Windows x86_64; CPython 3.10-3.13), and an sdist that CI installs and tests.
 - `pytest --require-kernel`: fail, instead of skipping the compiled-backend tests, when
   the C++ extension was not built.
+- `backtest_audit.bootstrap`: `optimal_block_length` (Politis & White 2004, with the
+  2009 correction), `stationary_bootstrap_indices` (Politis & Romano 1994) and
+  `sharpe_confidence_interval`, a stationary-bootstrap percentile interval and
+  standard error for the Sharpe ratio, reported against the i.i.d. standard error
+  (`SharpeInterval.standard_error_ratio`).
 
 ### Fixed
 

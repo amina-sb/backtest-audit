@@ -6,6 +6,8 @@ The package is organised by audit stage:
   every other module (Sharpe ratio, higher moments, annualisation).
 * :mod:`backtest_audit.sharpe` - inference on Sharpe ratios: probabilistic and
   deflated Sharpe ratio, minimum track record length.
+* :mod:`backtest_audit.bootstrap` - stationary bootstrap for serially dependent
+  returns: block-length selection and Sharpe-ratio confidence intervals.
 * :mod:`backtest_audit.pbo` - probability of backtest overfitting (CSCV).
 * :mod:`backtest_audit.haircut` - multiple-testing Sharpe-ratio haircuts.
 * :mod:`backtest_audit.leakage` - look-ahead detection for signal pipelines.
@@ -22,6 +24,12 @@ The package is organised by audit stage:
   through :mod:`backtest_audit.readers`.
 """
 
+from backtest_audit.bootstrap import (
+    SharpeInterval,
+    optimal_block_length,
+    sharpe_confidence_interval,
+    stationary_bootstrap_indices,
+)
 from backtest_audit.costs import CostSensitivity, cost_sensitivity, turnover
 from backtest_audit.haircut import (
     HaircutResult,
@@ -84,6 +92,7 @@ __all__ = [
     "ReportThresholds",
     "ReturnMoments",
     "Section",
+    "SharpeInterval",
     "SlippageModel",
     "SurvivorshipReport",
     "Thresholds",
@@ -102,13 +111,16 @@ __all__ = [
     "future_perturbation_test",
     "haircut_sharpe_ratios",
     "min_track_record_length",
+    "optimal_block_length",
     "probabilistic_sharpe_ratio",
     "probability_of_backtest_overfitting",
     "return_moments",
+    "sharpe_confidence_interval",
     "sharpe_pvalues",
     "sharpe_ratio",
     "sharpe_standard_error",
     "signal_delay_profile",
+    "stationary_bootstrap_indices",
     "survivorship_hints",
     "turnover",
 ]

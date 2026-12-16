@@ -108,6 +108,101 @@ Choices:
   `N >= 10`, is deterministic and costs nothing; `tests/test_sharpe.py` checks it
   against simulated maxima.
 
+### Serial dependence: stationary bootstrap (`bootstrap.py`)
+
+Everything above assumes i.i.d. returns. A strategy that holds positions for
+several bars, or trades a slow signal, has autocorrelated returns, and then the
+closed-form standard error is wrong. For a small Sharpe ratio the estimation
+error is dominated by the error in the mean, whose variance is
+
+```
+Var[mean] = (sigma^2 / T) * sum_{k=-inf..inf} rho(k)        (for large T)
+```
+
+For AR(1) returns with coefficient `phi` the sum is `(1 + phi) / (1 - phi)`, so
+at `phi = 0.6` the true standard error is twice the i.i.d. one and PSR, MinTRL
+and DSR are all overconfident. `sharpe_confidence_interval` measures this
+instead of assuming it away, and reports the ratio of the two standard errors
+(`standard_error_ratio`) so it can be read next to the PSR.
+
+**Resampling.** The stationary bootstrap (Politis & Romano 1994) builds each
+resample from blocks of consecutive bars, wrapping around the end of the
+series; every bar starts a new block with probability `p = 1/b`, so block
+lengths are geometric with mean `b`. Dependence within a block survives,
+dependence across block boundaries is lost; the error from that shrinks as `b`
+grows, while the variance of the bootstrap estimate grows with `b`.
+`stationary_bootstrap_indices` draws one uniform per bar for the block
+decision and one start per bar, finds the start of the current block with a
+running maximum, and returns indices rather than resampled values so several
+series (or several statistics) can share the same draws.
+
+**Block length.** Politis & White (2004), with the correction of Patton,
+Politis & White (2009), minimise the asymptotic MSE of the bootstrap variance
+of the mean:
+
+```
+b_opt = (2 G^2 / D)^(1/3) * T^(1/3)
+G     = sum_{|k| <= M} lambda(k/M) |k| R(k)
+D     = 2 * (sum_{|k| <= M} lambda(k/M) R(k))^2
+```
+
+`R(k)` is the sample autocovariance (divisor `T`), `lambda` the flat-top window
+(1 up to `|t| = 1/2`, linear to 0 at `|t| = 1`), and `M = 2 m_hat`, where
+`m_hat` is the first lag of the first run of `K_N = 5` autocorrelations below
+`2 sqrt(log10(T) / T)` in absolute value, searched up to
+`ceil(sqrt(T)) + K_N`; without such a run, the last significant lag. The result
+is clipped to `[1, ceil(min(3 sqrt(T), T/3))]`. The paper defines `m_hat` as the
+lag *before* the run; the authors' reference code, and the `arch` package,
+use the first lag of the run, which keeps `M >= 2` for white noise. This
+implementation follows the code: on the deterministic test series in
+`tests/test_bootstrap.py` it agrees with `arch` to 12 significant digits. For
+AR(1), `G / sum R(k) = 2 phi / (1 - phi^2)`, which gives the closed form
+`b_opt = (2 phi / (1 - phi^2))^(2/3) T^(1/3)`; the tests check the estimate
+against it (within 15% in the median over seeds).
+
+For anti-persistent (e.g. over-differenced) series the spectral density at
+zero, the sum in `D`, is near zero: the mean's variance comes from
+cancellations across distant bars, `b_opt` diverges and the upper bound
+applies. The square in `D` makes the sign of the windowed estimate irrelevant;
+returning `b = 1` when it comes out negative, which is tempting, would be the
+wrong answer for exactly these series.
+
+**Interval.** The Sharpe ratio of every resample is recomputed (sample standard
+deviation, as in `sharpe_ratio`) and the interval is the `alpha/2` and
+`1 - alpha/2` quantiles. On 200 simulated AR(1) series (`phi = 0.5`,
+`T = 500`, true Sharpe ratio 0.1, 500 resamples each) the 95% interval covered
+the true value 92.5% of the time; the i.i.d. normal interval with the
+closed-form standard error covered it 73.5% of the time.
+
+Alternatives considered:
+
+- **Fixed-length blocks** (moving or circular block bootstrap). Lahiri (1999)
+  shows they reach a smaller asymptotic MSE than the stationary bootstrap at
+  their own optimal block length; Politis & Romano (1994) argue random
+  lengths make the result less sensitive to the block length. Since the block
+  length here is estimated from the same data, the robustness was preferred.
+- **HAC standard errors** (Newey-West) with the delta method. Cheaper and
+  deterministic, but they rely on the asymptotic normality of the Sharpe ratio
+  that fails first for short, skewed series, and need a bandwidth too.
+- **Studentized bootstrap** (Ledoit & Wolf 2008), which resamples the
+  t-statistic with a HAC standard error inside each resample. It has better
+  coverage in small samples than the percentile interval and is the planned
+  next step; the percentile interval came first because it is simple to verify
+  and already shows the size of the dependence effect.
+
+Limitations:
+
+- The block-length rule targets the variance of the *mean*. The Sharpe ratio
+  is a smooth function of the first two moments, so the rule is a proxy, as in
+  most applied work, not an optimum for the Sharpe ratio itself.
+- Percentile intervals are only first-order accurate; with fewer than a few
+  hundred bars, or heavy skew, expect under-coverage.
+- Cost is `O(n_boot * T)`: about 0.03 s for `T = 252`, 0.25 s for `T = 2,520`
+  and 1.0 s for `T = 10,080` with 5,000 resamples (one core, NumPy). Resamples
+  are processed in chunks of about 2^20 values to bound memory. The bootstrap
+  loop is a candidate for the compiled core if it becomes a bottleneck, e.g.
+  when bootstrapping every trial of a search.
+
 ## 3. Probability of backtest overfitting (`pbo.py`)
 
 Combinatorially symmetric cross-validation (Bailey, Borwein, Lopez de Prado &
@@ -1043,8 +1138,11 @@ inventing delisting returns.
 
 ## 11. Known limitations (all stages)
 
-- All inference assumes i.i.d. returns. Autocorrelated returns (e.g. from
-  overlapping holding periods) understate the Sharpe-ratio standard error.
+- The closed-form inference (PSR, MinTRL, DSR, haircuts) assumes i.i.d.
+  returns. Autocorrelated returns (e.g. from overlapping holding periods)
+  understate the Sharpe-ratio standard error; `sharpe_confidence_interval`
+  measures by how much (section 2, "Serial dependence"), but the graded audits
+  do not use it yet.
 - DSR and the haircut need an honest count of trials; the library cannot know
   how many were run.
 - The CLI reads a first column of numeric bar numbers with a header as data,
@@ -1088,12 +1186,23 @@ inventing delisting returns.
   Combinatorial Algorithms, Part 1*. Addison-Wesley. Section 7.2.1.3.
 - Kyle, A. S. (1985). Continuous Auctions and Insider Trading.
   *Econometrica* 53(6).
+- Lahiri, S. N. (1999). Theoretical Comparisons of Block Bootstrap Methods.
+  *Annals of Statistics* 27(1).
+- Ledoit, O. and Wolf, M. (2008). Robust Performance Hypothesis Testing with
+  the Sharpe Ratio. *Journal of Empirical Finance* 15(5).
 - Lo, A. W. (2002). The Statistics of Sharpe Ratios. *Financial Analysts
   Journal* 58(4).
 - Lopez de Prado, M. (2019). A Data Science Solution to the Multiple-Testing
   Crisis in Financial Research. *Journal of Financial Data Science* 1(1).
 - Mertens, E. (2002). Comments on Variance of the IID Estimator in Lo (2002).
   Working paper, University of Basel.
+- Patton, A., Politis, D. N. and White, H. (2009). Correction to "Automatic
+  Block-Length Selection for the Dependent Bootstrap". *Econometric Reviews*
+  28(4).
+- Politis, D. N. and Romano, J. P. (1994). The Stationary Bootstrap. *Journal
+  of the American Statistical Association* 89(428).
+- Politis, D. N. and White, H. (2004). Automatic Block-Length Selection for the
+  Dependent Bootstrap. *Econometric Reviews* 23(1).
 - Shumway, T. (1997). The Delisting Bias in CRSP Data. *Journal of Finance* 52(1).
 - Toth, B., Lemperiere, Y., Deremble, C., de Lataillade, J., Kockelkoren, J.
   and Bouchaud, J.-P. (2011). Anomalous Price Impact and the Critical Nature of
