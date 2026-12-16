@@ -613,6 +613,16 @@ python benchmarks/bench_cscv.py --backends numpy cpp
 
 After changing C++ code, rerun `pip install -e ".[dev]"` to rebuild the extension.
 
+CI also builds wheels with [cibuildwheel](https://cibuildwheel.pypa.io/) for Linux
+(x86_64, aarch64), macOS (arm64) and Windows (x86_64) on CPython 3.10-3.13 and runs
+the test suite against each with `pytest --require-kernel`, which fails instead of
+skipping when the compiled kernel is missing. The wheels are kept as workflow
+artifacts; the package is not on PyPI yet. To build one locally:
+
+```bash
+pipx run cibuildwheel --platform linux   # needs Docker
+```
+
 ## License
 
 MIT - see [LICENSE](LICENSE).

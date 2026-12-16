@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format follows
   splits across threads, with results identical bit for bit to one thread. 1.6-1.9
   times faster on two cores for 100 or more configurations. Default 1.
 - `tsan` CMake preset (ThreadSanitizer), run in CI; `bench_cscv.py --jobs`.
+- Wheels built and tested in CI with cibuildwheel (Linux x86_64 and aarch64, macOS arm64,
+  Windows x86_64; CPython 3.10-3.13), and an sdist that CI installs and tests.
+- `pytest --require-kernel`: fail, instead of skipping the compiled-backend tests, when
+  the C++ extension was not built.
 
 ### Fixed
 

@@ -7,7 +7,7 @@ Status legend: `[x]` done, `[ ]` planned.
 
 **Released:** 0.1.0 completes the MVP (stages A-D).
 
-**Next up:** stage E, a compiled core for the expensive loops.
+**Next up:** post-MVP work from the ideas below; stage E is complete.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -50,7 +50,7 @@ Given the returns of every strategy variant that was tried:
 - [x] `backtest-audit` CLI reading CSV/Parquet returns
 - [x] End-to-end example on bundled synthetic data in the README (`examples/`)
 
-## Stage E - C++ core (in progress)
+## Stage E - C++ core (done)
 
 - [x] Profile CSCV and record baseline timings for `S` in {12, 16, 20} and `N` up to 1,000
       (`benchmarks/bench_cscv.py`, docs/design.md section 3)
@@ -77,7 +77,8 @@ Given the returns of every strategy variant that was tried:
       ThreadSanitizer preset in CI
 - [x] Exact zero-variance check for halves of flat (all-zero) blocks in the kernel,
       which swapped sums could miss
-- [ ] Wheels in CI (cibuildwheel) so installing does not need a compiler
+- [x] Wheels in CI (cibuildwheel): Linux x86_64 / aarch64, macOS arm64, Windows x86_64,
+      CPython 3.10-3.13, each tested with `--require-kernel`; sdist installed and tested
 
 ## Ideas (post-MVP)
 

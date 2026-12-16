@@ -62,6 +62,15 @@ metadata.version.provider = "scikit_build_core.metadata.regex"
 metadata.version.input = "src/backtest_audit/__init__.py"
 sdist.exclude = ["build", ".github"]
 
+[tool.cibuildwheel]
+build = ["cp310-*", "cp311-*", "cp312-*", "cp313-*"]
+# PyArrow, which the reader tests use, has no 32-bit Windows wheels. musllinux is
+# left out for now: its test dependencies would have to be built from source.
+skip = ["*-win32", "*-musllinux_*"]
+test-requires = ["pytest>=7.4", "pandas>=1.5", "pyarrow>=12"]
+test-sources = ["tests", "examples", "README.md"]
+test-command = "pytest tests --require-kernel -p no:cacheprovider"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
