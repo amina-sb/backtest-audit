@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from backtest_audit.bootstrap import optimal_block_length
+from backtest_audit.bootstrap import optimal_block_length, stationary_bootstrap_indices
 
 
 def _ar1(phi: float, n: int, seed: int) -> np.ndarray:
@@ -80,3 +80,65 @@ def test_block_length_rejects_bad_input():
         optimal_block_length(np.ones(5))
     with pytest.raises(ValueError, match="NaN"):
         optimal_block_length([0.1, np.nan] * 10)
+
+
+# ---------------------------------------------------------------- resampling
+
+
+def _block_lengths(row: np.ndarray, n: int) -> list[int]:
+    """Lengths of the runs in which each index follows the previous one (mod n)."""
+    breaks = np.flatnonzero(row[1:] != (row[:-1] + 1) % n) + 1
+    return np.diff(np.concatenate([[0], breaks, [row.size]])).tolist()
+
+
+def test_resamples_have_the_requested_shape_and_range():
+    idx = stationary_bootstrap_indices(50, 4.0, 30, seed=0)
+    assert idx.shape == (30, 50)
+    assert idx.min() >= 0 and idx.max() < 50
+
+
+def test_mean_block_length_matches():
+    n, b = 1000, 8.0
+    idx = stationary_bootstrap_indices(n, b, 200, seed=1)
+    # Blocks cut by the end of a resample are shorter, so look only at
+    # blocks that ended inside it.
+    lengths = [length for row in idx for length in _block_lengths(row, n)[:-1]]
+    # A new start can coincide with the continuation of the previous block
+    # (probability 1/n), which merges two blocks; negligible at n = 1000.
+    assert np.mean(lengths) == pytest.approx(b, rel=0.03)
+
+
+def test_block_length_one_is_the_iid_bootstrap():
+    idx = stationary_bootstrap_indices(200, 1.0, 500, seed=2)
+    counts = np.bincount(idx.ravel(), minlength=200)
+    # Every bar is drawn independently and uniformly: 500 draws per bar on average.
+    assert counts.min() > 400 and counts.max() < 600
+    first_lag = np.mean(idx[:, 1:] == (idx[:, :-1] + 1) % 200)
+    assert first_lag == pytest.approx(1 / 200, abs=0.002)
+
+
+def test_very_long_blocks_give_circular_shifts():
+    n = 100
+    idx = stationary_bootstrap_indices(n, 1e12, 20, seed=3)
+    np.testing.assert_array_equal(idx, (idx[:, :1] + np.arange(n)) % n)
+
+
+def test_resampling_is_reproducible():
+    a = stationary_bootstrap_indices(64, 5.0, 10, seed=42)
+    b = stationary_bootstrap_indices(64, 5.0, 10, seed=np.random.default_rng(42))
+    np.testing.assert_array_equal(a, b)
+    assert not np.array_equal(a, stationary_bootstrap_indices(64, 5.0, 10, seed=43))
+
+
+@pytest.mark.parametrize(
+    ("args", "match"),
+    [((0, 2.0, 10), "positive"), ((10, 2.0, 0), "positive"), ((10, 0.5, 5), ">= 1")],
+)
+def test_resampling_rejects_bad_arguments(args, match):
+    with pytest.raises(ValueError, match=match):
+        stationary_bootstrap_indices(*args)
+
+
+def test_resampling_rejects_infinite_block_length():
+    with pytest.raises(ValueError, match="finite"):
+        stationary_bootstrap_indices(10, math.inf, 5)

@@ -29,7 +29,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from backtest_audit.stats import as_returns
 
-__all__ = ["optimal_block_length"]
+__all__ = ["optimal_block_length", "stationary_bootstrap_indices"]
 
 # Politis & White (2004), section 3.2: autocorrelations below
 # c * sqrt(log10(n) / n) count as insignificant, and K_N of them in a row end
@@ -112,3 +112,52 @@ def optimal_block_length(returns: ArrayLike) -> float:
     d = 2.0 * long_run**2
     b = (2.0 * g**2 / d) ** (1.0 / 3.0) * n ** (1.0 / 3.0)
     return float(min(max(b, 1.0), b_max))
+
+
+def stationary_bootstrap_indices(
+    n_obs: int,
+    block_length: float,
+    n_boot: int,
+    *,
+    seed: int | np.random.Generator | None = None,
+) -> NDArray[np.intp]:
+    """Row indices of ``n_boot`` stationary-bootstrap resamples of a length-``n_obs`` series.
+
+    Each resample starts at a uniformly drawn bar and continues with the next
+    bar (wrapping around the end) until, with probability ``1 / block_length``
+    at every step, it jumps to a new uniformly drawn bar. Block lengths are
+    therefore geometric with mean ``block_length``, and every resample is a
+    stationary series (Politis & Romano 1994).
+
+    Parameters
+    ----------
+    n_obs:
+        Length of the series and of every resample.
+    block_length:
+        Mean block length, at least 1 (1 is the i.i.d. bootstrap), for example
+        from :func:`optimal_block_length`.
+    n_boot:
+        Number of resamples.
+    seed:
+        Seed or generator, for reproducible resamples.
+
+    Returns
+    -------
+    numpy.ndarray
+        Integer array of shape ``(n_boot, n_obs)``; ``x[idx]`` is the resampled
+        series for any ``x`` of length ``n_obs``.
+    """
+    if n_obs < 1 or n_boot < 1:
+        raise ValueError(f"n_obs and n_boot must be positive, got {n_obs} and {n_boot}")
+    if not (block_length >= 1.0 and math.isfinite(block_length)):
+        raise ValueError(f"block_length must be finite and >= 1, got {block_length}")
+    rng = np.random.default_rng(seed)
+    pos = np.arange(n_obs)
+    new_block = rng.random((n_boot, n_obs)) < 1.0 / block_length
+    new_block[:, 0] = True
+    starts = rng.integers(0, n_obs, size=(n_boot, n_obs))
+    # Position at which the block covering each bar began, and where it began
+    # in the original series.
+    block_pos = np.maximum.accumulate(np.where(new_block, pos, 0), axis=1)
+    block_start = np.take_along_axis(starts, block_pos, axis=1)
+    return (block_start + (pos - block_pos)) % n_obs
