@@ -494,13 +494,91 @@ Alternatives considered:
 - *Rounding Sharpe ratios to a grid.* Ties would depend on where the grid
   lines fall: two values `1e-15` apart on either side of one never tie.
 
-**Next steps.**
+**Flat halves.** A configuration that does not trade on some blocks has
+exactly zero returns there, and zero variance in a split where those blocks
+make up one half. The NumPy path adds the half's block sums from scratch, so
+its sums are exactly zero and the split is rejected. The kernel's IS sums
+come from block swaps, `s + (a - b)`, which need not cancel to exactly zero
+(and the OOS sums are totals minus IS sums), so the variance could come out
+as a tiny positive number and the Sharpe ratio as a finite value made of
+round-off. With `T = 120`, `N = 4`, `S = 12` and one trial zeroed on blocks
+3-8, the kernel returned a result for 3 of 20 seeds while NumPy raised.
 
-1. *Threads* over disjoint ranges of splits. The revolving-door order is
-   recursive (`R(n, k)` is `R(n - 1, k)` followed by `R(n - 1, k - 1)`
-   reversed, each set extended by `n - 1`), so it splits into independent
-   sub-sequences whose starting sets are known, and the lexicographic ranks
-   already let each thread write its own outputs.
+The fix does not look at the sums. A block whose sum of squares is exactly
+zero holds only zeros (squares are non-negative; underflow below `1e-162` is
+ignored), so the kernel marks such blocks as flat per trial and keeps, next
+to the IS sums, an integer count of the IS half's active blocks, updated by
+the same swaps and exact. A half with no active blocks, IS or OOS, is
+rejected. The counts are kept only when some block is flat, which real
+return series rarely are; other inputs pay nothing measurable (`S = 20`,
+same timings within run-to-run noise). With one flat block in one column the
+kernel is 6-15% slower, the extra pass over `N` counters per split.
+
+A half that is constant at a non-zero value (a configuration earning a fixed
+rate) is still not detected exactly, in either backend: its variance is a
+difference of sums that round-off leaves at a tiny value of either sign.
+
+**Threads.** `cscv_sharpe(..., n_threads)` splits the `C(S, S/2)` splits
+into contiguous ranges of the revolving-door order, one per thread; Python
+exposes it as `n_jobs` (default 1, `-1` for every CPU in the process's
+affinity mask).
+
+- *Starting mid-sequence.* The order is recursive: `R(n, k)` is `R(n - 1, k)`
+  followed by `R(n - 1, k - 1)` reversed with `n - 1` added to each set
+  (Knuth, TAOCP 4A, 7.2.1.3). So the set at position `r` of `R(n, k)` has
+  largest element `c`, the largest value with `C(c, k) <= r`, and the rest of
+  the set is at position `C(c, k - 1) - 1 - (r - C(c, k))` of `R(c, k - 1)`.
+  Applying this `k` times gives the set in `O(n k)`
+  (`RevolvingDoor(n, k, position)`); the enumeration's state is the set
+  alone, so stepping on from there follows the same order. Tested against
+  stepping through every order up to `n = 12` and at the last set of
+  `C(66, 33)`.
+- *Bit-identical results.* Each range starts at a multiple of the 64-split
+  rebuild interval. A range rebuilds its sums from the blocks at its start,
+  exactly where a single pass would, so every split is computed with the same
+  operations whatever the number of threads. The GoogleTest suite and the
+  Python tests compare outputs with `==`, not a tolerance, for thread counts
+  from 2 to more than there are ranges.
+- *Disjoint writes.* Each split's outputs go to its lexicographic rank, a
+  bijection, so threads write disjoint elements of the caller's arrays and
+  need no synchronisation beyond the final join. A ThreadSanitizer preset
+  (`cmake --preset tsan`) runs the suite in CI.
+- *Errors.* A worker that hits a zero-variance split stores the exception;
+  after all threads join, the first range's error is rethrown, the one a
+  single pass would have reached first.
+- *Default of one thread.* Audits are often run many at a time (one per
+  strategy family, in a process pool); a library that takes every core by
+  default oversubscribes such a pool. The CLI exposes the same option as
+  `--jobs`.
+
+Measured with `bench_cscv.py --backends cpp --jobs 1` and `--jobs 2`,
+`T = 2,520`, best of three to five, two runs each, on a 2-vCPU 2.3 GHz Xeon
+(cloud VM; more threads were not measured). Microseconds per split,
+including the Python-side block sums and the regression fit:
+
+| S | N | 1 thread | 2 threads | speed-up |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 10 | 0.15 | 0.11 | 1.4x |
+| 20 | 10 | 0.12 | 0.08-0.14 | 0.9-1.5x |
+| 16 | 100 | 0.64 | 0.38 | 1.7x |
+| 20 | 100 | 0.63-0.71 | 0.36-0.40 | 1.6-1.9x |
+| 16 | 1,000 | 5.2 | 2.9 | 1.8x |
+| 20 | 1,000 | 4.7-4.8 | 2.5 | 1.9x |
+
+At `N = 10` a whole run takes 2-25 ms, so thread start-up and the serial
+Python part take a visible share and the timings are noisy; from `N = 100`
+the split loop dominates and two threads give 1.6-1.9x.
+
+Alternatives considered:
+
+- *Splitting by the recursion* (one sub-sequence `R(n - 1, ...)` per thread):
+  needs no unranking, but gives at most a few unequal pieces; unranking
+  gives any number of equal ranges for `O(n k)` per thread.
+- *Stepping each thread to its start* with `next()`: no new code, but costs
+  up to `C(S, S/2)` steps in the last thread.
+- *OpenMP*: shorter to write, but adds a runtime dependency and compiler
+  flags to the wheel build, and the loop needs nothing beyond a fork-join of
+  equal ranges, which `std::jthread` covers.
 
 ## 4. Multiple-testing haircuts (`haircut.py`)
 
@@ -953,6 +1031,10 @@ inventing delisting returns.
   with per-period Sharpe ratios far above 1, or more than about `10^5`
   observations with heavy cancellation, may need a larger value (section 3,
   "Tie tolerance").
+- CSCV rejects a split where a configuration has only zero returns in one
+  half, but not one where it is constant at a non-zero value there: such a
+  variance is round-off of either sign, so the Sharpe ratio may come out
+  finite and meaningless (section 3, "Flat halves").
 - The perturbation test multiplies every numeric column, including columns
   where scaling is meaningless (dummy variables, IDs). Users should pass only
   the market data the pipeline reads.
