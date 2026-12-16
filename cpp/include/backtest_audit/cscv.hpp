@@ -44,9 +44,13 @@ struct TieTolerance {
 // below 2, or the count does not fit in 64 bits.
 std::uint64_t n_combinations(std::size_t n_blocks);
 
-// Evaluate every split. Throws std::invalid_argument on inconsistent sizes or a
-// negative or non-finite tolerance, and std::domain_error if a trial has zero
-// variance inside an IS or OOS half.
-void cscv_sharpe(const BlockStats& stats, const SplitResults& out, TieTolerance tol = {});
+// Evaluate every split, on up to n_threads threads (0: one per hardware
+// thread). Each thread takes a contiguous range of the splits; the results do
+// not depend on the number of threads, bit for bit. Throws
+// std::invalid_argument on inconsistent sizes or a negative or non-finite
+// tolerance, and std::domain_error if a trial has zero variance inside an IS
+// or OOS half.
+void cscv_sharpe(const BlockStats& stats, const SplitResults& out, TieTolerance tol = {},
+                 std::size_t n_threads = 1);
 
 }  // namespace backtest_audit

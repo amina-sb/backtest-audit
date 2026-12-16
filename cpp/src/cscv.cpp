@@ -1,10 +1,13 @@
 #include "backtest_audit/cscv.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "backtest_audit/combinations.hpp"
@@ -202,7 +205,8 @@ std::uint64_t n_combinations(std::size_t n_blocks) {
   return c;
 }
 
-void cscv_sharpe(const BlockStats& stats, const SplitResults& out, TieTolerance tol) {
+void cscv_sharpe(const BlockStats& stats, const SplitResults& out, TieTolerance tol,
+                 std::size_t n_threads) {
   if (!(tol.sharpe >= 0.0 && tol.sharpe <= std::numeric_limits<double>::max())) {
     throw std::invalid_argument("tie tolerance must be finite and >= 0");
   }
@@ -221,7 +225,43 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out, TieTolerance 
   check_size(out.selected.size(), n_splits, "selected");
 
   const Problem problem(stats, tol.sharpe);
-  evaluate_range(problem, out, 0, n_splits);
+
+  // Ranges are whole runs of kRefresh splits, so every split is computed as in
+  // a single pass. Uneven run counts differ by at most one run per thread.
+  const std::uint64_t n_runs = (n_splits + kRefresh - 1) / kRefresh;
+  if (n_threads == 0) {
+    n_threads = std::max(1u, std::thread::hardware_concurrency());
+  }
+  const auto n_ranges = static_cast<std::size_t>(std::min<std::uint64_t>(n_threads, n_runs));
+  if (n_ranges == 1) {
+    evaluate_range(problem, out, 0, n_splits);
+    return;
+  }
+  auto range_start = [&](std::size_t i) {
+    return std::min(n_splits, n_runs * i / n_ranges * kRefresh);
+  };
+  std::vector<std::exception_ptr> errors(n_ranges);
+  auto work = [&](std::size_t i) {
+    try {
+      evaluate_range(problem, out, range_start(i), range_start(i + 1));
+    } catch (...) {
+      errors[i] = std::current_exception();
+    }
+  };
+  {
+    std::vector<std::jthread> workers;
+    workers.reserve(n_ranges - 1);
+    for (std::size_t i = 1; i < n_ranges; ++i) {
+      workers.emplace_back(work, i);
+    }
+    work(0);
+  }  // joins
+  // The first range's error is the one a single pass would have hit first.
+  for (const std::exception_ptr& error : errors) {
+    if (error) {
+      std::rethrow_exception(error);
+    }
+  }
 }
 
 }  // namespace backtest_audit

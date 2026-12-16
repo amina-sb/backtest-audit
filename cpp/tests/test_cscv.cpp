@@ -66,11 +66,11 @@ struct Output {
   SplitResults view() { return {logit, is_perf, oos_perf, selected}; }
 };
 
-Output run(const Trials& m, std::size_t n_blocks, double tol = 0.0) {
+Output run(const Trials& m, std::size_t n_blocks, double tol = 0.0, std::size_t n_threads = 1) {
   const Stats s = block_stats(m, n_blocks);
   Output out(n_combinations(n_blocks));
   cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, n_blocks, m.n_trials}, out.view(),
-              TieTolerance{tol});
+              TieTolerance{tol}, n_threads);
   return out;
 }
 
@@ -319,6 +319,37 @@ TEST(CscvSharpe, ZeroVarianceIsAnError) {
     m.values[t * m.n_trials + 1] = 0.001;
   }
   EXPECT_THROW(run(m, 4), std::domain_error);
+}
+
+TEST(CscvSharpe, ThreadCountDoesNotChangeResults) {
+  // Every range starts where a single pass rebuilds its sums, so each split is
+  // computed with the same operations: the outputs agree bit for bit. 0 asks
+  // for one thread per hardware thread; 64 is more than S = 12 has ranges.
+  const Trials m = random_trials(1'003, 9, 11);
+  for (const std::size_t n_blocks : {2u, 8u, 12u, 16u}) {
+    for (const double tol : {0.0, 1e-9}) {
+      const Output single = run(m, n_blocks, tol);
+      for (const std::size_t n_threads : {2u, 3u, 5u, 8u, 64u, 0u}) {
+        const Output multi = run(m, n_blocks, tol, n_threads);
+        EXPECT_EQ(multi.logit, single.logit) << n_blocks << " blocks, " << n_threads;
+        EXPECT_EQ(multi.is_perf, single.is_perf) << n_blocks << " blocks, " << n_threads;
+        EXPECT_EQ(multi.oos_perf, single.oos_perf) << n_blocks << " blocks, " << n_threads;
+        EXPECT_EQ(multi.selected, single.selected) << n_blocks << " blocks, " << n_threads;
+      }
+    }
+  }
+}
+
+TEST(CscvSharpe, ZeroVarianceIsAnErrorOnAnyThread) {
+  // Trial 1 is constant on blocks 3-8 of 12, so only the two splits with
+  // exactly those blocks on one side fail, wherever they fall among the ranges.
+  Trials m = random_trials(120, 3, 3);
+  for (std::size_t t = 30; t < 90; ++t) {
+    m.values[t * m.n_trials + 1] = 0.001;
+  }
+  for (std::size_t n_threads = 1; n_threads <= 8; ++n_threads) {
+    EXPECT_THROW(run(m, 12, 0.0, n_threads), std::domain_error) << n_threads << " threads";
+  }
 }
 
 TEST(CscvSharpe, RejectsInconsistentSizes) {
