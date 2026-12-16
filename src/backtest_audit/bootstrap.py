@@ -23,13 +23,20 @@ Block-Length Selection for the Dependent Bootstrap'." Econometric Reviews 28(4).
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from backtest_audit.stats import as_returns
+from backtest_audit.sharpe import sharpe_standard_error
+from backtest_audit.stats import as_returns, return_moments
 
-__all__ = ["optimal_block_length", "stationary_bootstrap_indices"]
+__all__ = [
+    "SharpeInterval",
+    "optimal_block_length",
+    "sharpe_confidence_interval",
+    "stationary_bootstrap_indices",
+]
 
 # Politis & White (2004), section 3.2: autocorrelations below
 # c * sqrt(log10(n) / n) count as insignificant, and K_N of them in a row end
@@ -161,3 +168,117 @@ def stationary_bootstrap_indices(
     block_pos = np.maximum.accumulate(np.where(new_block, pos, 0), axis=1)
     block_start = np.take_along_axis(starts, block_pos, axis=1)
     return (block_start + (pos - block_pos)) % n_obs
+
+
+@dataclass(frozen=True)
+class SharpeInterval:
+    """Bootstrap confidence interval for a per-period Sharpe ratio.
+
+    Attributes
+    ----------
+    sharpe:
+        Sharpe ratio of the observed series.
+    lower, upper:
+        Percentile interval of the bootstrap Sharpe ratios.
+    confidence:
+        Two-sided coverage the interval was computed for.
+    standard_error:
+        Standard deviation of the bootstrap Sharpe ratios.
+    iid_standard_error:
+        :func:`~backtest_audit.sharpe.sharpe_standard_error` at the sample skew
+        and kurtosis: what PSR, MinTRL and DSR assume.
+    block_length:
+        Mean block length used.
+    n_boot:
+        Number of resamples.
+    """
+
+    sharpe: float
+    lower: float
+    upper: float
+    confidence: float
+    standard_error: float
+    iid_standard_error: float
+    block_length: float
+    n_boot: int
+
+    @property
+    def standard_error_ratio(self) -> float:
+        """Bootstrap over i.i.d. standard error; above 1, serial dependence widens the error."""
+        return self.standard_error / self.iid_standard_error
+
+
+# Resamples are processed in chunks of about this many elements.
+_CHUNK = 1 << 20
+
+
+def sharpe_confidence_interval(
+    returns: ArrayLike,
+    risk_free: float = 0.0,
+    *,
+    confidence: float = 0.95,
+    n_boot: int = 5000,
+    block_length: float | None = None,
+    seed: int | np.random.Generator | None = None,
+) -> SharpeInterval:
+    """Stationary-bootstrap confidence interval for the per-period Sharpe ratio.
+
+    Resamples the excess returns with :func:`stationary_bootstrap_indices`,
+    recomputes the Sharpe ratio of every resample and reports the percentile
+    interval and the bootstrap standard error, next to the i.i.d. standard error
+    the closed-form tools use.
+
+    Parameters
+    ----------
+    returns:
+        1-D periodic returns, at least 10, without NaN.
+    risk_free:
+        Per-period risk-free rate subtracted from every observation.
+    confidence:
+        Two-sided coverage, in (0, 1).
+    n_boot:
+        Number of resamples.
+    block_length:
+        Mean block length; ``None`` estimates it with :func:`optimal_block_length`.
+        1 gives the i.i.d. bootstrap.
+    seed:
+        Seed or generator, for reproducible intervals.
+    """
+    excess = as_returns(returns, min_obs=10) - risk_free
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence must be in (0, 1), got {confidence}")
+    if n_boot < 2:
+        raise ValueError(f"n_boot must be at least 2, got {n_boot}")
+    moments = return_moments(excess)
+    if block_length is None:
+        block_length = optimal_block_length(excess)
+    rng = np.random.default_rng(seed)
+
+    n = excess.size
+    chunk = max(1, _CHUNK // n)
+    boot = np.empty(n_boot)
+    for start in range(0, n_boot, chunk):
+        stop = min(start + chunk, n_boot)
+        sample = excess[stationary_bootstrap_indices(n, block_length, stop - start, seed=rng)]
+        sd = sample.std(axis=1, ddof=1)
+        if not np.all(sd > 0.0):
+            raise ValueError(
+                "a resample has zero variance; the series is too short or too flat "
+                "for this block length"
+            )
+        boot[start:stop] = sample.mean(axis=1) / sd
+
+    alpha = 1.0 - confidence
+    lower, upper = np.quantile(boot, [alpha / 2.0, 1.0 - alpha / 2.0])
+    return SharpeInterval(
+        sharpe=moments.sharpe,
+        lower=float(lower),
+        upper=float(upper),
+        confidence=confidence,
+        standard_error=float(boot.std(ddof=1)),
+        iid_standard_error=sharpe_standard_error(
+            moments.sharpe, n, skew=moments.skew, kurtosis=moments.kurtosis
+        ),
+        block_length=float(block_length),
+        n_boot=n_boot,
+    )

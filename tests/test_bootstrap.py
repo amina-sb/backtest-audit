@@ -2,8 +2,14 @@ import math
 
 import numpy as np
 import pytest
+from scipy.stats import norm
 
-from backtest_audit.bootstrap import optimal_block_length, stationary_bootstrap_indices
+from backtest_audit.bootstrap import (
+    optimal_block_length,
+    sharpe_confidence_interval,
+    stationary_bootstrap_indices,
+)
+from backtest_audit.stats import sharpe_ratio
 
 
 def _ar1(phi: float, n: int, seed: int) -> np.ndarray:
@@ -142,3 +148,79 @@ def test_resampling_rejects_bad_arguments(args, match):
 def test_resampling_rejects_infinite_block_length():
     with pytest.raises(ValueError, match="finite"):
         stationary_bootstrap_indices(10, math.inf, 5)
+
+
+# ---------------------------------------------------------------- Sharpe interval
+
+
+def test_iid_returns_match_the_closed_form_standard_error():
+    x = 0.05 + np.random.default_rng(4).standard_normal(3000)
+    res = sharpe_confidence_interval(x, n_boot=2000, seed=0)
+    assert res.sharpe == pytest.approx(sharpe_ratio(x))
+    assert res.lower < res.sharpe < res.upper
+    assert res.block_length < 2.0
+    assert res.standard_error_ratio == pytest.approx(1.0, abs=0.08)
+
+
+def test_autocorrelation_widens_the_interval():
+    # For Gaussian AR(1) with a small Sharpe ratio, the variance of the sample
+    # Sharpe ratio is (1 + phi) / (1 - phi) times the i.i.d. one: ratio 2 at 0.6.
+    ratios = [
+        sharpe_confidence_interval(
+            _ar1(0.6, 4000, seed), n_boot=1000, seed=seed
+        ).standard_error_ratio
+        for seed in range(5)
+    ]
+    assert np.median(ratios) == pytest.approx(2.0, rel=0.15)
+
+
+def test_block_length_one_ignores_autocorrelation():
+    x = _ar1(0.6, 4000, seed=0)
+    res = sharpe_confidence_interval(x, n_boot=1000, block_length=1.0, seed=0)
+    assert res.block_length == 1.0
+    assert res.standard_error_ratio == pytest.approx(1.0, abs=0.1)
+
+
+def test_interval_covers_the_true_sharpe_ratio_under_autocorrelation():
+    phi, true_sr, n, reps = 0.5, 0.1, 500, 200
+    shift = true_sr / np.sqrt(1 - phi**2)  # AR(1) innovations have unit variance
+    z = norm.ppf(0.975)
+    covered = covered_iid = 0
+    for seed in range(reps):
+        res = sharpe_confidence_interval(shift + _ar1(phi, n, seed), n_boot=500, seed=seed)
+        covered += res.lower <= true_sr <= res.upper
+        covered_iid += abs(res.sharpe - true_sr) <= z * res.iid_standard_error
+    # The i.i.d. interval covers about 3 times in 4; the bootstrap close to 95%.
+    assert covered / reps >= 0.87
+    assert covered_iid / reps <= 0.80
+
+
+def test_interval_is_reproducible():
+    x = _ar1(0.3, 300, seed=5)
+    a = sharpe_confidence_interval(x, n_boot=300, seed=9)
+    assert a == sharpe_confidence_interval(x, n_boot=300, seed=9)
+    assert a != sharpe_confidence_interval(x, n_boot=300, seed=10)
+
+
+def test_risk_free_rate_and_confidence_are_applied():
+    x = 0.01 + 0.02 * np.random.default_rng(6).standard_normal(500)
+    res = sharpe_confidence_interval(x, risk_free=0.01, confidence=0.5, n_boot=500, seed=0)
+    wide = sharpe_confidence_interval(x, risk_free=0.01, confidence=0.99, n_boot=500, seed=0)
+    assert res.sharpe == pytest.approx(sharpe_ratio(x, risk_free=0.01))
+    assert wide.lower < res.lower < res.upper < wide.upper
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [({"confidence": 1.0}, "confidence"), ({"n_boot": 1}, "n_boot")],
+)
+def test_interval_rejects_bad_arguments(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        sharpe_confidence_interval(_ar1(0.0, 100, seed=0), **kwargs)
+
+
+def test_flat_resample_is_an_error():
+    x = np.zeros(10)
+    x[0] = 0.01
+    with pytest.raises(ValueError, match="zero variance"):
+        sharpe_confidence_interval(x, block_length=1.0, n_boot=200, seed=0)
