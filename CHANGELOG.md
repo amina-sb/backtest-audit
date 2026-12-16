@@ -27,6 +27,11 @@ All notable changes to this project are documented here. The format follows
   splits across threads, with results identical bit for bit to one thread. 1.6-1.9
   times faster on two cores for 100 or more configurations. Default 1.
 - `tsan` CMake preset (ThreadSanitizer), run in CI; `bench_cscv.py --jobs`.
+- `backtest_audit.bootstrap`: `optimal_block_length` (Politis & White 2004, with the
+  2009 correction), `stationary_bootstrap_indices` (Politis & Romano 1994) and
+  `sharpe_confidence_interval`, a stationary-bootstrap percentile interval and
+  standard error for the Sharpe ratio, reported against the i.i.d. standard error
+  (`SharpeInterval.standard_error_ratio`).
 
 ### Fixed
 

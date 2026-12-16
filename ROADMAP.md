@@ -79,13 +79,22 @@ Given the returns of every strategy variant that was tried:
       which swapped sums could miss
 - [ ] Wheels in CI (cibuildwheel) so installing does not need a compiler
 
+## Serial dependence (post-MVP, in progress)
+
+- [x] Stationary bootstrap (Politis & Romano 1994) with the Politis-White block length
+      (`optimal_block_length`, `stationary_bootstrap_indices`)
+- [x] Percentile confidence interval and bootstrap standard error of the Sharpe ratio,
+      next to the i.i.d. standard error (`sharpe_confidence_interval`)
+- [ ] Studentized interval (Ledoit & Wolf 2008) for better small-sample coverage
+- [ ] Report the standard-error ratio in `audit_overfitting` / the report card and warn
+      when PSR and MinTRL rely on an i.i.d. error that is too small
+
 ## Ideas (post-MVP)
 
 - Grade PBO together with the OOS loss probability of the IS winner, so a family of
   interchangeable configurations with a shared edge is not graded like a fluke
   (see docs/design.md, section 3)
 - Combinatorial purged cross-validation (CPCV) helper
-- Bootstrap confidence intervals for Sharpe under autocorrelation
 - pandas accessor (`df.audit.pbo()`)
 - Autocorrelation-adjusted Sharpe t-statistics for the haircut (Harvey & Liu)
 - Effective number of trials from clustering the trial correlation matrix
