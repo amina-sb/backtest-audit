@@ -1,0 +1,114 @@
+"""Stationary bootstrap for return series with serial dependence.
+
+The standard errors in :mod:`backtest_audit.sharpe` assume i.i.d. returns.
+Strategies that hold positions for several bars, or trade slow signals, have
+autocorrelated returns, and then those standard errors are wrong - usually too
+small. The stationary bootstrap (Politis & Romano 1994) resamples blocks of
+random, geometrically distributed length, which keeps the short-range
+dependence inside each block; the mean block length is chosen from the data
+(Politis & White 2004, with the correction of Patton, Politis & White 2009).
+
+References
+----------
+Politis, D. N. and Romano, J. P. (1994). "The Stationary Bootstrap." Journal of
+the American Statistical Association 89(428).
+
+Politis, D. N. and White, H. (2004). "Automatic Block-Length Selection for the
+Dependent Bootstrap." Econometric Reviews 23(1).
+
+Patton, A., Politis, D. N. and White, H. (2009). "Correction to 'Automatic
+Block-Length Selection for the Dependent Bootstrap'." Econometric Reviews 28(4).
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from backtest_audit.stats import as_returns
+
+__all__ = ["optimal_block_length"]
+
+# Politis & White (2004), section 3.2: autocorrelations below
+# c * sqrt(log10(n) / n) count as insignificant, and K_N of them in a row end
+# the search for the bandwidth.
+_C = 2.0
+_K_N = 5
+
+
+def _autocovariances(x: NDArray[np.float64], max_lag: int) -> NDArray[np.float64]:
+    """``R(k) = (1/n) sum_t (x_t - mean)(x_{t+k} - mean)`` for ``k = 0..max_lag``."""
+    n = x.size
+    d = x - x.mean()
+    return np.array([d[: n - k] @ d[k:] / n for k in range(max_lag + 1)])
+
+
+def _flat_top(t: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Trapezoidal flat-top lag window: 1 on ``|t| <= 1/2``, falling to 0 at ``|t| = 1``."""
+    a = np.abs(t)
+    return np.clip(2.0 * (1.0 - a), 0.0, 1.0)
+
+
+def optimal_block_length(returns: ArrayLike) -> float:
+    """Mean block length for the stationary bootstrap (Politis & White 2004).
+
+    Estimates the block length that minimises the asymptotic mean squared
+    error of the bootstrap variance of the sample mean,
+
+    ``b = (2 G^2 / D)^(1/3) n^(1/3)``, with ``G = sum_k lambda(k/M) |k| R(k)``
+    and ``D = 2 (sum_k lambda(k/M) R(k))^2``,
+
+    where ``R`` is the sample autocovariance, ``lambda`` the flat-top lag window
+    and the bandwidth ``M`` is twice the first lag that starts a run of five
+    insignificant autocorrelations. The result is clipped to
+    ``[1, ceil(min(3 sqrt(n), n / 3))]``.
+
+    Parameters
+    ----------
+    returns:
+        1-D series of at least 10 returns, without NaN.
+
+    Returns
+    -------
+    float
+        Mean block length in bars; 1 means no detectable dependence. The
+        stationary bootstrap draws a new block with probability ``1 / b``.
+    """
+    x = as_returns(returns, min_obs=10)
+    n = x.size
+    m_max = math.ceil(math.sqrt(n)) + _K_N
+    b_max = math.ceil(min(3.0 * math.sqrt(n), n / 3.0))
+
+    r = _autocovariances(x, min(m_max, n - 1))
+    if not r[0] > 0.0:
+        raise ValueError("returns are constant; the block length is undefined")
+    rho = r[1:] / r[0]
+    significant = np.abs(rho) >= _C * math.sqrt(math.log10(n) / n)
+
+    # m_hat is the first lag of the first run of K_N insignificant
+    # autocorrelations (lags m_hat .. m_hat + K_N - 1), as in the authors'
+    # reference code. Without such a run, take the last significant lag.
+    m_hat = None
+    for m in range(1, significant.size - _K_N + 2):
+        if not significant[m - 1 : m - 1 + _K_N].any():
+            m_hat = m
+            break
+    if m_hat is None:
+        m_hat = int(np.flatnonzero(significant)[-1]) + 1
+    big_m = min(2 * m_hat, r.size - 1)
+
+    k = np.arange(1, big_m + 1, dtype=np.float64)
+    w = _flat_top(k / big_m)
+    g = 2.0 * np.sum(w * k * r[1 : big_m + 1])
+    long_run = r[0] + 2.0 * np.sum(w * r[1 : big_m + 1])
+    # long_run estimates the spectral density at zero (times 2 pi). Near zero -
+    # anti-persistent, e.g. over-differenced, series - the sample mean's
+    # variance comes from cancellations across distant bars, the optimal block
+    # length diverges and the upper bound applies.
+    if long_run == 0.0:
+        return float(b_max)
+    d = 2.0 * long_run**2
+    b = (2.0 * g**2 / d) ** (1.0 / 3.0) * n ** (1.0 / 3.0)
+    return float(min(max(b, 1.0), b_max))
