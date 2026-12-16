@@ -26,6 +26,18 @@ bool all_finite(const std::vector<double>& values) {
   return ok;
 }
 
+// True if some trial has only flat blocks in one half: none of its IS blocks
+// is active, or all of its active blocks are IS. Empty when there are no flat
+// blocks at all.
+bool has_flat_half(const std::vector<std::uint32_t>& is_active,
+                   const std::vector<std::uint32_t>& total_active) {
+  bool flat = false;
+  for (std::size_t j = 0; j < is_active.size(); ++j) {
+    flat |= (is_active[j] == 0) | (is_active[j] == total_active[j]);
+  }
+  return flat;
+}
+
 // The in-sample sums are updated with one block swap per split and rebuilt
 // from the blocks every kRefresh splits, which bounds the round-off a long
 // chain of updates can accumulate (docs/design.md, section 3).
@@ -65,13 +77,19 @@ struct Problem {
         total_s1(s.n_trials, 0.0),
         total_s2(s.n_trials, 0.0),
         ranker(s.n_blocks, s.n_blocks / 2),
-        tie_tolerance(tol) {
+        tie_tolerance(tol),
+        active(s.n_blocks * s.n_trials),
+        total_active(s.n_trials, 0) {
     for (std::size_t b = 0; b < s.n_blocks; ++b) {
       for (std::size_t j = 0; j < s.n_trials; ++j) {
-        total_s1[j] += s.sum[b * s.n_trials + j];
-        total_s2[j] += s.sum_sq[b * s.n_trials + j];
+        const std::size_t i = b * s.n_trials + j;
+        total_s1[j] += s.sum[i];
+        total_s2[j] += s.sum_sq[i];
+        active[i] = s.sum_sq[i] != 0.0 ? 1 : 0;
+        total_active[j] += active[i];
       }
     }
+    has_flat_blocks = std::find(active.begin(), active.end(), 0) != active.end();
   }
 
   const BlockStats& stats;
@@ -80,6 +98,14 @@ struct Problem {
   std::vector<double> total_s2;
   LexRanker ranker;
   double tie_tolerance;
+  // A block whose sum of squares is exactly zero holds only zero returns (a
+  // trial that did not trade). A half made of such blocks has zero variance,
+  // but its sums, updated by block swaps, need not cancel to exactly zero, so
+  // the kernel counts the active blocks of each half instead. Counted only
+  // when some block is flat, which real return series rarely are.
+  std::vector<std::uint32_t> active;  // (S, N): 1 unless the block is all zeros
+  std::vector<std::uint32_t> total_active;
+  bool has_flat_blocks = false;
 };
 
 // Evaluate the splits at positions [begin, end) of the revolving-door order.
@@ -95,6 +121,7 @@ void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64
   std::vector<double> is_s2(n_trials);
   std::vector<double> is_key(n_trials);
   std::vector<double> oos_key(n_trials);
+  std::vector<std::uint32_t> is_active(problem.has_flat_blocks ? n_trials : 0);
   RevolvingDoor door(stats.n_blocks, stats.n_blocks / 2, begin);
   const double rank_scale = 1.0 / (static_cast<double>(n_trials) + 1.0);
   double n_is = 0.0;
@@ -106,6 +133,7 @@ void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64
     if (step == begin || step % kRefresh == 0) {
       std::fill(is_s1.begin(), is_s1.end(), 0.0);
       std::fill(is_s2.begin(), is_s2.end(), 0.0);
+      std::fill(is_active.begin(), is_active.end(), 0);
       n_is = 0.0;
       for (const std::size_t b : door.current()) {
         n_is += stats.count[b];
@@ -114,6 +142,10 @@ void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64
         for (std::size_t j = 0; j < n_trials; ++j) {
           is_s1[j] += s1[j];
           is_s2[j] += s2[j];
+        }
+        const std::uint32_t* a = problem.active.data() + b * n_trials;
+        for (std::size_t j = 0; j < is_active.size(); ++j) {
+          is_active[j] += a[j];
         }
       }
     } else {
@@ -128,6 +160,11 @@ void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64
         is_s1[j] += s1_in[j] - s1_out[j];
         is_s2[j] += s2_in[j] - s2_out[j];
       }
+      const std::uint32_t* a_in = problem.active.data() + added * n_trials;
+      const std::uint32_t* a_out = problem.active.data() + removed * n_trials;
+      for (std::size_t j = 0; j < is_active.size(); ++j) {
+        is_active[j] = is_active[j] + a_in[j] - a_out[j];  // never below zero
+      }
     }
     const double n_oos = problem.n_total - n_is;
 
@@ -136,7 +173,8 @@ void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64
       oos_key[j] =
           sharpe_order_key(n_oos, problem.total_s1[j] - is_s1[j], problem.total_s2[j] - is_s2[j]);
     }
-    if (!all_finite(is_key) || !all_finite(oos_key)) {
+    if (!all_finite(is_key) || !all_finite(oos_key) ||
+        has_flat_half(is_active, problem.total_active)) {
       throw std::domain_error(
           "a configuration has zero variance inside an IS/OOS split; "
           "Sharpe ratio is undefined - drop constant columns or use fewer splits");

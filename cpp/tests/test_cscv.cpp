@@ -321,6 +321,19 @@ TEST(CscvSharpe, ZeroVarianceIsAnError) {
   EXPECT_THROW(run(m, 4), std::domain_error);
 }
 
+TEST(CscvSharpe, FlatHalfIsAnErrorWhateverTheUpdateRoundOff) {
+  // A trial that does not trade on blocks 3-8 of 12 has zero variance when
+  // those blocks form one half. Its IS sums there come from block swaps, which
+  // need not cancel to exactly zero, so the check cannot rely on them.
+  for (std::uint64_t seed = 0; seed < 20; ++seed) {
+    Trials m = random_trials(120, 4, seed);
+    for (std::size_t t = 30; t < 90; ++t) {
+      m.values[t * m.n_trials + 2] = 0.0;
+    }
+    EXPECT_THROW(run(m, 12), std::domain_error) << "seed " << seed;
+  }
+}
+
 TEST(CscvSharpe, ThreadCountDoesNotChangeResults) {
   // Every range starts where a single pass rebuilds its sums, so each split is
   // computed with the same operations: the outputs agree bit for bit. 0 asks
@@ -341,11 +354,11 @@ TEST(CscvSharpe, ThreadCountDoesNotChangeResults) {
 }
 
 TEST(CscvSharpe, ZeroVarianceIsAnErrorOnAnyThread) {
-  // Trial 1 is constant on blocks 3-8 of 12, so only the two splits with
-  // exactly those blocks on one side fail, wherever they fall among the ranges.
+  // Trial 1 is flat on blocks 3-8 of 12, so only the two splits with exactly
+  // those blocks on one side fail, wherever they fall among the ranges.
   Trials m = random_trials(120, 3, 3);
   for (std::size_t t = 30; t < 90; ++t) {
-    m.values[t * m.n_trials + 1] = 0.001;
+    m.values[t * m.n_trials + 1] = 0.0;
   }
   for (std::size_t n_threads = 1; n_threads <= 8; ++n_threads) {
     EXPECT_THROW(run(m, 12, 0.0, n_threads), std::domain_error) << n_threads << " threads";

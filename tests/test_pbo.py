@@ -285,6 +285,23 @@ def test_compiled_backend_rejects_constant_columns_like_numpy():
             probability_of_backtest_overfitting(m, n_splits=4, backend=backend)
 
 
+@compiled
+@pytest.mark.parametrize("n_splits", [8, 12, 16])
+def test_backends_reject_a_flat_half_alike(n_splits):
+    # A configuration that does not trade on half of the blocks has zero
+    # variance in the splits where those blocks form one side. The compiled
+    # kernel used to miss some of these: its swapped-in sums need not cancel
+    # to exactly zero.
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        m = rng.normal(size=(10 * n_splits, 5))
+        for b in rng.choice(n_splits, n_splits // 2, replace=False):
+            m[10 * b : 10 * (b + 1), 1] = 0.0
+        for backend in ("cpp", "numpy"):
+            with pytest.raises(ValueError, match="zero variance"):
+                probability_of_backtest_overfitting(m, n_splits=n_splits, backend=backend)
+
+
 def test_auto_backend_uses_numpy_for_custom_metrics():
     m = np.random.default_rng(0).normal(size=(100, 4))
     res = probability_of_backtest_overfitting(m, n_splits=4, metric=lambda x: x.sum(axis=0))
