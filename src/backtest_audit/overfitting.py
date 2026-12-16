@@ -208,6 +208,7 @@ def audit_overfitting(
     n_splits: int = 16,
     haircut_method: HaircutMethod = "bhy",
     thresholds: Thresholds | None = None,
+    n_jobs: int = 1,
 ) -> OverfittingAudit:
     """Audit a strategy search for backtest overfitting.
 
@@ -233,6 +234,9 @@ def audit_overfitting(
         :func:`backtest_audit.haircut.adjust_pvalues`).
     thresholds:
         Grading thresholds; defaults to :class:`Thresholds`.
+    n_jobs:
+        Threads for the PBO's compiled kernel (see
+        :func:`backtest_audit.pbo.probability_of_backtest_overfitting`).
     """
     m = np.asarray(trial_returns, dtype=np.float64)
     if m.ndim != 2 or m.shape[1] < 2:
@@ -262,7 +266,11 @@ def audit_overfitting(
     mtrl = min_track_record_length(mom.sharpe, skew=mom.skew, kurtosis=mom.kurtosis)
 
     splits = _feasible_splits(t, n_splits)
-    pbo = probability_of_backtest_overfitting(m, n_splits=splits) if splits >= 2 else None
+    pbo = (
+        probability_of_backtest_overfitting(m, n_splits=splits, n_jobs=n_jobs)
+        if splits >= 2
+        else None
+    )
 
     hc = haircut_sharpe_ratios(sharpes, t, method=haircut_method, n_tests=max(eff_trials, n))
 

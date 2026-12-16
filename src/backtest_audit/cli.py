@@ -76,6 +76,14 @@ def _parser() -> argparse.ArgumentParser:
         default="bhy",
         help="p-value adjustment for the Sharpe-ratio haircut (default: %(default)s)",
     )
+    g.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=1,
+        metavar="N",
+        help="threads for the PBO computation, -1 for every CPU (default: %(default)s)",
+    )
 
     g = p.add_argument_group("strategy (timing and cost sections)")
     g.add_argument("--positions", metavar="FILE", help="weights decided at the close of each bar")
@@ -230,6 +238,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             cost_bps=args.cost_bps,
             periods_per_year=args.periods_per_year,
             haircut_method=args.haircut_method,
+            n_jobs=args.jobs,
         )
     except (InputError, ValueError) as e:
         print(f"backtest-audit: error: {e}", file=sys.stderr)

@@ -273,6 +273,7 @@ def audit_backtest(
     periods_per_year: float = 252.0,
     haircut_method: HaircutMethod = "bhy",
     thresholds: ReportThresholds | None = None,
+    n_jobs: int = 1,
 ) -> AuditReport:
     """Run every applicable check on a backtest and grade the result.
 
@@ -306,6 +307,8 @@ def audit_backtest(
         p-value adjustment for the overfitting haircut.
     thresholds:
         Grading thresholds; defaults to :class:`ReportThresholds`.
+    n_jobs:
+        Threads for the PBO's compiled kernel; ``-1`` uses every CPU.
     """
     th = thresholds or ReportThresholds()
     if (positions is None) != (returns is None):
@@ -331,6 +334,7 @@ def audit_backtest(
             periods_per_year=periods_per_year,
             haircut_method=haircut_method,
             thresholds=th.overfitting,
+            n_jobs=n_jobs,
         )
         sections.append(Section("overfitting", "Overfitting", tuple(overfit.checks())))
     if positions is not None:

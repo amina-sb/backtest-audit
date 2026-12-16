@@ -186,6 +186,18 @@ def test_unreadable_file(tmp_path, capsys):
     assert "cannot read" in err and "missing.csv" in err
 
 
+@pytest.mark.parametrize("jobs", ["2", "-1"])
+def test_jobs_do_not_change_the_report(files, capsys, jobs):
+    code, out, _ = run(["--trials", files["trials"]], capsys)
+    code_j, out_j, _ = run(["--trials", files["trials"], "--jobs", jobs], capsys)
+    assert (code_j, out_j) == (code, out)
+
+
+def test_bad_jobs_value_exits_2(files, capsys):
+    code, _, err = run(["--trials", files["trials"], "--jobs", "0"], capsys)
+    assert code == 2 and "n_jobs" in err
+
+
 def test_library_validation_errors_exit_2(files, capsys):
     code, _, err = run(["--trials", files["trials"], "--n-trials", "0"], capsys)
     assert code == 2 and err.startswith("backtest-audit: error: ")
