@@ -286,6 +286,43 @@ def test_compiled_backend_rejects_constant_columns_like_numpy():
 
 
 @compiled
+@pytest.mark.parametrize("n_jobs", [2, 3, -1])
+def test_threads_do_not_change_compiled_results(n_jobs):
+    rng = np.random.default_rng(7)
+    m = rng.normal(0.0002, 0.01, size=(1_001, 20))
+    m[:, 5] = 1.5 * m[:, 4]  # a near-tie, resolved by the tolerance
+    one = probability_of_backtest_overfitting(m, n_splits=12, backend="cpp")
+    many = probability_of_backtest_overfitting(m, n_splits=12, backend="cpp", n_jobs=n_jobs)
+    np.testing.assert_array_equal(many.logits, one.logits)
+    np.testing.assert_array_equal(many.is_performance, one.is_performance)
+    np.testing.assert_array_equal(many.oos_performance, one.oos_performance)
+    np.testing.assert_array_equal(many.selected, one.selected)
+
+
+@compiled
+def test_threads_report_zero_variance_like_one_thread():
+    m = np.random.default_rng(0).normal(size=(120, 4))
+    m[30:90, 2] = 0.0  # flat on blocks 3-8 of 12: two splits fail
+    for n_jobs in (1, 4):
+        with pytest.raises(ValueError, match="zero variance"):
+            probability_of_backtest_overfitting(m, n_splits=12, backend="cpp", n_jobs=n_jobs)
+
+
+@pytest.mark.parametrize("n_jobs", [0, -2, 1.5, True, "4"])
+def test_n_jobs_is_checked(n_jobs):
+    m = np.random.default_rng(0).normal(size=(100, 3))
+    with pytest.raises(ValueError, match="n_jobs"):
+        probability_of_backtest_overfitting(m, n_splits=4, n_jobs=n_jobs)
+
+
+def test_numpy_backend_accepts_n_jobs():
+    m = np.random.default_rng(0).normal(size=(100, 3))
+    one = probability_of_backtest_overfitting(m, n_splits=4, backend="numpy")
+    two = probability_of_backtest_overfitting(m, n_splits=4, backend="numpy", n_jobs=2)
+    np.testing.assert_array_equal(two.logits, one.logits)
+
+
+@compiled
 @pytest.mark.parametrize("n_splits", [8, 12, 16])
 def test_backends_reject_a_flat_half_alike(n_splits):
     # A configuration that does not trade on half of the blocks has zero

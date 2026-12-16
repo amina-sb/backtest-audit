@@ -11,4 +11,5 @@ def cscv_sharpe(
     oos_performance: NDArray[np.float64],
     selected: NDArray[np.int64],
     tie_tolerance: float = 0.0,
+    n_threads: int = 1,
 ) -> None: ...

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
@@ -118,6 +119,23 @@ def _use_compiled(backend: str, metric: Metric | None) -> bool:
             "compiler or use backend='numpy'"
         )
     return True
+
+
+def _available_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:  # sched_getaffinity is Linux-only
+        return os.cpu_count() or 1
+
+
+def _resolve_jobs(n_jobs: int) -> int:
+    if isinstance(n_jobs, bool) or not isinstance(n_jobs, (int, np.integer)):
+        raise ValueError(f"n_jobs must be a positive integer or -1, got {n_jobs!r}")
+    if n_jobs == -1:
+        return _available_cpus()
+    if n_jobs < 1:
+        raise ValueError(f"n_jobs must be a positive integer or -1, got {n_jobs!r}")
+    return int(n_jobs)
 
 
 def _validate(trial_returns: ArrayLike, n_splits: int) -> NDArray[np.float64]:
@@ -278,6 +296,7 @@ def probability_of_backtest_overfitting(
     metric: Metric | None = None,
     backend: Backend = "auto",
     tie_tolerance: float = 1e-9,
+    n_jobs: int = 1,
 ) -> PBOResult:
     """Estimate the probability of backtest overfitting with CSCV.
 
@@ -310,6 +329,10 @@ def probability_of_backtest_overfitting(
         round-off of the Sharpe ratio and far below its sampling error; it
         makes copies of a configuration at different leverage tie, as they
         should. ``0`` compares values exactly.
+    n_jobs:
+        Threads used by the compiled backend: a positive count, or ``-1`` for
+        every CPU this process may run on. The results do not depend on it,
+        bit for bit. The NumPy backend always runs on one thread.
 
     Returns
     -------
@@ -318,6 +341,7 @@ def probability_of_backtest_overfitting(
     m = _validate(trial_returns, n_splits)
     if not (math.isfinite(tie_tolerance) and tie_tolerance >= 0.0):
         raise ValueError(f"tie_tolerance must be finite and >= 0, got {tie_tolerance}")
+    n_threads = _resolve_jobs(n_jobs)
     use_cpp = _use_compiled(backend, metric)
     n_trials = m.shape[1]
     blocks = [np.asarray(b) for b in np.array_split(np.arange(m.shape[0]), n_splits)]
@@ -331,7 +355,15 @@ def probability_of_backtest_overfitting(
     if use_cpp:
         stats = _block_stats(m, blocks)
         _cscv.cscv_sharpe(
-            stats.count, stats.sum, stats.sum_sq, logits, is_sel, oos_sel, selected, tie_tolerance
+            stats.count,
+            stats.sum,
+            stats.sum_sq,
+            logits,
+            is_sel,
+            oos_sel,
+            selected,
+            tie_tolerance,
+            n_threads,
         )
     else:
         _cscv_numpy(m, blocks, metric, tie_tolerance, logits, is_sel, oos_sel, selected)
