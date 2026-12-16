@@ -150,7 +150,9 @@ CSCV evaluates `C(S, S/2)` splits, 184,756 for `S = 20`. With the default
 Sharpe-ratio metric they run in the compiled kernel when it was built
 (`res.backend == "cpp"`), 4-8 times faster than the NumPy path on the machine
 measured, with the same results; pass `backend="numpy"` to force the reference
-implementation. Sharpe ratios within `tie_tolerance` (default `1e-9`) count as
+implementation. `n_jobs=2` (or `-1` for every CPU) splits the work across
+threads with bit-identical results; it is 1 by default so that audits run in
+a process pool do not oversubscribe the machine. Sharpe ratios within `tie_tolerance` (default `1e-9`) count as
 tied, so copies of a configuration at different leverage share a rank instead
 of being ordered by round-off. Timings and the choice of tolerance are in
 [docs/design.md](docs/design.md), section 3.
@@ -468,8 +470,8 @@ values.
 The format follows the `--output` extension (`.md`, `.html`, `.json`, else
 text) or `--format`. The exit status is `1` when the overall grade reaches
 `--fail-on` (`fail` by default, or `warn`/`never`) and `2` for bad input, so
-the command can gate a research pipeline. `backtest-audit --help` lists every
-option.
+the command can gate a research pipeline. `--jobs N` runs the PBO on `N`
+threads. `backtest-audit --help` lists every option.
 
 ### End-to-end example
 
@@ -552,7 +554,7 @@ this exact command and checks that the output above is current.
 | `expected_max_sharpe(N, var)` | Expected best Sharpe ratio of N unskilled trials |
 | `deflated_sharpe_ratio(sr, T, n_trials=N, sharpe_variance=var)` | PSR against the expected maximum - DSR |
 | `deflated_sharpe_ratio_from_trials(returns_matrix)` | DSR straight from a `(T, N)` matrix of trial returns |
-| `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None, backend="auto", tie_tolerance=1e-9)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
+| `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None, backend="auto", tie_tolerance=1e-9, n_jobs=1)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
 | `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
@@ -598,11 +600,13 @@ mypy
 ```
 
 The C++ kernel has its own GoogleTest suite (fetched by CMake unless installed),
-built and run through CMake presets; `sanitize` adds ASan and UBSan:
+built and run through CMake presets; `sanitize` adds ASan and UBSan, `tsan`
+ThreadSanitizer:
 
 ```bash
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 cmake --preset sanitize && cmake --build --preset sanitize && ctest --preset sanitize
+cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan
 clang-format --dry-run --Werror cpp/*/*.cpp cpp/include/backtest_audit/*.hpp
 python benchmarks/bench_cscv.py --backends numpy cpp
 ```

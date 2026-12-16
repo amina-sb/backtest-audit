@@ -22,6 +22,18 @@ All notable changes to this project are documented here. The format follows
   within the tolerance count as tied, in the IS selection and the OOS rank, in both
   backends. `benchmarks/bench_cscv.py --tie-tolerance` times it against exact
   comparisons.
+- `n_jobs` for `probability_of_backtest_overfitting`, `audit_overfitting` and
+  `audit_backtest`, and `-j/--jobs` for the CLI: the compiled kernel splits the CSCV
+  splits across threads, with results identical bit for bit to one thread. 1.6-1.9
+  times faster on two cores for 100 or more configurations. Default 1.
+- `tsan` CMake preset (ThreadSanitizer), run in CI; `bench_cscv.py --jobs`.
+
+### Fixed
+
+- The compiled CSCV kernel now rejects every split where a configuration has only
+  zero returns in one half, as the NumPy path does. It used to miss some of them,
+  because its swapped-in sums need not cancel to exactly zero, and returned a Sharpe
+  ratio made of round-off instead.
 
 ### Changed
 

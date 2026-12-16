@@ -71,7 +71,12 @@ Given the returns of every strategy variant that was tried:
       tied in both paths, so copies of a trial at different leverage share a rank
       instead of being ordered by round-off; bounds and timings in docs/design.md,
       section 3, "Tie tolerance"
-- [ ] Threads over disjoint ranges of splits (sub-sequences of the revolving-door order)
+- [x] Threads over disjoint ranges of splits: each thread unranks its start in
+      revolving-door order; ranges begin on rebuild boundaries, so results are
+      bit-identical to one thread (`n_jobs`, `--jobs`; 1.6-1.9x on two cores);
+      ThreadSanitizer preset in CI
+- [x] Exact zero-variance check for halves of flat (all-zero) blocks in the kernel,
+      which swapped sums could miss
 - [ ] Wheels in CI (cibuildwheel) so installing does not need a compiler
 
 ## Ideas (post-MVP)
@@ -87,4 +92,6 @@ Given the returns of every strategy variant that was tried:
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars
 - Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])
+- Detect halves that are constant at a non-zero value (see docs/design.md,
+  section 11), e.g. from per-block min/max passed alongside the sums
 - Inline SVG charts in the HTML report (Sharpe ratio vs cost and vs capital)
