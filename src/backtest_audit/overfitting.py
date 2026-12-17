@@ -63,8 +63,8 @@ class Thresholds:
         The serial-dependence check warns when the HAC standard error of the
         Sharpe ratio exceeds the i.i.d. one by more than this factor. At 1.2,
         MinTRL is understated by 44% or more. Under i.i.d. returns (normal,
-        fat-tailed or GARCH) the ratio's 99th percentile is about 1.14 at 252
-        observations and 1.07 at 1,000 (docs/design.md, section 5).
+        fat-tailed or GARCH) the ratio's 99th percentile is at most 1.13 at 252
+        observations and 1.08 at 1,000 (docs/design.md, section 5).
     """
 
     dsr_pass: float = 0.95

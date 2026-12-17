@@ -892,6 +892,76 @@ The overall grade is the worst individual grade, so one failing check is
 enough to flag the strategy. An average was considered and rejected: a
 strategy that fails PBO badly should not pass because its DSR is high.
 
+### Serial-dependence check
+
+PSR, DSR and MinTRL standardise the Sharpe ratio with the i.i.d. error of
+section 2, `se = sqrt(c / (T - 1))` with `c = 1 - g3 SR + (g4 - 1)/4 SR^2`.
+When returns are autocorrelated the true error is `r se` for some ratio `r`,
+and the three numbers are wrong in a known way:
+
+- the PSR and DSR z-scores are too large by the factor `r`:
+  `PSR_true = Phi((SR - SR*) / (r se))`;
+- MinTRL solves `PSR(T) = conf` for `T`, giving `T - 1 = c (z / (SR - SR*))^2`.
+  Replacing the per-observation variance `c` by `r^2 c` gives
+  `MinTRL_r = 1 + r^2 (MinTRL - 1)`: at `r = 1.2` the minimum track record is
+  44% longer, at `r = 2` four times as long;
+- the haircut's t-statistic `SR sqrt(T)` (section 4) is too large by the
+  same factor, so its p-values are too small as well.
+
+`audit_overfitting` estimates `r` as `sharpe_hac_standard_error / se` for the
+selected configuration and reports `dsr_hac` and `min_track_record_length_hac`
+computed with the HAC error. The `serial_dependence` check warns when
+`r > se_ratio_warn` (default 1.2) and passes otherwise; it is skipped below
+10 observations, where the HAC estimate is not computed.
+
+`benchmarks/se_ratio.py` gives the distribution of the estimated ratio
+(400 paths each, per-period Sharpe ratio 0.05, seed 7):
+
+| process | T | median | p99 | share > 1.2 |
+|---|---:|---:|---:|---:|
+| i.i.d. normal | 252 | 1.00 | 1.13 | 0.0% |
+| i.i.d. normal | 1000 | 1.00 | 1.06 | 0.0% |
+| i.i.d. t(4) | 252 | 1.00 | 1.09 | 0.0% |
+| i.i.d. t(4) | 1000 | 1.00 | 1.06 | 0.0% |
+| GARCH(1, 1) | 252 | 1.00 | 1.11 | 0.0% |
+| GARCH(1, 1) | 1000 | 1.00 | 1.08 | 0.0% |
+| AR(1), rho = -0.2 | 252 | 0.84 | 0.97 | 0.0% |
+| AR(1), rho = -0.2 | 1000 | 0.83 | 0.91 | 0.0% |
+| AR(1), rho = 0.1 | 252 | 1.06 | 1.23 | 2.2% |
+| AR(1), rho = 0.1 | 1000 | 1.08 | 1.17 | 0.0% |
+| AR(1), rho = 0.2 | 252 | 1.16 | 1.36 | 33.2% |
+| AR(1), rho = 0.2 | 1000 | 1.19 | 1.30 | 40.2% |
+| AR(1), rho = 0.3 | 252 | 1.29 | 1.52 | 81.0% |
+| AR(1), rho = 0.3 | 1000 | 1.32 | 1.48 | 98.0% |
+| 5-period overlapping | 252 | 2.09 | 2.82 | 100.0% |
+| 5-period overlapping | 1000 | 2.19 | 2.69 | 100.0% |
+
+For an AR(1) the population ratio is `sqrt((1 + rho) / (1 - rho))` (1.11,
+1.22, 1.36 for `rho` = 0.1, 0.2, 0.3) and for `k` overlapping periods it is
+`sqrt(k)` (2.24); the medians sit slightly below, the kernel's downward bias
+from section 2. The threshold 1.2 is above the 99th percentile of every
+i.i.d. process at 252 observations, so the check practically never fires
+on independent returns, and it fires on most series with a first-order
+autocorrelation of 0.2 or more. Negative autocorrelation gives `r < 1`: the
+i.i.d. error is then conservative and the check passes.
+
+Decisions:
+
+- *Warn, never fail.* The ratio grades the other numbers, not the strategy.
+  The report shows DSR and MinTRL with the HAC error, so the reader can see
+  whether the conclusion changes; in the test with 5-period overlapping
+  returns the DSR passes at 0.97 with the i.i.d. error and is 0.79 with the
+  HAC one.
+- *The i.i.d. checks are unchanged.* Grading DSR and MinTRL with the HAC
+  error directly was considered and deferred: the HAC estimate is noisy at
+  a few hundred observations (the p99 column above), biased downward for
+  persistent series, and would change the meaning of the published DSR. An
+  opt-in switch is listed in the roadmap.
+- *Lo's (2002) q-lag adjustment* of the annualised Sharpe ratio was
+  considered as the estimate of `r`; it needs a choice of `q` and sees only
+  autocorrelation of the returns, while the HAC error of the Sharpe ratio's
+  influence series also sees dependence between returns and their squares.
+
 ## 6. Look-ahead checks (`leakage.py`)
 
 ### Future-perturbation test
@@ -1293,9 +1363,9 @@ inventing delisting returns.
 
 - The closed-form inference (PSR, MinTRL, DSR, haircuts) assumes i.i.d.
   returns. Autocorrelated returns (e.g. from overlapping holding periods)
-  understate the Sharpe-ratio standard error; `sharpe_confidence_interval`
-  and `sharpe_hac_standard_error` measure by how much (section 2, "Serial
-  dependence"), but the graded audits do not use them yet.
+  understate the Sharpe-ratio standard error. `audit_overfitting` measures by
+  how much and warns (section 5, "Serial-dependence check"), but the DSR,
+  MinTRL and haircut grades still use the i.i.d. error.
 - No standard error here sees slowly decaying autocorrelation in squared
   returns (GARCH) at large per-period Sharpe ratios (section 2, "Studentized
   interval", limitations).
