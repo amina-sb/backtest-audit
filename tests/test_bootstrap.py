@@ -10,6 +10,7 @@ from backtest_audit.bootstrap import (
     sharpe_confidence_interval,
     stationary_bootstrap_indices,
 )
+from backtest_audit.hac import sharpe_hac_standard_error
 from backtest_audit.stats import sharpe_ratio
 
 
@@ -297,3 +298,85 @@ def test_flat_resample_is_an_error():
     x[0] = 0.01
     with pytest.raises(ValueError, match="zero variance"):
         sharpe_confidence_interval(x, block_length=1.0, n_boot=200, seed=0)
+
+
+# ---------------------------------------------------------------- studentized interval
+
+
+def test_studentized_interval_is_symmetric_around_the_sharpe_ratio():
+    x = 0.05 + _ar1(0.3, 400, seed=7)
+    res = sharpe_confidence_interval(x, n_boot=500, method="studentized", seed=0)
+    assert res.method == "studentized"
+    assert res.sharpe == pytest.approx(sharpe_ratio(x))
+    assert (res.lower + res.upper) / 2 == pytest.approx(res.sharpe, abs=1e-15)
+    assert res.standard_error == pytest.approx(sharpe_hac_standard_error(x))
+    assert float(res.block_length).is_integer()
+
+
+def test_studentized_interval_on_iid_returns_is_close_to_normal():
+    x = 0.05 + np.random.default_rng(8).standard_normal(3000)
+    res = sharpe_confidence_interval(x, n_boot=2000, method="studentized", seed=0)
+    # The Politis-White rule gives white noise blocks of up to about 3 bars.
+    assert res.block_length <= 4.0
+    assert res.standard_error_ratio == pytest.approx(1.0, abs=0.08)
+    half_width = (res.upper - res.lower) / 2
+    assert half_width / res.standard_error == pytest.approx(norm.ppf(0.975), rel=0.08)
+
+
+def test_studentized_standard_error_sees_autocorrelation():
+    ratios = [
+        sharpe_confidence_interval(
+            _ar1(0.6, 4000, seed), n_boot=200, method="studentized", seed=seed
+        ).standard_error_ratio
+        for seed in range(5)
+    ]
+    assert np.median(ratios) == pytest.approx(2.0, rel=0.15)
+
+
+def test_studentized_interval_covers_better_on_short_persistent_series():
+    # 120 bars of AR(1) with phi = 0.5. In this setting the percentile interval
+    # covered 86.5% and the studentized one 94% (docs/design.md, section 2).
+    phi, true_sr, n, reps = 0.5, 0.1, 120, 200
+    shift = true_sr / np.sqrt(1 - phi**2)
+    covered = {"percentile": 0, "studentized": 0}
+    for seed in range(reps):
+        x = shift + _ar1(phi, n, seed)
+        for method in covered:
+            res = sharpe_confidence_interval(x, n_boot=299, method=method, seed=seed)
+            covered[method] += res.lower <= true_sr <= res.upper
+    assert covered["studentized"] / reps >= 0.92
+    assert covered["studentized"] - covered["percentile"] >= 0.04 * reps
+
+
+def test_studentized_block_length_is_rounded_and_clipped():
+    x = _ar1(0.3, 50, seed=9)
+    res = sharpe_confidence_interval(x, n_boot=50, block_length=3.6, method="studentized", seed=0)
+    assert res.block_length == 4.0
+    res = sharpe_confidence_interval(x, n_boot=50, block_length=80, method="studentized", seed=0)
+    assert res.block_length == 50.0
+
+
+def test_studentized_interval_is_reproducible():
+    x = _ar1(0.3, 300, seed=5)
+    a = sharpe_confidence_interval(x, n_boot=300, method="studentized", seed=9)
+    assert a == sharpe_confidence_interval(x, n_boot=300, method="studentized", seed=9)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"method": "bca"}, "method"),
+        ({"method": "studentized", "block_length": 0.5}, "block_length"),
+        ({"method": "studentized", "block_length": math.inf}, "block_length"),
+    ],
+)
+def test_studentized_interval_rejects_bad_arguments(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        sharpe_confidence_interval(_ar1(0.0, 100, seed=0), **kwargs)
+
+
+def test_studentized_flat_resample_is_an_error():
+    x = np.zeros(10)
+    x[0] = 0.01
+    with pytest.raises(ValueError, match="zero variance"):
+        sharpe_confidence_interval(x, block_length=1, n_boot=200, method="studentized", seed=0)
