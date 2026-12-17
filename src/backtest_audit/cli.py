@@ -77,6 +77,13 @@ def _parser() -> argparse.ArgumentParser:
         help="p-value adjustment for the Sharpe-ratio haircut (default: %(default)s)",
     )
     g.add_argument(
+        "--standard-error",
+        choices=("iid", "hac"),
+        default="iid",
+        help="Sharpe-ratio standard error for PSR, DSR, MinTRL and the haircut; use hac "
+        "for autocorrelated returns such as overlapping holding periods (default: %(default)s)",
+    )
+    g.add_argument(
         "-j",
         "--jobs",
         type=int,
@@ -239,6 +246,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             periods_per_year=args.periods_per_year,
             haircut_method=args.haircut_method,
             n_jobs=args.jobs,
+            standard_error=args.standard_error,
         )
     except (InputError, ValueError) as e:
         print(f"backtest-audit: error: {e}", file=sys.stderr)
