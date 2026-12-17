@@ -91,10 +91,16 @@ def probabilistic_sharpe_ratio(
     benchmark: float = 0.0,
     skew: float = 0.0,
     kurtosis: float = 3.0,
+    standard_error: float | None = None,
 ) -> float:
     """Probability that the true Sharpe ratio exceeds ``benchmark``.
 
     ``PSR(SR*) = Phi((SR - SR*) * sqrt(T - 1) / sqrt(1 - g3*SR + (g4 - 1)/4 * SR^2))``
+
+    The denominator is :func:`sharpe_standard_error`, which assumes i.i.d.
+    returns. Pass ``standard_error`` to use another estimate instead, such as
+    :func:`backtest_audit.hac.sharpe_hac_standard_error` for serially dependent
+    returns: ``PSR(SR*) = Phi((SR - SR*) / standard_error)``.
 
     Parameters
     ----------
@@ -105,7 +111,11 @@ def probabilistic_sharpe_ratio(
     benchmark:
         Per-period Sharpe ratio to beat, ``SR*`` (0 tests for any skill).
     skew, kurtosis:
-        Skewness and non-excess kurtosis of the returns.
+        Skewness and non-excess kurtosis of the returns. Ignored when
+        ``standard_error`` is given.
+    standard_error:
+        Standard error of ``sharpe`` to use instead of the i.i.d. formula;
+        must be positive and finite.
 
     Returns
     -------
@@ -113,7 +123,12 @@ def probabilistic_sharpe_ratio(
         A probability in ``[0, 1]``. Values above 0.95 are the conventional
         threshold for rejecting ``SR <= SR*``.
     """
-    se = sharpe_standard_error(sharpe, n_obs, skew=skew, kurtosis=kurtosis)
+    if standard_error is None:
+        se = sharpe_standard_error(sharpe, n_obs, skew=skew, kurtosis=kurtosis)
+    elif standard_error > 0.0 and math.isfinite(standard_error):
+        se = standard_error
+    else:
+        raise ValueError(f"standard_error must be positive and finite, got {standard_error}")
     return float(norm.cdf((sharpe - benchmark) / se))
 
 

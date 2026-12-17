@@ -64,6 +64,24 @@ def test_psr_closed_form_value():
     assert probabilistic_sharpe_ratio(sr, t) == pytest.approx(norm.cdf(z))
 
 
+def test_psr_with_external_standard_error():
+    sr, t = 0.08, 1_000
+    se = sharpe_standard_error(sr, t, skew=-1.0, kurtosis=6.0)
+    assert probabilistic_sharpe_ratio(sr, t, standard_error=se) == pytest.approx(
+        probabilistic_sharpe_ratio(sr, t, skew=-1.0, kurtosis=6.0), rel=1e-15
+    )
+    # Twice the error halves the z-score, whatever the moments say.
+    assert probabilistic_sharpe_ratio(
+        sr, t, benchmark=0.02, skew=5.0, standard_error=2 * se
+    ) == pytest.approx(norm.cdf(0.06 / (2 * se)))
+
+
+@pytest.mark.parametrize("se", [0.0, -0.01, math.inf, math.nan])
+def test_psr_rejects_invalid_standard_error(se):
+    with pytest.raises(ValueError, match="standard_error"):
+        probabilistic_sharpe_ratio(0.1, 300, standard_error=se)
+
+
 def test_psr_increases_with_track_record_and_sharpe():
     assert probabilistic_sharpe_ratio(0.05, 2_000) > probabilistic_sharpe_ratio(0.05, 200)
     assert probabilistic_sharpe_ratio(0.08, 500) > probabilistic_sharpe_ratio(0.04, 500)
