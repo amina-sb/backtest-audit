@@ -335,7 +335,7 @@ def test_studentized_standard_error_sees_autocorrelation():
 
 def test_studentized_interval_covers_better_on_short_persistent_series():
     # 120 bars of AR(1) with phi = 0.5. In this setting the percentile interval
-    # covered 86.5% and the studentized one 94% (docs/design.md, section 2).
+    # covered 86.5% and the studentized one 93% (docs/design.md, section 2).
     phi, true_sr, n, reps = 0.5, 0.1, 120, 200
     shift = true_sr / np.sqrt(1 - phi**2)
     covered = {"percentile": 0, "studentized": 0}

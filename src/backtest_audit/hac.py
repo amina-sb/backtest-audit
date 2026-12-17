@@ -4,7 +4,8 @@ The long-run variance of a series, ``sum_k Gamma(k)``, is what the variance of
 its mean converges to (times ``T``) when the observations are dependent. It is
 estimated here with the quadratic-spectral kernel and the AR(1) plug-in
 bandwidth of Andrews (1991), optionally after AR(1) prewhitening (Andrews &
-Monahan 1992), the estimator Ledoit & Wolf (2008) use for Sharpe ratios.
+Monahan 1992). Ledoit & Wolf (2008) prewhiten for Sharpe ratios; here it is
+opt-in, because it overstates the error of overlapping returns.
 
 :func:`sharpe_hac_standard_error` applies it to the Sharpe ratio through the
 delta method.
@@ -106,7 +107,7 @@ def _kernel_long_run_variance(x: NDArray[np.float64], bandwidth: float) -> float
 
 
 def long_run_variance(
-    series: ArrayLike, *, prewhiten: bool = True, bandwidth: float | None = None
+    series: ArrayLike, *, prewhiten: bool = False, bandwidth: float | None = None
 ) -> float:
     """Kernel estimate of the long-run variance ``sum_k Gamma(k)`` of a series.
 
@@ -120,8 +121,11 @@ def long_run_variance(
     series:
         1-D series of at least 3 values, without NaN.
     prewhiten:
-        Fit and remove an AR(1) before applying the kernel. Reduces the bias
-        for persistent series at a small cost in variance.
+        Fit and remove an AR(1) before applying the kernel. Removes most of the
+        downward bias for AR-like series, but overstates the long-run variance
+        of moving averages (overlapping returns) by a third or more, because the
+        bandwidth chosen on the residuals is too short to see their negative
+        autocorrelation at the window length (docs/design.md, section 2).
     bandwidth:
         Kernel bandwidth (0 gives the variance of the series or of its
         residuals). ``None`` estimates it with :func:`andrews_bandwidth`, on the
@@ -176,7 +180,7 @@ def _sharpe_influence(x: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def sharpe_hac_standard_error(
-    returns: ArrayLike, risk_free: float = 0.0, *, prewhiten: bool = True
+    returns: ArrayLike, risk_free: float = 0.0, *, prewhiten: bool = False
 ) -> float:
     """HAC standard error of the per-period Sharpe ratio (Ledoit & Wolf 2008).
 
@@ -197,7 +201,8 @@ def sharpe_hac_standard_error(
     risk_free:
         Per-period risk-free rate subtracted from every observation.
     prewhiten:
-        AR(1) prewhitening of the influence series, as in Ledoit & Wolf.
+        AR(1) prewhitening of the influence series, as in Ledoit & Wolf; see
+        :func:`long_run_variance` for when it helps.
     """
     excess = as_returns(returns, min_obs=10) - risk_free
     if np.ptp(excess) == 0.0:

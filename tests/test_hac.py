@@ -72,7 +72,7 @@ def test_long_run_variance_matches_reference_values(phi, n, bw, lrv, lrv_pw):
     x = _logistic_ar1(phi, n)
     assert andrews_bandwidth(x) == pytest.approx(bw, rel=1e-12)
     assert long_run_variance(x, prewhiten=False) == pytest.approx(lrv, rel=1e-12)
-    assert long_run_variance(x) == pytest.approx(lrv_pw, rel=1e-12)
+    assert long_run_variance(x, prewhiten=True) == pytest.approx(lrv_pw, rel=1e-12)
 
 
 def test_fixed_bandwidth_matches_reference_value():
@@ -86,26 +86,44 @@ def test_zero_bandwidth_is_the_variance():
     assert long_run_variance(x, prewhiten=False, bandwidth=0.0) == pytest.approx(x.var())
 
 
+@pytest.mark.parametrize("prewhiten", [False, True])
 @pytest.mark.parametrize("phi", [0.0, 0.3, 0.6])
-def test_long_run_variance_of_ar1(phi):
+def test_long_run_variance_of_ar1(phi, prewhiten):
     # Unit-variance innovations: sum_k Gamma(k) = 1 / (1 - phi)^2.
-    estimates = [long_run_variance(_ar1(phi, 4000, seed)) for seed in range(10)]
+    estimates = [
+        long_run_variance(_ar1(phi, 4000, seed), prewhiten=prewhiten) for seed in range(10)
+    ]
     assert np.median(estimates) == pytest.approx(1 / (1 - phi) ** 2, rel=0.1)
+
+
+def _overlapping(window: int, n: int, seed: int) -> np.ndarray:
+    """Daily returns of a position held for `window` days, one new trade a day."""
+    e = np.random.default_rng(seed).standard_normal(n + window - 1)
+    return np.convolve(e, np.ones(window) / window, mode="valid")
+
+
+def test_long_run_variance_of_overlapping_returns():
+    # The window's weights sum to 1, so sum_k Gamma(k) is the innovation
+    # variance, 1. Prewhitening overstates it: the default does not prewhiten.
+    plain = [long_run_variance(_overlapping(5, 2000, seed)) for seed in range(10)]
+    pw = [long_run_variance(_overlapping(5, 2000, seed), prewhiten=True) for seed in range(10)]
+    assert np.median(plain) == pytest.approx(1.0, rel=0.1)
+    assert np.median(pw) > 1.6
 
 
 def test_prewhitening_coefficient_is_capped():
     # A random walk has an AR(1) coefficient near 1; capped at 0.97 the
     # recoloring factor stays finite.
     x = np.cumsum(np.random.default_rng(1).standard_normal(500))
-    assert math.isfinite(long_run_variance(x))
+    assert math.isfinite(long_run_variance(x, prewhiten=True))
 
 
 def test_series_explained_by_the_prewhitening_has_zero_long_run_variance():
     x = np.zeros(20)
     x[0] = 1.0
-    assert long_run_variance(x) == 0.0
+    assert long_run_variance(x, prewhiten=True) == 0.0
     # Without prewhitening the fitted AR(1) coefficient is 0, so is the bandwidth.
-    assert long_run_variance(x, prewhiten=False) == pytest.approx(x.var())
+    assert long_run_variance(x) == pytest.approx(x.var())
 
 
 def test_bandwidth_is_finite_when_the_ar1_estimate_exceeds_one():
@@ -117,7 +135,7 @@ def test_bandwidth_is_finite_when_the_ar1_estimate_exceeds_one():
     assert lag @ lead / (lag @ lag) > 1.0
     alpha = 4 * 0.97**2 / 0.03**4
     assert andrews_bandwidth(x) == pytest.approx(1.3221 * (alpha * x.size) ** 0.2)
-    assert math.isfinite(long_run_variance(x, prewhiten=False))
+    assert math.isfinite(long_run_variance(x))
 
 
 def test_long_run_variance_rejects_bad_input():
