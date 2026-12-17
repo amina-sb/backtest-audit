@@ -5,6 +5,7 @@ import pytest
 from scipy.stats import norm
 
 from backtest_audit.bootstrap import (
+    circular_block_bootstrap_indices,
     optimal_block_length,
     sharpe_confidence_interval,
     stationary_bootstrap_indices,
@@ -175,6 +176,51 @@ def test_resampling_rejects_bad_arguments(args, match):
 def test_resampling_rejects_infinite_block_length():
     with pytest.raises(ValueError, match="finite"):
         stationary_bootstrap_indices(10, math.inf, 5)
+
+
+def test_circular_resamples_are_whole_wrapped_blocks():
+    n, b = 23, 5
+    idx = circular_block_bootstrap_indices(n, b, 40, seed=0)
+    assert idx.shape == (40, 25)
+    blocks = idx.reshape(40, 5, b)
+    np.testing.assert_array_equal(blocks, (blocks[:, :, :1] + np.arange(b)) % n)
+
+
+def test_circular_resamples_draw_every_bar_equally_often():
+    n, b = 30, 7
+    idx = circular_block_bootstrap_indices(n, b, 6000, seed=1)
+    counts = np.bincount(idx.ravel(), minlength=n)
+    expected = idx.size / n
+    assert np.abs(counts / expected - 1).max() < 0.03
+
+
+def test_circular_block_length_one_is_the_iid_bootstrap():
+    idx = circular_block_bootstrap_indices(200, 1, 300, seed=2)
+    assert idx.shape == (300, 200)
+    first_lag = np.mean(idx[:, 1:] == (idx[:, :-1] + 1) % 200)
+    assert first_lag == pytest.approx(1 / 200, abs=0.002)
+
+
+def test_circular_resampling_is_reproducible():
+    a = circular_block_bootstrap_indices(64, 4, 10, seed=42)
+    b = circular_block_bootstrap_indices(64, 4, 10, seed=np.random.default_rng(42))
+    np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize(
+    ("args", "error", "match"),
+    [
+        ((0, 2, 10), ValueError, "positive"),
+        ((10, 2, 0), ValueError, "positive"),
+        ((10, 0, 5), ValueError, r"\[1, n_obs\]"),
+        ((10, 11, 5), ValueError, r"\[1, n_obs\]"),
+        ((10, 2.5, 5), TypeError, "integer"),
+        ((10, True, 5), TypeError, "integer"),
+    ],
+)
+def test_circular_resampling_rejects_bad_arguments(args, error, match):
+    with pytest.raises(error, match=match):
+        circular_block_bootstrap_indices(*args)
 
 
 # ---------------------------------------------------------------- Sharpe interval

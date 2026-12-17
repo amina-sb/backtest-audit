@@ -33,6 +33,7 @@ from backtest_audit.stats import as_returns, return_moments
 
 __all__ = [
     "SharpeInterval",
+    "circular_block_bootstrap_indices",
     "optimal_block_length",
     "sharpe_confidence_interval",
     "stationary_bootstrap_indices",
@@ -178,6 +179,54 @@ def stationary_bootstrap_indices(
     block_pos = np.maximum.accumulate(np.where(new_block, pos, 0), axis=1)
     block_start = np.take_along_axis(starts, block_pos, axis=1)
     return (block_start + (pos - block_pos)) % n_obs
+
+
+def circular_block_bootstrap_indices(
+    n_obs: int,
+    block_length: int,
+    n_boot: int,
+    *,
+    seed: int | np.random.Generator | None = None,
+) -> NDArray[np.intp]:
+    """Row indices of ``n_boot`` circular-block-bootstrap resamples (Politis & Romano 1992).
+
+    Each resample is ``ceil(n_obs / block_length)`` blocks of exactly
+    ``block_length`` consecutive bars, each starting at a uniformly drawn bar
+    and wrapping around the end of the series. Wrapping gives every bar the same
+    chance of being drawn, so the bootstrap mean of the sample mean equals the
+    observed mean.
+
+    Parameters
+    ----------
+    n_obs:
+        Length of the series.
+    block_length:
+        Number of bars per block, at least 1, for example
+        ``round(optimal_block_length(x, kind="circular"))``.
+    n_boot:
+        Number of resamples.
+    seed:
+        Seed or generator, for reproducible resamples.
+
+    Returns
+    -------
+    numpy.ndarray
+        Integer array of shape ``(n_boot, n_blocks * block_length)``. Rows are
+        whole blocks, which block-based standard errors need, so they are
+        longer than ``n_obs`` unless ``block_length`` divides it; take
+        ``idx[:, :n_obs]`` for resamples of the original length.
+    """
+    if n_obs < 1 or n_boot < 1:
+        raise ValueError(f"n_obs and n_boot must be positive, got {n_obs} and {n_boot}")
+    if isinstance(block_length, bool) or not isinstance(block_length, (int, np.integer)):
+        raise TypeError(f"block_length must be an integer, got {block_length!r}")
+    if not 1 <= block_length <= n_obs:
+        raise ValueError(f"block_length must be in [1, n_obs], got {block_length}")
+    rng = np.random.default_rng(seed)
+    n_blocks = -(-n_obs // block_length)
+    starts = rng.integers(0, n_obs, size=(n_boot, n_blocks, 1))
+    idx = (starts + np.arange(block_length)) % n_obs
+    return idx.reshape(n_boot, n_blocks * block_length)
 
 
 @dataclass(frozen=True)
