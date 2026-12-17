@@ -227,7 +227,9 @@ so the true standard error is about 2.2 times the i.i.d. one. The i.i.d. PSR
 calls this strategy skilled; both bootstrap intervals include zero.
 `audit_overfitting` catches the same problem: its `serial_dependence` check warns
 when the HAC standard error exceeds the i.i.d. one by more than 20% and reports
-the DSR and minimum track record recomputed with it.
+the DSR and minimum track record recomputed with it. With
+`audit_overfitting(trials, standard_error="hac")` every check is graded with the
+HAC error instead.
 
 The default percentile interval is simple and fast. The studentized interval
 (Ledoit & Wolf 2008) resamples the t-statistic instead, using a HAC standard error
@@ -520,7 +522,9 @@ The format follows the `--output` extension (`.md`, `.html`, `.json`, else
 text) or `--format`. The exit status is `1` when the overall grade reaches
 `--fail-on` (`fail` by default, or `warn`/`never`) and `2` for bad input, so
 the command can gate a research pipeline. `--jobs N` runs the PBO on `N`
-threads. `backtest-audit --help` lists every option.
+threads. `--standard-error hac` grades the overfitting section with HAC
+standard errors, for strategies with overlapping holding periods or other
+autocorrelated returns. `backtest-audit --help` lists every option.
 
 ### End-to-end example
 
@@ -605,7 +609,7 @@ this exact command and checks that the output above is current.
 | `deflated_sharpe_ratio(sr, T, n_trials=N, sharpe_variance=var)` | PSR against the expected maximum - DSR |
 | `deflated_sharpe_ratio_from_trials(returns_matrix)` | DSR straight from a `(T, N)` matrix of trial returns |
 | `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None, backend="auto", tie_tolerance=1e-9, n_jobs=1)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
-| `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL, with a serial-dependence check |
+| `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL, with a serial-dependence check; `standard_error="hac"` grades with HAC errors |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
 | `survivorship_hints(panel, periods_per_year=252)` | Universe entries/exits, gaps and survivorship-bias warnings |
@@ -618,7 +622,7 @@ this exact command and checks that the output above is current.
 | `sharpe_hac_standard_error(returns, prewhiten=False)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio |
 | `optimal_block_length(returns, kind="stationary")` / `stationary_bootstrap_indices(T, b, n_boot)` / `circular_block_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |
 | `long_run_variance(series, prewhiten=False, bandwidth=None)` | Building block: kernel long-run variance with Andrews' bandwidth |
-| `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
+| `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None, standard_errors=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY), optionally with HAC errors |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 
 ## References

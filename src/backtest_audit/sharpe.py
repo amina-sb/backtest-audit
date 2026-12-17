@@ -232,6 +232,7 @@ def deflated_sharpe_ratio(
     skew: float = 0.0,
     kurtosis: float = 3.0,
     mean_sharpe: float = 0.0,
+    standard_error: float | None = None,
 ) -> DeflatedSharpeResult:
     """Deflated Sharpe ratio: PSR against the expected maximum of ``n_trials``.
 
@@ -251,9 +252,20 @@ def deflated_sharpe_ratio(
         Skewness and non-excess kurtosis of the selected strategy's returns.
     mean_sharpe:
         Mean Sharpe ratio of an unskilled trial (0 under the null).
+    standard_error:
+        Standard error of ``sharpe`` to use instead of the i.i.d. formula, as
+        in :func:`probabilistic_sharpe_ratio`. The benchmark ``SR_0`` does not
+        depend on it.
     """
     sr0 = expected_max_sharpe(n_trials, sharpe_variance, mean_sharpe=mean_sharpe)
-    dsr = probabilistic_sharpe_ratio(sharpe, n_obs, benchmark=sr0, skew=skew, kurtosis=kurtosis)
+    dsr = probabilistic_sharpe_ratio(
+        sharpe,
+        n_obs,
+        benchmark=sr0,
+        skew=skew,
+        kurtosis=kurtosis,
+        standard_error=standard_error,
+    )
     return DeflatedSharpeResult(
         dsr=dsr,
         sharpe=float(sharpe),

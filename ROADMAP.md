@@ -7,8 +7,8 @@ Status legend: `[x]` done, `[ ]` planned.
 
 **Released:** 0.1.0 completes the MVP (stages A-D).
 
-**Next up:** serial dependence: opt-in grading with the HAC standard error.
-Stage E is complete.
+**Next up:** release 0.2.0 (serial dependence), then the PBO grade that also
+weighs the OOS loss probability (see Ideas). Stage E is complete.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -95,8 +95,9 @@ Given the returns of every strategy variant that was tried:
 - [x] Report the standard-error ratio in `audit_overfitting` / the report card and warn
       when PSR and MinTRL rely on an i.i.d. error that is too small (`serial_dependence`
       check, DSR and MinTRL recomputed with the HAC error; docs/design.md, section 5)
-- [ ] Opt-in HAC grading: `audit_overfitting(..., standard_error="hac")` grades PSR,
+- [x] Opt-in HAC grading: `audit_overfitting(..., standard_error="hac")` grades PSR,
       DSR, MinTRL and the haircut with the HAC error instead of the i.i.d. one
+      (`--standard-error hac`)
 
 ## Ideas (post-MVP)
 
@@ -105,7 +106,6 @@ Given the returns of every strategy variant that was tried:
   (see docs/design.md, section 3)
 - Combinatorial purged cross-validation (CPCV) helper
 - pandas accessor (`df.audit.pbo()`)
-- Autocorrelation-adjusted Sharpe t-statistics for the haircut (Harvey & Liu)
 - Effective number of trials from clustering the trial correlation matrix
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars

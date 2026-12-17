@@ -193,6 +193,16 @@ def test_jobs_do_not_change_the_report(files, capsys, jobs):
     assert (code_j, out_j) == (code, out)
 
 
+def test_hac_standard_error_matches_python_api(files, data, capsys):
+    code, out, _ = run(
+        ["--trials", files["trials"], "--standard-error", "hac", "-f", "markdown"], capsys
+    )
+    expected = audit_backtest(trials=data["trials"], standard_error="hac")
+    assert out == expected.to_markdown()
+    assert "HAC Sharpe-ratio standard errors" in out
+    assert "the haircut use the HAC error" in out
+
+
 def test_bad_jobs_value_exits_2(files, capsys):
     code, _, err = run(["--trials", files["trials"], "--jobs", "0"], capsys)
     assert code == 2 and "n_jobs" in err

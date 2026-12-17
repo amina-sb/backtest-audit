@@ -153,6 +153,8 @@ def _thresholds(report: AuditReport) -> str:
 
 def _assumptions(report: AuditReport) -> list[str]:
     out = [f"{report.periods_per_year:g} periods per year"]
+    if report.overfitting is not None and report.overfitting.standard_error == "hac":
+        out.append("HAC Sharpe-ratio standard errors")
     if report.cost_bps is not None:
         out.append(f"assumed one-way cost {report.cost_bps:g} bps")
     if report.capital is not None:

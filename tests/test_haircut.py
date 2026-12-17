@@ -126,3 +126,31 @@ def test_sharpe_pvalue_validation():
         sharpe_pvalues([0.1], 1)
     with pytest.raises(ValueError):
         sharpe_pvalues([np.nan], 100)
+
+
+def test_standard_errors_replace_the_iid_error():
+    sr = np.array([0.1, -0.05, 0.02])
+    iid = haircut_sharpe_ratios(sr, 400, method="holm")
+    same = haircut_sharpe_ratios(sr, 400, method="holm", standard_errors=1 / 20)
+    np.testing.assert_allclose(same.adjusted_p_value, iid.adjusted_p_value, rtol=1e-12)
+    np.testing.assert_allclose(same.haircut_sharpe, iid.haircut_sharpe, rtol=1e-12)
+    # Doubling every error is the same as a quarter of the observations.
+    wide = haircut_sharpe_ratios(sr, 400, method="holm", standard_errors=[0.1, 0.1, 0.1])
+    short = haircut_sharpe_ratios(sr, 100, method="holm")
+    np.testing.assert_allclose(wide.adjusted_p_value, short.adjusted_p_value, rtol=1e-12)
+    np.testing.assert_allclose(wide.haircut_sharpe, short.haircut_sharpe, rtol=1e-12)
+
+
+def test_per_strategy_standard_errors():
+    p = sharpe_pvalues([0.1, 0.1], 400, standard_errors=[0.05, 0.1])
+    assert p[0] == pytest.approx(2 * norm.sf(2.0))
+    assert p[1] == pytest.approx(2 * norm.sf(1.0))
+    res = haircut_sharpe_ratios([0.1, 0.1], 400, method="bonferroni", standard_errors=[0.05, 0.1])
+    assert res.haircut_sharpe[0] == pytest.approx(norm.isf(2 * norm.sf(2.0)) * 0.05)
+    assert res.haircut_sharpe[1] == pytest.approx(norm.isf(2 * norm.sf(1.0)) * 0.1)
+
+
+@pytest.mark.parametrize("se", [0.0, -0.1, np.inf, np.nan, [0.1, 0.1]])
+def test_standard_errors_validation(se):
+    with pytest.raises(ValueError):
+        sharpe_pvalues([0.1, 0.2, 0.3], 100, standard_errors=se)

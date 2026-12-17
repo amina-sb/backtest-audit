@@ -35,6 +35,7 @@ from backtest_audit.overfitting import (
     Check,
     Grade,
     OverfittingAudit,
+    StandardError,
     Thresholds,
     audit_overfitting,
 )
@@ -274,6 +275,7 @@ def audit_backtest(
     haircut_method: HaircutMethod = "bhy",
     thresholds: ReportThresholds | None = None,
     n_jobs: int = 1,
+    standard_error: StandardError = "iid",
 ) -> AuditReport:
     """Run every applicable check on a backtest and grade the result.
 
@@ -309,6 +311,9 @@ def audit_backtest(
         Grading thresholds; defaults to :class:`ReportThresholds`.
     n_jobs:
         Threads for the PBO's compiled kernel; ``-1`` uses every CPU.
+    standard_error:
+        Sharpe-ratio standard error for the overfitting section, ``"iid"`` or
+        ``"hac"`` (see :func:`audit_overfitting`).
     """
     th = thresholds or ReportThresholds()
     if (positions is None) != (returns is None):
@@ -335,6 +340,7 @@ def audit_backtest(
             haircut_method=haircut_method,
             thresholds=th.overfitting,
             n_jobs=n_jobs,
+            standard_error=standard_error,
         )
         sections.append(Section("overfitting", "Overfitting", tuple(overfit.checks())))
     if positions is not None:
