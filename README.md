@@ -114,6 +114,7 @@ Overfitting audit: PASS
   [PASS] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 0.0% of 12870 CSCV splits and lost money OOS in 0.0%
   [PASS] multiple_testing_haircut: BHY-adjusted p-value 0.0000; haircut SR 2.18 vs 2.47 annualised
   [PASS] min_track_record_length: 2000 observations vs minimum track record of 115
+  [PASS] serial_dependence: HAC standard error is 1.01x the i.i.d. one used by PSR, DSR and MinTRL
 ```
 
 Run the same call on the pure-noise matrix from the first example and the
@@ -224,6 +225,9 @@ HAC SE / i.i.d. SE = 2.01
 Averaging five overlapping trades multiplies the variance of the mean by about 5,
 so the true standard error is about 2.2 times the i.i.d. one. The i.i.d. PSR
 calls this strategy skilled; both bootstrap intervals include zero.
+`audit_overfitting` catches the same problem: its `serial_dependence` check warns
+when the HAC standard error exceeds the i.i.d. one by more than 20% and reports
+the DSR and minimum track record recomputed with it.
 
 The default percentile interval is simple and fast. The studentized interval
 (Ledoit & Wolf 2008) resamples the t-statistic instead, using a HAC standard error
@@ -595,13 +599,13 @@ this exact command and checks that the output above is current.
 | `return_moments(returns)` | `T`, Sharpe ratio, skewness, kurtosis |
 | `annualize_sharpe` / `deannualize_sharpe` | Unit conversion for reporting |
 | `sharpe_standard_error(sr, T, skew, kurtosis)` | Standard error of the Sharpe ratio under non-normal returns |
-| `probabilistic_sharpe_ratio(sr, T, benchmark=0)` | P(true SR > benchmark) - PSR |
+| `probabilistic_sharpe_ratio(sr, T, benchmark=0, standard_error=None)` | P(true SR > benchmark) - PSR, optionally with a HAC or bootstrap standard error |
 | `min_track_record_length(sr, benchmark=0, confidence=0.95)` | Observations needed for PSR >= confidence - MinTRL |
 | `expected_max_sharpe(N, var)` | Expected best Sharpe ratio of N unskilled trials |
 | `deflated_sharpe_ratio(sr, T, n_trials=N, sharpe_variance=var)` | PSR against the expected maximum - DSR |
 | `deflated_sharpe_ratio_from_trials(returns_matrix)` | DSR straight from a `(T, N)` matrix of trial returns |
 | `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None, backend="auto", tie_tolerance=1e-9, n_jobs=1)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
-| `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL |
+| `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL, with a serial-dependence check |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
 | `survivorship_hints(panel, periods_per_year=252)` | Universe entries/exits, gaps and survivorship-bias warnings |
