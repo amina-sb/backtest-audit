@@ -49,8 +49,14 @@ All notable changes to this project are documented here. The format follows
   `se_ratio`), reports `dsr_hac` and `min_track_record_length_hac`, and adds a
   `serial_dependence` check that warns when the ratio exceeds
   `Thresholds.se_ratio_warn` (1.2). The report card shows the HAC numbers.
-- `probabilistic_sharpe_ratio(..., standard_error=)` uses a given standard error
-  instead of the i.i.d. formula.
+- `probabilistic_sharpe_ratio(..., standard_error=)` and
+  `deflated_sharpe_ratio(..., standard_error=)` use a given standard error instead
+  of the i.i.d. formula.
+- `haircut_sharpe_ratios(..., standard_errors=)` and `sharpe_pvalues(..., standard_errors=)`:
+  per-strategy standard errors in place of `1 / sqrt(T)`.
+- `audit_overfitting(..., standard_error="hac")`, `audit_backtest(..., standard_error=)`
+  and `--standard-error hac`: grade PSR, DSR, MinTRL and the haircut with HAC standard
+  errors. The default stays `"iid"`.
 - `benchmarks/se_ratio.py`: distribution of the standard-error ratio for i.i.d. and
   autocorrelated returns (docs/design.md, section 5).
 
