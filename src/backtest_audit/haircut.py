@@ -2,7 +2,8 @@
 
 When many strategies are tested, the p-value of the best one has to be
 adjusted for the number of tests. Following Harvey & Liu (2015), each Sharpe
-ratio is turned into a t-statistic ``t = SR * sqrt(T)``, its p-value is
+ratio is turned into a t-statistic ``t = SR * sqrt(T)`` (or ``SR / se`` with a
+standard error ``se`` that accounts for autocorrelation), its p-value is
 adjusted with a family-wise or false-discovery-rate procedure, and the
 adjusted p-value is mapped back to a *haircut Sharpe ratio* - the Sharpe ratio
 that would have the adjusted p-value as a single test.
@@ -46,16 +47,38 @@ HaircutMethod = Literal["bonferroni", "sidak", "holm", "bh", "bhy"]
 _METHODS = ("bonferroni", "sidak", "holm", "bh", "bhy")
 
 
-def sharpe_pvalues(
-    sharpes: ArrayLike, n_obs: int, *, two_sided: bool = True
+def _standard_errors(
+    sr: NDArray[np.float64], n_obs: int, standard_errors: ArrayLike | None
 ) -> NDArray[np.float64]:
-    """Single-test p-values of per-period Sharpe ratios via ``t = SR * sqrt(T)``."""
-    sr = np.atleast_1d(np.asarray(sharpes, dtype=np.float64))
     if n_obs < 2:
         raise ValueError("n_obs must be at least 2")
     if not np.all(np.isfinite(sr)):
         raise ValueError("sharpes contains NaN or infinite values")
-    t = sr * np.sqrt(n_obs)
+    if standard_errors is None:
+        return np.full(sr.shape, 1.0 / np.sqrt(n_obs))
+    se = np.broadcast_to(np.asarray(standard_errors, dtype=np.float64), sr.shape)
+    if not np.all((se > 0) & np.isfinite(se)):
+        raise ValueError("standard_errors must be positive and finite")
+    return se
+
+
+def sharpe_pvalues(
+    sharpes: ArrayLike,
+    n_obs: int,
+    *,
+    two_sided: bool = True,
+    standard_errors: ArrayLike | None = None,
+) -> NDArray[np.float64]:
+    """Single-test p-values of per-period Sharpe ratios via ``t = SR * sqrt(T)``.
+
+    With ``standard_errors`` (one per Sharpe ratio, or a scalar) the statistic
+    is ``t = SR / se`` instead, e.g. with
+    :func:`backtest_audit.hac.sharpe_hac_standard_error` for autocorrelated
+    returns. ``1 / sqrt(T)`` is the standard error under i.i.d. returns and a
+    zero Sharpe ratio, as in Harvey & Liu.
+    """
+    sr = np.atleast_1d(np.asarray(sharpes, dtype=np.float64))
+    t = sr / _standard_errors(sr, n_obs, standard_errors)
     return 2.0 * norm.sf(np.abs(t)) if two_sided else norm.sf(t)
 
 
@@ -153,6 +176,7 @@ def haircut_sharpe_ratios(
     method: HaircutMethod = "bhy",
     n_tests: int | None = None,
     two_sided: bool = True,
+    standard_errors: ArrayLike | None = None,
 ) -> HaircutResult:
     """Haircut Sharpe ratios for multiple testing (Harvey & Liu 2015).
 
@@ -171,6 +195,10 @@ def haircut_sharpe_ratios(
     two_sided:
         Use two-sided p-values (default, as in Harvey & Liu) or one-sided
         p-values for ``SR > 0``.
+    standard_errors:
+        Standard error of each Sharpe ratio (or one for all), replacing
+        ``1 / sqrt(T)`` both in the t-statistic and when mapping the adjusted
+        p-value back to a Sharpe ratio, as in :func:`sharpe_pvalues`.
 
     Returns
     -------
@@ -179,14 +207,15 @@ def haircut_sharpe_ratios(
         further from zero than it.
     """
     sr = np.atleast_1d(np.asarray(sharpes, dtype=np.float64))
-    p = sharpe_pvalues(sr, n_obs, two_sided=two_sided)
+    se = _standard_errors(sr, n_obs, standard_errors)
+    p = sharpe_pvalues(sr, n_obs, two_sided=two_sided, standard_errors=se)
     p_adj = adjust_pvalues(p, method, n_tests=n_tests)
     if two_sided:
         t_adj = norm.isf(p_adj / 2.0)
-        hsr = np.sign(sr) * t_adj / np.sqrt(n_obs)
+        hsr = np.sign(sr) * t_adj * se
     else:
         t_adj = np.maximum(norm.isf(p_adj), 0.0)
-        hsr = t_adj / np.sqrt(n_obs)
+        hsr = t_adj * se
     # Adjusted p-values are never below the raw ones, so the haircut Sharpe
     # ratio cannot exceed the original in magnitude; clip float round-off.
     hsr = np.where(np.abs(hsr) > np.abs(sr), sr, hsr)
