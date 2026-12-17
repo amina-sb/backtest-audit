@@ -12,6 +12,10 @@ pass), and grades it on four complementary questions:
 * **Track record** - is the backtest at least as long as the minimum track
   record length?
 
+A fifth check, **serial dependence**, compares the i.i.d. standard error of the
+Sharpe ratio that PSR, DSR and MinTRL rely on with a HAC estimate, and warns
+when the i.i.d. error is too small (autocorrelated returns).
+
 Grades use simple, documented thresholds (see :class:`Thresholds`); they are
 conventions, not statistical guarantees, and can be changed.
 """
@@ -25,6 +29,7 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import ArrayLike
 
+from backtest_audit.hac import sharpe_hac_standard_error
 from backtest_audit.haircut import HaircutMethod, haircut_sharpe_ratios
 from backtest_audit.pbo import PBOResult, probability_of_backtest_overfitting
 from backtest_audit.sharpe import (
@@ -32,6 +37,7 @@ from backtest_audit.sharpe import (
     deflated_sharpe_ratio,
     min_track_record_length,
     probabilistic_sharpe_ratio,
+    sharpe_standard_error,
 )
 from backtest_audit.stats import annualize_sharpe, return_moments
 
@@ -53,6 +59,12 @@ class Thresholds:
         PBO at or below ``pbo_pass`` passes; at or above ``pbo_fail`` fails.
     alpha:
         Significance level for the haircut (adjusted p-value) check.
+    se_ratio_warn:
+        The serial-dependence check warns when the HAC standard error of the
+        Sharpe ratio exceeds the i.i.d. one by more than this factor. At 1.2,
+        MinTRL is understated by 44% or more. Under i.i.d. returns (normal,
+        fat-tailed or GARCH) the ratio's 99th percentile is about 1.14 at 252
+        observations and 1.07 at 1,000 (docs/design.md, section 5).
     """
 
     dsr_pass: float = 0.95
@@ -60,6 +72,7 @@ class Thresholds:
     pbo_pass: float = 0.2
     pbo_fail: float = 0.5
     alpha: float = 0.05
+    se_ratio_warn: float = 1.2
 
 
 @dataclass(frozen=True)
@@ -78,6 +91,12 @@ class OverfittingAudit:
 
     Sharpe ratios are per period unless the attribute name says
     ``annualized``.
+
+    ``sharpe_se_iid`` is the standard error behind ``psr``, ``dsr`` and
+    ``min_track_record_length`` (i.i.d. returns, with skew and kurtosis);
+    ``sharpe_se_hac`` is :func:`~backtest_audit.hac.sharpe_hac_standard_error`,
+    ``nan`` for fewer than 10 observations. ``dsr_hac`` is the DSR recomputed
+    with the HAC error.
     """
 
     selected: int
@@ -93,12 +112,31 @@ class OverfittingAudit:
     haircut_sharpe: float
     haircut_adjusted_p_value: float
     haircut_method: str
+    sharpe_se_iid: float = math.nan
+    sharpe_se_hac: float = math.nan
+    dsr_hac: float = math.nan
     thresholds: Thresholds = field(default_factory=Thresholds)
 
     @property
     def haircut(self) -> float:
         """Fractional haircut of the selected Sharpe ratio."""
         return 1.0 - self.haircut_sharpe / self.sharpe if self.sharpe else math.nan
+
+    @property
+    def se_ratio(self) -> float:
+        """HAC over i.i.d. standard error of the selected Sharpe ratio."""
+        return self.sharpe_se_hac / self.sharpe_se_iid
+
+    @property
+    def min_track_record_length_hac(self) -> float:
+        """MinTRL with the HAC standard error: ``1 + ratio^2 (MinTRL - 1)``.
+
+        MinTRL minus one is proportional to the variance of the Sharpe ratio
+        per observation, so it scales with the squared ratio of the errors.
+        """
+        if math.isinf(self.min_track_record_length):
+            return math.inf
+        return 1.0 + self.se_ratio**2 * (self.min_track_record_length - 1.0)
 
     def checks(self) -> list[Check]:
         """Graded individual checks, in a fixed order."""
@@ -151,6 +189,17 @@ class OverfittingAudit:
             grade = "pass" if self.n_obs >= mtrl else "warn"
             detail = f"{self.n_obs} observations vs minimum track record of {math.ceil(mtrl)}"
         out.append(Check("min_track_record_length", mtrl, grade, detail))
+
+        r = self.se_ratio
+        if not math.isnan(r):
+            grade = "warn" if r > th.se_ratio_warn else "pass"
+            detail = f"HAC standard error is {r:.2f}x the i.i.d. one used by PSR, DSR and MinTRL"
+            if grade == "warn":
+                detail += f"; with it DSR = {self.dsr_hac:.3f}"
+                mtrl_hac = self.min_track_record_length_hac
+                if not math.isinf(mtrl_hac):
+                    detail += f", MinTRL = {math.ceil(mtrl_hac)}"
+            out.append(Check("serial_dependence", r, grade, detail))
         return out
 
     @property
@@ -189,6 +238,11 @@ class OverfittingAudit:
             "haircut": self.haircut,
             "haircut_adjusted_p_value": self.haircut_adjusted_p_value,
             "min_track_record_length": self.min_track_record_length,
+            "sharpe_se_iid": self.sharpe_se_iid,
+            "sharpe_se_hac": self.sharpe_se_hac,
+            "se_ratio": self.se_ratio,
+            "dsr_hac": self.dsr_hac,
+            "min_track_record_length_hac": self.min_track_record_length_hac,
             "checks": [asdict(c) for c in self.checks()],
             "thresholds": asdict(self.thresholds),
         }
@@ -264,6 +318,14 @@ def audit_overfitting(
     )
     psr = probabilistic_sharpe_ratio(mom.sharpe, mom.n_obs, skew=mom.skew, kurtosis=mom.kurtosis)
     mtrl = min_track_record_length(mom.sharpe, skew=mom.skew, kurtosis=mom.kurtosis)
+    se_iid = sharpe_standard_error(mom.sharpe, mom.n_obs, skew=mom.skew, kurtosis=mom.kurtosis)
+    if t >= 10:
+        se_hac = sharpe_hac_standard_error(m[:, sel])
+        dsr_hac = probabilistic_sharpe_ratio(
+            mom.sharpe, mom.n_obs, benchmark=dsr.expected_max_sharpe, standard_error=se_hac
+        )
+    else:
+        se_hac = dsr_hac = math.nan
 
     splits = _feasible_splits(t, n_splits)
     pbo = (
@@ -288,5 +350,8 @@ def audit_overfitting(
         haircut_sharpe=float(hc.haircut_sharpe[sel]),
         haircut_adjusted_p_value=float(hc.adjusted_p_value[sel]),
         haircut_method=haircut_method,
+        sharpe_se_iid=se_iid,
+        sharpe_se_hac=se_hac,
+        dsr_hac=dsr_hac,
         thresholds=thresholds or Thresholds(),
     )

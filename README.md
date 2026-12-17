@@ -545,6 +545,7 @@ Backtest audit: FAIL
     [FAIL] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 83.1% of 12870 CSCV splits and lost money OOS in 2.3%
     [PASS] multiple_testing_haircut: BHY-adjusted p-value 0.0240; haircut SR 1.13 vs 1.74 annualised
     [PASS] min_track_record_length: 1008 observations vs minimum track record of 230
+    [PASS] serial_dependence: HAC standard error is 1.00x the i.i.d. one used by PSR, DSR and MinTRL
   Execution timing [PASS]
     [PASS] signal_delay: annualised Sharpe 1.75 at the standard timing, 1.22 with one extra bar of delay
   Universe survivorship [PASS]
