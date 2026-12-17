@@ -6,6 +6,9 @@ estimated here with the quadratic-spectral kernel and the AR(1) plug-in
 bandwidth of Andrews (1991), optionally after AR(1) prewhitening (Andrews &
 Monahan 1992), the estimator Ledoit & Wolf (2008) use for Sharpe ratios.
 
+:func:`sharpe_hac_standard_error` applies it to the Sharpe ratio through the
+delta method.
+
 References
 ----------
 Andrews, D. W. K. (1991). "Heteroskedasticity and Autocorrelation Consistent
@@ -31,6 +34,7 @@ __all__ = [
     "andrews_bandwidth",
     "long_run_variance",
     "quadratic_spectral_kernel",
+    "sharpe_hac_standard_error",
 ]
 
 # Andrews (1991), eq. (6.2): S_T = 1.3221 (alpha(2) T)^(1/5) for the QS kernel.
@@ -142,3 +146,56 @@ def long_run_variance(
     # as for the series itself.
     resid_lrv = _kernel_long_run_variance(resid, bw) * resid.size / x.size
     return resid_lrv / (1.0 - a) ** 2
+
+
+def _sharpe_influence(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Delta-method influence series of the Sharpe ratio along the last axis.
+
+    With ``m1 = mean(x)``, ``m2 = mean(x^2)`` and ``v = m2 - m1^2``, the Sharpe
+    ratio is ``f(m1, m2) = m1 / sqrt(v)`` and
+
+    ``z_t = m2 / v^(3/2) (x_t - m1) - m1 / (2 v^(3/2)) (x_t^2 - m2)``,
+
+    so that ``Var[SR] ~ LRV(z) / T`` (Ledoit & Wolf 2008, section 3.1).
+    """
+    m1 = x.mean(axis=-1, keepdims=True)
+    d = x - m1
+    # Centered, so that a mean far from zero does not cancel the variance away.
+    v = (d * d).mean(axis=-1, keepdims=True)
+    m2 = v + m1 * m1
+    if not np.all(v > 0.0):
+        raise ValueError("zero variance: the Sharpe ratio is undefined")
+    scale = v**-1.5
+    result: NDArray[np.float64] = scale * (m2 * d - 0.5 * m1 * (x * x - m2))
+    return result
+
+
+def sharpe_hac_standard_error(
+    returns: ArrayLike, risk_free: float = 0.0, *, prewhiten: bool = True
+) -> float:
+    """HAC standard error of the per-period Sharpe ratio (Ledoit & Wolf 2008).
+
+    The delta-method variance ``grad' Psi grad / T`` of the Sharpe ratio as a
+    function of the first two moments, with ``Psi`` the long-run covariance of
+    ``(x_t, x_t^2)``. It is computed as the :func:`long_run_variance` of the
+    scalar influence series ``z_t = grad' (x_t - m1, x_t^2 - m2)``, which is the
+    same quantity for any fixed bandwidth and lets the bandwidth be chosen for
+    the Sharpe ratio itself (docs/design.md, section 2).
+
+    For i.i.d. normal returns it converges to Lo's ``sqrt((1 + SR^2 / 2) / T)``;
+    autocorrelation and volatility clustering enter through ``Psi``.
+
+    Parameters
+    ----------
+    returns:
+        1-D periodic returns, at least 10, without NaN.
+    risk_free:
+        Per-period risk-free rate subtracted from every observation.
+    prewhiten:
+        AR(1) prewhitening of the influence series, as in Ledoit & Wolf.
+    """
+    excess = as_returns(returns, min_obs=10) - risk_free
+    if np.ptp(excess) == 0.0:
+        raise ValueError("returns have zero variance: the Sharpe ratio is undefined")
+    z = _sharpe_influence(excess)
+    return math.sqrt(long_run_variance(z, prewhiten=prewhiten) / excess.size)

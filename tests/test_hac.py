@@ -4,10 +4,14 @@ import numpy as np
 import pytest
 
 from backtest_audit.hac import (
+    _sharpe_influence,
     andrews_bandwidth,
     long_run_variance,
     quadratic_spectral_kernel,
+    sharpe_hac_standard_error,
 )
+from backtest_audit.sharpe import sharpe_standard_error
+from backtest_audit.stats import sharpe_ratio
 
 
 def _ar1(phi: float, n: int, seed: int) -> np.ndarray:
@@ -103,3 +107,66 @@ def test_long_run_variance_rejects_bad_input():
         long_run_variance(_ar1(0.0, 50, seed=0), bandwidth=-1.0)
     with pytest.raises(ValueError, match="NaN"):
         long_run_variance([0.1, np.nan, 0.2, 0.3])
+
+
+# ---------------------------------------------------------------- Sharpe ratio
+
+
+def test_influence_is_the_derivative_towards_each_observation():
+    # Moving weight eps from the sample to observation t changes the moments to
+    # (1 - eps) m + eps (x_t, x_t^2); the Sharpe ratio changes by eps * z_t.
+    x = 0.3 + _ar1(0.2, 200, seed=2)
+    z = _sharpe_influence(x)
+    m1, m2 = x.mean(), (x * x).mean()
+    eps = 1e-7
+    for t in (0, 57, 199):
+        a = (1 - eps) * m1 + eps * x[t]
+        b = (1 - eps) * m2 + eps * x[t] ** 2
+        numeric = (a / math.sqrt(b - a * a) - m1 / math.sqrt(m2 - m1 * m1)) / eps
+        assert numeric == pytest.approx(z[t], rel=1e-5)
+    assert z.mean() == pytest.approx(0.0, abs=1e-12)
+
+
+def test_influence_survives_a_large_mean():
+    x = _ar1(0.0, 500, seed=6)
+    shifted = _sharpe_influence(1e4 + x)
+    assert np.all(np.isfinite(shifted))
+    with pytest.raises(ValueError, match="zero variance"):
+        _sharpe_influence(np.full(10, 1e4))
+
+
+def test_iid_returns_match_lo():
+    ratios = []
+    for seed in range(10):
+        x = 0.1 + np.random.default_rng(seed).standard_normal(5000)
+        lo = sharpe_standard_error(sharpe_ratio(x), x.size)
+        ratios.append(sharpe_hac_standard_error(x) / lo)
+    assert np.median(ratios) == pytest.approx(1.0, abs=0.05)
+
+
+@pytest.mark.parametrize("phi", [0.3, 0.6])
+def test_autocorrelation_raises_the_standard_error(phi):
+    # Small Sharpe ratio: the ratio to the i.i.d. error tends to sqrt((1 + phi) / (1 - phi)).
+    ratios = []
+    for seed in range(10):
+        x = _ar1(phi, 4000, seed)
+        lo = sharpe_standard_error(sharpe_ratio(x), x.size)
+        ratios.append(sharpe_hac_standard_error(x) / lo)
+    assert np.median(ratios) == pytest.approx(math.sqrt((1 + phi) / (1 - phi)), rel=0.1)
+
+
+def test_risk_free_rate_is_subtracted():
+    x = 0.01 + 0.02 * _ar1(0.2, 500, seed=4)
+    assert sharpe_hac_standard_error(x, risk_free=0.01) == pytest.approx(
+        sharpe_hac_standard_error(x - 0.01)
+    )
+
+
+def test_standard_error_does_not_depend_on_the_return_units():
+    x = 0.05 + _ar1(0.4, 1000, seed=5)
+    assert sharpe_hac_standard_error(0.01 * x) == pytest.approx(sharpe_hac_standard_error(x))
+
+
+def test_constant_returns_are_an_error():
+    with pytest.raises(ValueError, match="zero variance"):
+        sharpe_hac_standard_error(np.full(50, 0.01))
