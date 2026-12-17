@@ -75,6 +75,7 @@ def test_markdown_states_assumptions(full_report):
     md = full_report.to_markdown()
     assert "assumed one-way cost 5 bps" in md
     assert "deployed capital 10,000,000" in md
+    assert "HAC Sharpe-ratio standard errors" not in md
 
 
 class _Collector(HTMLParser):
