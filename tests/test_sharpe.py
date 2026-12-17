@@ -189,6 +189,15 @@ def test_dsr_definition():
     assert res.passed(0.5) is (res.dsr >= 0.5)
 
 
+def test_dsr_with_external_standard_error():
+    kwargs = {"n_trials": 100, "sharpe_variance": 0.0004}
+    res = deflated_sharpe_ratio(0.09, 1_250, standard_error=0.05, **kwargs)
+    sr0 = expected_max_sharpe(100, 0.0004)
+    assert res.expected_max_sharpe == pytest.approx(sr0)
+    assert res.dsr == pytest.approx(norm.cdf((0.09 - sr0) / 0.05))
+    assert res.dsr < deflated_sharpe_ratio(0.09, 1_250, **kwargs).dsr
+
+
 def test_best_of_many_noise_strategies_is_deflated():
     # 200 zero-edge strategies over 4 years of daily data: the best one looks
     # significant on its own (PSR > 0.95) but the DSR exposes the selection.
