@@ -100,6 +100,14 @@ def test_prewhitening_coefficient_is_capped():
     assert math.isfinite(long_run_variance(x))
 
 
+def test_series_explained_by_the_prewhitening_has_zero_long_run_variance():
+    x = np.zeros(20)
+    x[0] = 1.0
+    assert long_run_variance(x) == 0.0
+    # Without prewhitening the fitted AR(1) coefficient is 0, so is the bandwidth.
+    assert long_run_variance(x, prewhiten=False) == pytest.approx(x.var())
+
+
 def test_long_run_variance_rejects_bad_input():
     with pytest.raises(ValueError, match="constant"):
         long_run_variance(np.ones(20))

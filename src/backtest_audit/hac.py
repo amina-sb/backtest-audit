@@ -141,6 +141,9 @@ def long_run_variance(
     a = _ar1_coefficient(x)
     a = min(max(a, -_MAX_PREWHITEN), _MAX_PREWHITEN)
     resid = (x[1:] - x[1:].mean()) - a * (x[:-1] - x[:-1].mean())
+    if np.ptp(resid) == 0.0:
+        # The AR(1) explains the series exactly: every kernel estimate is 0.
+        return 0.0
     bw = andrews_bandwidth(resid) if bandwidth is None else bandwidth
     # The kernel divides by the T - 1 residuals; rescale to a divisor of T,
     # as for the series itself.
