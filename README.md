@@ -189,7 +189,7 @@ tests it carries no evidence of skill; the real strategy keeps most of its Sharp
 ### Serial dependence
 
 PSR, MinTRL and DSR assume i.i.d. returns. When positions overlap, returns are
-autocorrelated and those numbers are overconfident. A stationary bootstrap with a
+autocorrelated and those numbers are overconfident. A block bootstrap with a
 data-driven block length measures by how much:
 
 ```python
@@ -207,17 +207,29 @@ psr = probabilistic_sharpe_ratio(ci.sharpe, len(daily))
 print(f"SR={ci.sharpe:.3f}, PSR assuming i.i.d. returns={psr:.3f}")
 print(f"bootstrap 95% CI=[{ci.lower:.3f}, {ci.upper:.3f}], block length {ci.block_length:.1f}")
 print(f"bootstrap SE / i.i.d. SE = {ci.standard_error_ratio:.2f}")
+
+st = sharpe_confidence_interval(daily, method="studentized", seed=0)
+print(f"studentized 95% CI=[{st.lower:.3f}, {st.upper:.3f}], block length {st.block_length:.0f}")
+print(f"HAC SE / i.i.d. SE = {st.standard_error_ratio:.2f}")
 ```
 
 ```text
 SR=0.060, PSR assuming i.i.d. returns=0.983
 bootstrap 95% CI=[-0.043, 0.163], block length 19.4
 bootstrap SE / i.i.d. SE = 1.87
+studentized 95% CI=[-0.050, 0.170], block length 21
+HAC SE / i.i.d. SE = 2.01
 ```
 
 Averaging five overlapping trades multiplies the variance of the mean by about 5,
 so the true standard error is about 2.2 times the i.i.d. one. The i.i.d. PSR
-calls this strategy skilled; the bootstrap interval includes zero.
+calls this strategy skilled; both bootstrap intervals include zero.
+
+The default percentile interval is simple and fast. The studentized interval
+(Ledoit & Wolf 2008) resamples the t-statistic instead, using a HAC standard error
+(`sharpe_hac_standard_error`); it is symmetric around the Sharpe ratio and keeps
+closer to its nominal coverage on short or persistent series: 93% against 86.5%
+for the percentile interval on 120 bars of AR(1) returns with coefficient 0.5.
 
 ### Look-ahead detection
 
@@ -597,8 +609,10 @@ this exact command and checks that the output above is current.
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume)` | Commission + half-spread + square-root impact; `.cost()` and `.participation()` per bar |
 | `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)` |
 | `audit_backtest(trials=..., positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
-| `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, seed=None)` | Stationary-bootstrap interval and standard error of the Sharpe ratio, vs the i.i.d. standard error |
-| `optimal_block_length(returns)` / `stationary_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |
+| `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error |
+| `sharpe_hac_standard_error(returns, prewhiten=False)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio |
+| `optimal_block_length(returns, kind="stationary")` / `stationary_bootstrap_indices(T, b, n_boot)` / `circular_block_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |
+| `long_run_variance(series, prewhiten=False, bandwidth=None)` | Building block: kernel long-run variance with Andrews' bandwidth |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY) |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 
@@ -617,6 +631,10 @@ in [docs/design.md](docs/design.md).
 - Bailey, D. H., Borwein, J., Lopez de Prado, M. and Zhu, Q. J. (2017). The
   Probability of Backtest Overfitting. *Journal of Computational Finance* 20(4).
 - Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio Management* 42(1).
+- Ledoit, O. and Wolf, M. (2008). Robust Performance Hypothesis Testing with the Sharpe
+  Ratio. *Journal of Empirical Finance* 15(5).
+- Andrews, D. W. K. (1991). Heteroskedasticity and Autocorrelation Consistent
+  Covariance Matrix Estimation. *Econometrica* 59(3).
 - Politis, D. N. and Romano, J. P. (1994). The Stationary Bootstrap. *Journal of the
   American Statistical Association* 89(428).
 - Politis, D. N. and White, H. (2004). Automatic Block-Length Selection for the
