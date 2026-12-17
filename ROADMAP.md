@@ -7,8 +7,8 @@ Status legend: `[x]` done, `[ ]` planned.
 
 **Released:** 0.1.0 completes the MVP (stages A-D).
 
-**Next up:** serial dependence: a studentized interval and using the bootstrap
-standard error in the graded audits. Stage E is complete.
+**Next up:** serial dependence: use the HAC / bootstrap standard error in the
+graded audits. Stage E is complete.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -87,7 +87,11 @@ Given the returns of every strategy variant that was tried:
       (`optimal_block_length`, `stationary_bootstrap_indices`)
 - [x] Percentile confidence interval and bootstrap standard error of the Sharpe ratio,
       next to the i.i.d. standard error (`sharpe_confidence_interval`)
-- [ ] Studentized interval (Ledoit & Wolf 2008) for better small-sample coverage
+- [x] HAC standard error of the Sharpe ratio: quadratic-spectral kernel with Andrews'
+      bandwidth on the delta-method influence series; prewhitening opt-in after it
+      overstated the error of overlapping returns by 30-45% (`sharpe_hac_standard_error`)
+- [x] Studentized circular-block interval (Ledoit & Wolf 2008) for better small-sample
+      coverage (`method="studentized"`); coverage tables in docs/design.md, section 2
 - [ ] Report the standard-error ratio in `audit_overfitting` / the report card and warn
       when PSR and MinTRL rely on an i.i.d. error that is too small
 
@@ -106,3 +110,10 @@ Given the returns of every strategy variant that was tried:
 - Detect halves that are constant at a non-zero value (see docs/design.md,
   section 11), e.g. from per-block min/max passed alongside the sums
 - Inline SVG charts in the HTML report (Sharpe ratio vs cost and vs capital)
+- Bandwidth that sees slowly decaying autocorrelation in squared returns (e.g.
+  Newey-West 1994 nonparametric selection on the influence series): the AR(1)
+  plug-in misses GARCH persistence at large per-period Sharpe ratios by about a
+  third (docs/design.md, section 2)
+- Calibrated block length for the studentized interval (Ledoit & Wolf's
+  double bootstrap), at least as an option for short series
+- `--interval percentile|studentized` in the CLI and the report card
