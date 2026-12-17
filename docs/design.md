@@ -873,10 +873,21 @@ Choices:
   below raw ones, so this holds mathematically; the code also clips float
   round-off so the property is exact.
 
-Limitations: the t-statistic uses the normal approximation `SR * sqrt(T)` and
-ignores autocorrelation and non-normality. Harvey & Liu also discuss an
-autocorrelation correction; adding it (and optionally the non-normal standard
-error from section 2) is a candidate improvement.
+**Other standard errors.** `t = SR * sqrt(T)` is `SR / se` with `se = 1/sqrt(T)`,
+the standard error of a zero Sharpe ratio under i.i.d. normal returns.
+`standard_errors=` replaces it, per strategy, both in the t-statistic and when
+the adjusted p-value is mapped back (`HSR = t_adj * se`), so the haircut Sharpe
+ratio stays on the scale of the strategy's own uncertainty. Harvey & Liu
+correct for autocorrelation by deflating the annualised Sharpe ratio with
+Lo's (2002) factor; passing a HAC standard error does the same job and also
+covers dependence in squared returns. `audit_overfitting(standard_error="hac")`
+passes each configuration's HAC error, evaluated at its estimated Sharpe ratio
+rather than at zero. For i.i.d. returns the two differ by the factor
+`sqrt(1 - g3 SR + (g4 - 1)/4 SR^2)` of section 2: 0.25% for normal returns
+at a per-period Sharpe ratio of 0.1, 5% with skew -1 and kurtosis 6.
+
+Limitations: with the default error the test ignores autocorrelation and
+non-normality.
 
 ## 5. One-call audit (`overfitting.py`)
 
@@ -952,11 +963,22 @@ Decisions:
   whether the conclusion changes; in the test with 5-period overlapping
   returns the DSR passes at 0.97 with the i.i.d. error and is 0.79 with the
   HAC one.
-- *The i.i.d. checks are unchanged.* Grading DSR and MinTRL with the HAC
-  error directly was considered and deferred: the HAC estimate is noisy at
-  a few hundred observations (the p99 column above), biased downward for
-  persistent series, and would change the meaning of the published DSR. An
-  opt-in switch is listed in the roadmap.
+- *HAC grading is opt-in.* `standard_error="hac"` grades PSR, DSR, MinTRL
+  and the haircut with the HAC error (and the serial-dependence check then
+  passes, since the grades already account for the dependence). It is not
+  the default: the HAC estimate is noisy at a few hundred observations (the
+  p99 column above), biased downward for persistent series, and changes the
+  meaning of the published DSR. On i.i.d. returns both modes give the same
+  grades in the tests.
+- *Fields in both modes.* `psr`, `dsr`, `min_track_record_length` and the
+  haircut hold whatever was graded; `dsr_hac` and
+  `min_track_record_length_hac` always hold the HAC numbers, and
+  `sharpe_se_iid` / `sharpe_se_hac` both errors, so a report can show the
+  comparison either way.
+- *Cost.* The haircut needs one HAC error per configuration: an FFT of
+  length `2T` each, 0.18 s for 1,000 configurations of 2,000 observations
+  (the CSCV in the same audit takes 0.08 s with the compiled kernel). A
+  plain loop is enough for an opt-in mode.
 - *Lo's (2002) q-lag adjustment* of the annualised Sharpe ratio was
   considered as the estimate of `r`; it needs a choice of `q` and sees only
   autocorrelation of the returns, while the HAC error of the Sharpe ratio's
@@ -1364,8 +1386,8 @@ inventing delisting returns.
 - The closed-form inference (PSR, MinTRL, DSR, haircuts) assumes i.i.d.
   returns. Autocorrelated returns (e.g. from overlapping holding periods)
   understate the Sharpe-ratio standard error. `audit_overfitting` measures by
-  how much and warns (section 5, "Serial-dependence check"), but the DSR,
-  MinTRL and haircut grades still use the i.i.d. error.
+  how much and warns (section 5, "Serial-dependence check"); the DSR, MinTRL
+  and haircut grades use the HAC error only with `standard_error="hac"`.
 - No standard error here sees slowly decaying autocorrelation in squared
   returns (GARCH) at large per-period Sharpe ratios (section 2, "Studentized
   interval", limitations).
