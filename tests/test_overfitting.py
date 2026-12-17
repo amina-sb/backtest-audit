@@ -4,9 +4,14 @@ import math
 import numpy as np
 import pytest
 
-from backtest_audit import audit_overfitting
+from backtest_audit import audit_overfitting, sharpe_hac_standard_error
 from backtest_audit.overfitting import Thresholds
-from backtest_audit.sharpe import deflated_sharpe_ratio_from_trials
+from backtest_audit.sharpe import (
+    deflated_sharpe_ratio_from_trials,
+    min_track_record_length,
+    probabilistic_sharpe_ratio,
+)
+from backtest_audit.stats import return_moments
 
 
 @pytest.fixture(scope="module")
@@ -100,7 +105,82 @@ def test_summary_and_json_serialisation(edge_trials):
     payload = json.loads(json.dumps(audit.to_dict()))
     assert payload["grade"] == "pass"
     assert payload["selected"] == 3
-    assert len(payload["checks"]) == 4
+    assert len(payload["checks"]) == 5
+    assert payload["se_ratio"] == pytest.approx(audit.se_ratio)
+    assert payload["dsr_hac"] == pytest.approx(audit.dsr_hac)
+
+
+def _overlapping_trials(rng, t, n, window, edge):
+    """Trials whose returns are rolling sums of i.i.d. noise (overlapping holding periods)."""
+    noise = rng.normal(0.0, 0.01, size=(t + window - 1, n))
+    m = np.lib.stride_tricks.sliding_window_view(noise, window, axis=0).sum(axis=-1)
+    m[:, 0] += edge
+    return m
+
+
+def test_serial_dependence_passes_for_independent_returns(edge_trials):
+    audit = audit_overfitting(edge_trials)
+    check = next(c for c in audit.checks() if c.name == "serial_dependence")
+    assert check.grade == "pass"
+    assert 0.9 < audit.se_ratio < 1.1
+    assert check.value == audit.se_ratio
+
+
+def test_serial_dependence_warns_for_overlapping_returns():
+    rng = np.random.default_rng(5)
+    m = _overlapping_trials(rng, 1_500, 20, window=5, edge=0.004)
+    audit = audit_overfitting(m)
+    assert audit.selected == 0
+    check = next(c for c in audit.checks() if c.name == "serial_dependence")
+    assert check.grade == "warn"
+    # Five overlapping periods: the long-run variance is about 5x the variance.
+    assert 1.8 < audit.se_ratio < 2.6
+    assert audit.dsr_hac < audit.dsr.dsr
+    assert audit.min_track_record_length_hac > 3 * audit.min_track_record_length
+    assert f"DSR = {audit.dsr_hac:.3f}" in check.detail
+    assert f"MinTRL = {math.ceil(audit.min_track_record_length_hac)}" in check.detail
+    # The i.i.d. error lets the DSR pass; the HAC error would not.
+    dsr_check = next(c for c in audit.checks() if c.name == "deflated_sharpe_ratio")
+    assert dsr_check.grade == "pass"
+    assert audit.dsr_hac < audit.thresholds.dsr_pass
+
+
+def test_serial_dependence_numbers_match_building_blocks():
+    rng = np.random.default_rng(6)
+    m = _overlapping_trials(rng, 800, 10, window=3, edge=0.002)
+    audit = audit_overfitting(m, selected=0)
+    x = m[:, 0]
+    mom = return_moments(x)
+    assert audit.sharpe_se_hac == pytest.approx(sharpe_hac_standard_error(x), rel=1e-12)
+    assert audit.psr == pytest.approx(
+        probabilistic_sharpe_ratio(mom.sharpe, mom.n_obs, standard_error=audit.sharpe_se_iid)
+    )
+    assert audit.dsr_hac == pytest.approx(
+        probabilistic_sharpe_ratio(
+            mom.sharpe,
+            mom.n_obs,
+            benchmark=audit.dsr.expected_max_sharpe,
+            standard_error=audit.sharpe_se_hac,
+        )
+    )
+    assert audit.min_track_record_length == pytest.approx(
+        min_track_record_length(mom.sharpe, skew=mom.skew, kurtosis=mom.kurtosis)
+    )
+    # MinTRL - 1 scales with the variance of the Sharpe ratio.
+    assert audit.min_track_record_length_hac - 1 == pytest.approx(
+        audit.se_ratio**2 * (audit.min_track_record_length - 1)
+    )
+
+
+def test_serial_dependence_threshold_and_short_series(edge_trials):
+    audit = audit_overfitting(edge_trials, thresholds=Thresholds(se_ratio_warn=0.5))
+    check = next(c for c in audit.checks() if c.name == "serial_dependence")
+    assert check.grade == "warn"
+    rng = np.random.default_rng(4)
+    short = audit_overfitting(rng.normal(0.001, 0.01, size=(9, 4)))
+    assert math.isnan(short.sharpe_se_hac) and math.isnan(short.se_ratio)
+    assert "serial_dependence" not in {c.name for c in short.checks()}
+    assert len(short.checks()) == 4
 
 
 def test_pandas_input(edge_trials):

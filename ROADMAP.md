@@ -7,8 +7,8 @@ Status legend: `[x]` done, `[ ]` planned.
 
 **Released:** 0.1.0 completes the MVP (stages A-D).
 
-**Next up:** serial dependence: use the HAC / bootstrap standard error in the
-graded audits. Stage E is complete.
+**Next up:** serial dependence: opt-in grading with the HAC standard error.
+Stage E is complete.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -92,8 +92,11 @@ Given the returns of every strategy variant that was tried:
       overstated the error of overlapping returns by 30-45% (`sharpe_hac_standard_error`)
 - [x] Studentized circular-block interval (Ledoit & Wolf 2008) for better small-sample
       coverage (`method="studentized"`); coverage tables in docs/design.md, section 2
-- [ ] Report the standard-error ratio in `audit_overfitting` / the report card and warn
-      when PSR and MinTRL rely on an i.i.d. error that is too small
+- [x] Report the standard-error ratio in `audit_overfitting` / the report card and warn
+      when PSR and MinTRL rely on an i.i.d. error that is too small (`serial_dependence`
+      check, DSR and MinTRL recomputed with the HAC error; docs/design.md, section 5)
+- [ ] Opt-in HAC grading: `audit_overfitting(..., standard_error="hac")` grades PSR,
+      DSR, MinTRL and the haircut with the HAC error instead of the i.i.d. one
 
 ## Ideas (post-MVP)
 

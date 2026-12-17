@@ -44,6 +44,15 @@ All notable changes to this project are documented here. The format follows
   bandwidth, optional Andrews & Monahan 1992 prewhitening) and
   `sharpe_hac_standard_error`, the delta-method HAC standard error of the Sharpe ratio.
 - `circular_block_bootstrap_indices` and `optimal_block_length(..., kind="circular")`.
+- `audit_overfitting` compares the i.i.d. Sharpe standard error behind PSR, DSR and
+  MinTRL with the HAC one (`OverfittingAudit.sharpe_se_iid`, `sharpe_se_hac`,
+  `se_ratio`), reports `dsr_hac` and `min_track_record_length_hac`, and adds a
+  `serial_dependence` check that warns when the ratio exceeds
+  `Thresholds.se_ratio_warn` (1.2). The report card shows the HAC numbers.
+- `probabilistic_sharpe_ratio(..., standard_error=)` uses a given standard error
+  instead of the i.i.d. formula.
+- `benchmarks/se_ratio.py`: distribution of the standard-error ratio for i.i.d. and
+  autocorrelated returns (docs/design.md, section 5).
 
 ### Fixed
 

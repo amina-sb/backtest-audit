@@ -46,6 +46,14 @@ def test_markdown_shows_the_oos_loss_probability(full_report):
     assert f"| OOS loss probability of the IS winner | {loss:.1%} |" in full_report.to_markdown()
 
 
+def test_markdown_shows_the_hac_numbers(full_report):
+    a = full_report.overfitting
+    md = full_report.to_markdown()
+    assert f"| {a.sharpe_se_iid:.4f} / {a.sharpe_se_hac:.4f} |" in md
+    assert f"| DSR with the HAC error | {a.dsr_hac:.3f} |" in md
+    assert "HAC / i.i.d. standard error warn > 1.2" in md
+
+
 def test_markdown_tables_are_well_formed(full_report):
     md = full_report.to_markdown()
     blocks = re.findall(r"(?:^\|.*\|\n)+", md + "\n", flags=re.M)
