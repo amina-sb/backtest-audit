@@ -108,6 +108,18 @@ def test_series_explained_by_the_prewhitening_has_zero_long_run_variance():
     assert long_run_variance(x, prewhiten=False) == pytest.approx(x.var())
 
 
+def test_bandwidth_is_finite_when_the_ar1_estimate_exceeds_one():
+    # A 20-bar moving average of 60 bars: the OLS slope with separate means for
+    # lag and lead comes out above 1, where Andrews' formula is undefined.
+    e = np.random.default_rng(134).standard_normal(79)
+    x = np.convolve(e, np.ones(20) / 20, mode="valid")
+    lag, lead = x[:-1] - x[:-1].mean(), x[1:] - x[1:].mean()
+    assert lag @ lead / (lag @ lag) > 1.0
+    alpha = 4 * 0.97**2 / 0.03**4
+    assert andrews_bandwidth(x) == pytest.approx(1.3221 * (alpha * x.size) ** 0.2)
+    assert math.isfinite(long_run_variance(x, prewhiten=False))
+
+
 def test_long_run_variance_rejects_bad_input():
     with pytest.raises(ValueError, match="constant"):
         long_run_variance(np.ones(20))

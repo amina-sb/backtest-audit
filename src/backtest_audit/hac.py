@@ -40,8 +40,9 @@ __all__ = [
 # Andrews (1991), eq. (6.2): S_T = 1.3221 (alpha(2) T)^(1/5) for the QS kernel.
 _QS_CONSTANT = 1.3221
 # Andrews & Monahan (1992): prewhitening coefficients are capped at 0.97 in
-# absolute value, so that recoloring cannot divide by (almost) zero.
-_MAX_PREWHITEN = 0.97
+# absolute value, so that recoloring cannot divide by (almost) zero. The same
+# cap keeps the plug-in bandwidth finite.
+_MAX_AR1 = 0.97
 
 
 def quadratic_spectral_kernel(x: ArrayLike) -> NDArray[np.float64]:
@@ -78,12 +79,13 @@ def andrews_bandwidth(series: ArrayLike) -> float:
     Fits ``x_t = c + rho x_{t-1} + e_t`` and returns
     ``1.3221 (alpha T)^(1/5)`` with ``alpha = 4 rho^2 / (1 - rho)^4``, the
     bandwidth that minimises the asymptotic MSE of the long-run variance if the
-    series were AR(1).
+    series were AR(1). ``rho`` is capped at 0.97 in absolute value, like the
+    prewhitening coefficient: the OLS estimate can exceed 1 on short, highly
+    persistent series, where the formula has no value.
     """
     x = as_returns(series, min_obs=3, name="series")
     rho = _ar1_coefficient(x)
-    if not abs(rho) < 1.0:
-        raise ValueError(f"the AR(1) coefficient is {rho:.4g}; the bandwidth is undefined")
+    rho = min(max(rho, -_MAX_AR1), _MAX_AR1)
     alpha = 4.0 * rho**2 / (1.0 - rho) ** 4
     return _QS_CONSTANT * (alpha * x.size) ** 0.2
 
@@ -139,7 +141,7 @@ def long_run_variance(
         return _kernel_long_run_variance(x, bw)
 
     a = _ar1_coefficient(x)
-    a = min(max(a, -_MAX_PREWHITEN), _MAX_PREWHITEN)
+    a = min(max(a, -_MAX_AR1), _MAX_AR1)
     resid = (x[1:] - x[1:].mean()) - a * (x[:-1] - x[:-1].mean())
     if np.ptp(resid) == 0.0:
         # The AR(1) explains the series exactly: every kernel estimate is 0.
