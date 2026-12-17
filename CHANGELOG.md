@@ -36,6 +36,14 @@ All notable changes to this project are documented here. The format follows
   `sharpe_confidence_interval`, a stationary-bootstrap percentile interval and
   standard error for the Sharpe ratio, reported against the i.i.d. standard error
   (`SharpeInterval.standard_error_ratio`).
+- `sharpe_confidence_interval(..., method="studentized")`: the Ledoit & Wolf (2008)
+  studentized circular-block-bootstrap interval, closer to nominal coverage than the
+  percentile interval on short or persistent series (93% against 86.5% at 95% on
+  120 bars of AR(1) returns with coefficient 0.5). `SharpeInterval.method`.
+- `backtest_audit.hac`: `long_run_variance` (quadratic-spectral kernel, Andrews 1991
+  bandwidth, optional Andrews & Monahan 1992 prewhitening) and
+  `sharpe_hac_standard_error`, the delta-method HAC standard error of the Sharpe ratio.
+- `circular_block_bootstrap_indices` and `optimal_block_length(..., kind="circular")`.
 
 ### Fixed
 

@@ -6,8 +6,10 @@ The package is organised by audit stage:
   every other module (Sharpe ratio, higher moments, annualisation).
 * :mod:`backtest_audit.sharpe` - inference on Sharpe ratios: probabilistic and
   deflated Sharpe ratio, minimum track record length.
-* :mod:`backtest_audit.bootstrap` - stationary bootstrap for serially dependent
+* :mod:`backtest_audit.bootstrap` - block bootstrap for serially dependent
   returns: block-length selection and Sharpe-ratio confidence intervals.
+* :mod:`backtest_audit.hac` - HAC (long-run variance) standard errors, including
+  the Sharpe ratio's.
 * :mod:`backtest_audit.pbo` - probability of backtest overfitting (CSCV).
 * :mod:`backtest_audit.haircut` - multiple-testing Sharpe-ratio haircuts.
 * :mod:`backtest_audit.leakage` - look-ahead detection for signal pipelines.
@@ -26,11 +28,13 @@ The package is organised by audit stage:
 
 from backtest_audit.bootstrap import (
     SharpeInterval,
+    circular_block_bootstrap_indices,
     optimal_block_length,
     sharpe_confidence_interval,
     stationary_bootstrap_indices,
 )
 from backtest_audit.costs import CostSensitivity, cost_sensitivity, turnover
+from backtest_audit.hac import long_run_variance, sharpe_hac_standard_error
 from backtest_audit.haircut import (
     HaircutResult,
     adjust_pvalues,
@@ -103,6 +107,7 @@ __all__ = [
     "audit_backtest",
     "audit_overfitting",
     "capacity_curve",
+    "circular_block_bootstrap_indices",
     "cost_sensitivity",
     "deannualize_sharpe",
     "deflated_sharpe_ratio",
@@ -110,12 +115,14 @@ __all__ = [
     "expected_max_sharpe",
     "future_perturbation_test",
     "haircut_sharpe_ratios",
+    "long_run_variance",
     "min_track_record_length",
     "optimal_block_length",
     "probabilistic_sharpe_ratio",
     "probability_of_backtest_overfitting",
     "return_moments",
     "sharpe_confidence_interval",
+    "sharpe_hac_standard_error",
     "sharpe_pvalues",
     "sharpe_ratio",
     "sharpe_standard_error",

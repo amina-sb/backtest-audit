@@ -180,15 +180,13 @@ Alternatives considered:
   shows they reach a smaller asymptotic MSE than the stationary bootstrap at
   their own optimal block length; Politis & Romano (1994) argue random
   lengths make the result less sensitive to the block length. Since the block
-  length here is estimated from the same data, the robustness was preferred.
-- **HAC standard errors** (Newey-West) with the delta method. Cheaper and
+  length here is estimated from the same data, the robustness was preferred
+  for the percentile interval. The studentized interval below needs whole
+  blocks of equal length and uses circular blocks.
+- **HAC standard errors alone** (delta method, normal quantiles). Cheaper and
   deterministic, but they rely on the asymptotic normality of the Sharpe ratio
-  that fails first for short, skewed series, and need a bandwidth too.
-- **Studentized bootstrap** (Ledoit & Wolf 2008), which resamples the
-  t-statistic with a HAC standard error inside each resample. It has better
-  coverage in small samples than the percentile interval and is the planned
-  next step; the percentile interval came first because it is simple to verify
-  and already shows the size of the dependence effect.
+  that fails first for short, skewed series. The studentized interval uses the
+  HAC standard error for scale and the bootstrap for the shape.
 
 Limitations:
 
@@ -196,12 +194,167 @@ Limitations:
   is a smooth function of the first two moments, so the rule is a proxy, as in
   most applied work, not an optimum for the Sharpe ratio itself.
 - Percentile intervals are only first-order accurate; with fewer than a few
-  hundred bars, or heavy skew, expect under-coverage.
+  hundred bars, or heavy skew, expect under-coverage (see the table below).
 - Cost is `O(n_boot * T)`: about 0.03 s for `T = 252`, 0.25 s for `T = 2,520`
   and 1.0 s for `T = 10,080` with 5,000 resamples (one core, NumPy). Resamples
   are processed in chunks of about 2^20 values to bound memory. The bootstrap
   loop is a candidate for the compiled core if it becomes a bottleneck, e.g.
   when bootstrapping every trial of a search.
+
+### Serial dependence: studentized interval (`hac.py`, `bootstrap.py`)
+
+`sharpe_confidence_interval(..., method="studentized")` follows Ledoit & Wolf
+(2008), who bootstrap the studentized statistic `(SR* - SR) / se*` rather than
+`SR*` itself. When the pivot's distribution depends less on unknown parameters
+than the statistic's does, the bootstrap approximates it better; for smooth
+functions of means this is the classical second-order argument, and Gotze &
+Kunsch (1996) extend it to block bootstraps of dependent data, provided `se*`
+is computed the way described below.
+
+**Delta method.** Write `m1 = E[x]`, `m2 = E[x^2]` and
+`SR = f(m1, m2) = m1 / sqrt(m2 - m1^2)`. With `v = m2 - m1^2`,
+
+```
+grad f = ( m2 / v^(3/2),  -m1 / (2 v^(3/2)) )
+Var[SR_hat] ~ grad' Psi grad / T
+```
+
+where `Psi` is the long-run covariance matrix of `y_t = (x_t, x_t^2)`. For
+i.i.d. normal returns (`Cov(x, x^2) = 2 m1 v`, `Var(x^2) = 4 m1^2 v + 2 v^2`)
+this reduces to `(1 + SR^2 / 2) / T`, Lo's (2002) result, which the tests check.
+
+**One series instead of a matrix.** Ledoit & Wolf estimate the 2x2 `Psi` with a
+HAC kernel and form the quadratic form. Because `grad' Psi grad` is the
+long-run variance of the scalar influence series
+
+```
+z_t = grad' (x_t - m1, x_t^2 - m2),
+```
+
+and kernel estimators are linear in the autocovariances, applying the kernel to
+`z_t` gives the same number for any fixed bandwidth. The difference is in the
+automatic bandwidth: on `z_t` it is chosen for the quantity that is needed, and
+it does not depend on the units of the returns (with equal weights on the two
+columns of `y_t`, returns in percent and returns as fractions give different
+bandwidths, because `x^2` scales with the square). `v` is computed from centered
+values, so a mean far from zero cannot cancel it.
+
+**Kernel and bandwidth.** `long_run_variance` uses the quadratic-spectral kernel
+
+```
+k(x) = 3 / z^2 (sin(z) / z - cos(z)),   z = 6 pi x / 5
+LRV  = R(0) + 2 sum_{j=1..T-1} k(j / S_T) R(j)
+```
+
+with `R(j)` the sample autocovariances (divisor `T`, all of them, computed with
+one FFT) and Andrews' (1991) AR(1) plug-in bandwidth
+`S_T = 1.3221 (alpha T)^(1/5)`, `alpha = 4 rho^2 / (1 - rho)^4`. The QS kernel is
+positive definite, so the estimate is never negative, and it is optimal among
+such kernels in Andrews' MSE sense. Near `x = 0` the closed form cancels to
+about `z^2 / 3`; below `|x| = 0.02` the Taylor series
+`1 - z^2/10 + z^4/280 - z^6/15120` is used (relative error under `1e-13`
+against 50-digit arithmetic). The OLS estimate of `rho` can exceed 1 on short,
+persistent series (it did, at 1.003, on 250 bars of a 20-bar moving average),
+where the formula has no value; `rho` is capped at 0.97 in absolute value.
+On the deterministic test series the bandwidth and the estimate agree with the
+`arch` package's `QuadraticSpectral(bandwidth_method="andrews")` to 12
+significant digits, and the prewhitened variant with
+`PreWhitenedRecolored(lags=1, kernel="QuadraticSpectral")`.
+
+**No prewhitening by default.** Ledoit & Wolf prewhiten with a VAR(1)
+(Andrews & Monahan 1992): fit an AR(1), apply the kernel to its residuals and
+recolor by `1 / (1 - a)^2`. It removes most of the kernel's downward bias for
+AR-like series, but overlapping holding periods, the most common source of
+dependence in backtests, are moving averages, and there it backfires: the
+residuals of an AR(1) fitted to a `k`-bar moving average have a negative
+autocorrelation at lag `k`, which the bandwidth chosen from the residuals'
+small first-order autocorrelation is too short to see. Median estimated
+standard error over the simulated one (200 series each; "MA k" is a `k`-bar
+moving average of white noise, Sharpe ratio 0.05):
+
+| Returns | T = 250, plain | T = 250, prewhitened | T = 1,000, plain | T = 1,000, prewhitened |
+| --- | --- | --- | --- | --- |
+| i.i.d. | 1.02 | 1.02 | 1.00 | 1.00 |
+| AR(1), 0.3 | 0.96 | 1.01 | 0.97 | 1.00 |
+| AR(1), 0.5 | 0.92 | 0.99 | 0.97 | 1.01 |
+| AR(1), 0.8 | 0.87 | 0.96 | 0.93 | 0.99 |
+| MA 5 | 0.94 | 1.40 | 0.94 | 1.46 |
+| MA 20 | 0.75 | 1.28 | 0.89 | 1.35 |
+
+A 40% overstatement makes every strategy with overlapping trades look
+unproven, while the plain kernel errs by at most 13% at `T = 1,000`. Plain is
+the default; `prewhiten=True` is available for returns known to be AR-like.
+
+**Bootstrap world.** Resamples are `ceil(T / b)` circular blocks of length `b`
+(Politis & Romano 1992), so their length `L` is a whole number of blocks. In
+each, `SR*` is the Sharpe ratio (sample standard deviation, as everywhere) and
+`se*` the block-sum estimate of Gotze & Kunsch (1996),
+
+```
+zeta_j = b^(-1/2) * sum_{t in block j} z*_t,     se* = sqrt( mean_j(zeta_j^2) / L ),
+```
+
+with `z*` the influence series of the resample, centered at the resample's own
+moments. This is the long-run variance that the circular block bootstrap
+actually reproduces; a kernel estimate inside each resample would studentize
+with a different variance than the bootstrap distribution has, and lose the
+second-order property. Using `L >= T` instead of truncating to `T` is harmless
+for a studentized statistic, whose distribution does not depend on the length
+to first order.
+
+**Interval.** `SR -/+ q se`, with `q` the `confidence` quantile of `|t*|` and
+`se` the HAC standard error of the observed series. Symmetric bootstrap-t
+intervals have a smaller coverage error than equal-tailed ones for smooth
+statistics (Hall 1988), and Ledoit & Wolf use the symmetric form; the cost is
+that the interval cannot be skewed when the sampling distribution is.
+
+**Block length.** Politis & White (2004) give the circular block bootstrap its
+own optimum, `D = (4/3) g(0)^2` instead of `2 g(0)^2`, so its length is
+`(3/2)^(1/3)`, about 1.145, times the stationary one
+(`optimal_block_length(..., kind="circular")`, checked against `arch`). It is
+computed on the influence series `z_t` rather than on the returns, since `z_t`
+is what the Sharpe ratio's variance depends on; for a small Sharpe ratio the
+two are proportional. Ledoit & Wolf choose `b` by a calibration double
+bootstrap, which costs a few hundred times more; the plug-in rule is the
+documented shortcut.
+
+**Coverage.** 95% intervals, 300 series per row, 299 resamples, true Sharpe
+ratio 0.1:
+
+| Returns | T | percentile | studentized, plain | studentized, prewhitened |
+| --- | --- | --- | --- | --- |
+| i.i.d. | 250 | 95.0% | 94.7% | 94.0% |
+| AR(1), 0.5 | 250 | 89.7% | 94.0% | 95.0% |
+| AR(1), 0.8 | 250 | 83.7% | 88.3% | 90.7% |
+| MA 5 | 250 | 89.0% | 92.7% | 98.7% |
+| MA 20 | 250 | 81.0% | 89.3% | 97.3% |
+| i.i.d. | 1,000 | 93.7% | 96.0% | 96.0% |
+| AR(1), 0.5 | 1,000 | 92.0% | 93.7% | 94.3% |
+| AR(1), 0.8 | 1,000 | 92.7% | 95.0% | 96.0% |
+| MA 5 | 1,000 | 88.7% | 94.0% | 99.3% |
+| MA 20 | 1,000 | 89.0% | 90.7% | 98.7% |
+
+The studentized interval is closer to 95% than the percentile interval in every
+dependent case. On 120 bars of AR(1) with coefficient 0.5 (the setting of the
+test in `tests/test_bootstrap.py`) it covered 93% against 86.5%.
+
+**Cost.** One FFT for the HAC error (under 1 ms at `T = 10,080`); the resampling
+costs about as much as the percentile method: 0.03 s, 0.31 s and 0.96 s for
+`T = 252`, 2,520 and 10,080 with 5,000 resamples.
+
+Limitations:
+
+- Persistent volatility at a large per-period Sharpe ratio. The variance term
+  of `z_t` carries weight of order `SR^2`, and GARCH makes the squared returns
+  weakly but slowly autocorrelated. On GARCH(1,1) returns (`alpha = 0.1`,
+  `beta = 0.85`, `T = 5,000`) with a per-period Sharpe ratio of 0.5, the
+  simulated standard error was 0.0222; the HAC estimate (0.0155), Lo's and
+  Mertens' formulas and the stationary bootstrap (all about 0.015) missed it by
+  a third. The AR(1) plug-in sees only the small first-order autocorrelation
+  of `z_t`. At daily Sharpe ratios (0.05-0.1) the variance term is negligible.
+- The block length is a plug-in rule, not the calibrated choice of Ledoit &
+  Wolf, and it inherits the rule's bias for very persistent series (AR(1) 0.8
+  at `T = 250`: 88% coverage).
 
 ## 3. Probability of backtest overfitting (`pbo.py`)
 
@@ -1141,8 +1294,11 @@ inventing delisting returns.
 - The closed-form inference (PSR, MinTRL, DSR, haircuts) assumes i.i.d.
   returns. Autocorrelated returns (e.g. from overlapping holding periods)
   understate the Sharpe-ratio standard error; `sharpe_confidence_interval`
-  measures by how much (section 2, "Serial dependence"), but the graded audits
-  do not use it yet.
+  and `sharpe_hac_standard_error` measure by how much (section 2, "Serial
+  dependence"), but the graded audits do not use them yet.
+- No standard error here sees slowly decaying autocorrelation in squared
+  returns (GARCH) at large per-period Sharpe ratios (section 2, "Studentized
+  interval", limitations).
 - DSR and the haircut need an honest count of trials; the library cannot know
   how many were run.
 - The CLI reads a first column of numeric bar numbers with a header as data,
@@ -1166,6 +1322,11 @@ inventing delisting returns.
   Transactions. *Journal of Risk* 3(2).
 - Almgren, R., Thum, C., Hauptmann, E. and Li, H. (2005). Direct Estimation of
   Equity Market Impact. *Risk* 18(7).
+- Andrews, D. W. K. (1991). Heteroskedasticity and Autocorrelation Consistent
+  Covariance Matrix Estimation. *Econometrica* 59(3).
+- Andrews, D. W. K. and Monahan, J. C. (1992). An Improved Heteroskedasticity
+  and Autocorrelation Consistent Covariance Matrix Estimator. *Econometrica*
+  60(4).
 - Bailey, D. H. and Lopez de Prado, M. (2012). The Sharpe Ratio Efficient
   Frontier. *Journal of Risk* 15(2).
 - Bailey, D. H. and Lopez de Prado, M. (2014). The Deflated Sharpe Ratio:
@@ -1178,6 +1339,10 @@ inventing delisting returns.
 - Bouchaud, J.-P., Bonart, J., Donier, J. and Gould, M. (2018). *Trades,
   Quotes and Prices: Financial Markets Under the Microscope*. Cambridge
   University Press.
+- Gotze, F. and Kunsch, H. R. (1996). Second-Order Correctness of the
+  Blockwise Bootstrap for Stationary Observations. *Annals of Statistics* 24(5).
+- Hall, P. (1988). On Symmetric Bootstrap Confidence Intervals. *Journal of the
+  Royal Statistical Society, Series B* 50(1).
 - Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio
   Management* 42(1).
 - Higham, N. J. (2002). *Accuracy and Stability of Numerical Algorithms*,
@@ -1199,6 +1364,9 @@ inventing delisting returns.
 - Patton, A., Politis, D. N. and White, H. (2009). Correction to "Automatic
   Block-Length Selection for the Dependent Bootstrap". *Econometric Reviews*
   28(4).
+- Politis, D. N. and Romano, J. P. (1992). A Circular Block-Resampling
+  Procedure for Stationary Data. In LePage, R. and Billard, L. (eds.),
+  *Exploring the Limits of Bootstrap*. Wiley.
 - Politis, D. N. and Romano, J. P. (1994). The Stationary Bootstrap. *Journal
   of the American Statistical Association* 89(428).
 - Politis, D. N. and White, H. (2004). Automatic Block-Length Selection for the

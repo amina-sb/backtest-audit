@@ -1,4 +1,4 @@
-"""Stationary bootstrap for return series with serial dependence.
+"""Block bootstrap for return series with serial dependence.
 
 The standard errors in :mod:`backtest_audit.sharpe` assume i.i.d. returns.
 Strategies that hold positions for several bars, or trade slow signals, have
@@ -7,9 +7,20 @@ small. The stationary bootstrap (Politis & Romano 1994) resamples blocks of
 random, geometrically distributed length, which keeps the short-range
 dependence inside each block; the mean block length is chosen from the data
 (Politis & White 2004, with the correction of Patton, Politis & White 2009).
+The studentized interval of Ledoit & Wolf (2008) uses fixed-length circular
+blocks (Politis & Romano 1992) instead.
 
 References
 ----------
+Gotze, F. and Kunsch, H. R. (1996). "Second-Order Correctness of the Blockwise
+Bootstrap for Stationary Observations." Annals of Statistics 24(5).
+
+Ledoit, O. and Wolf, M. (2008). "Robust Performance Hypothesis Testing with the
+Sharpe Ratio." Journal of Empirical Finance 15(5).
+
+Politis, D. N. and Romano, J. P. (1992). "A Circular Block-Resampling Procedure
+for Stationary Data." In Exploring the Limits of Bootstrap, Wiley.
+
 Politis, D. N. and Romano, J. P. (1994). "The Stationary Bootstrap." Journal of
 the American Statistical Association 89(428).
 
@@ -28,11 +39,13 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from backtest_audit.hac import _sharpe_influence, sharpe_hac_standard_error
 from backtest_audit.sharpe import sharpe_standard_error
 from backtest_audit.stats import as_returns, return_moments
 
 __all__ = [
     "SharpeInterval",
+    "circular_block_bootstrap_indices",
     "optimal_block_length",
     "sharpe_confidence_interval",
     "stationary_bootstrap_indices",
@@ -43,6 +56,8 @@ __all__ = [
 # the search for the bandwidth.
 _C = 2.0
 _K_N = 5
+# D = factor * g(0)^2 in Politis & White (2004), section 2.
+_D_FACTOR = {"stationary": 2.0, "circular": 4.0 / 3.0}
 
 
 def _autocovariances(x: NDArray[np.float64], max_lag: int) -> NDArray[np.float64]:
@@ -58,14 +73,15 @@ def _flat_top(t: NDArray[np.float64]) -> NDArray[np.float64]:
     return np.clip(2.0 * (1.0 - a), 0.0, 1.0)
 
 
-def optimal_block_length(returns: ArrayLike) -> float:
-    """Mean block length for the stationary bootstrap (Politis & White 2004).
+def optimal_block_length(returns: ArrayLike, *, kind: str = "stationary") -> float:
+    """Block length for the stationary or circular block bootstrap (Politis & White 2004).
 
     Estimates the block length that minimises the asymptotic mean squared
     error of the bootstrap variance of the sample mean,
 
     ``b = (2 G^2 / D)^(1/3) n^(1/3)``, with ``G = sum_k lambda(k/M) |k| R(k)``
-    and ``D = 2 (sum_k lambda(k/M) R(k))^2``,
+    and ``D = 2 (sum_k lambda(k/M) R(k))^2`` for the stationary bootstrap or
+    ``D = (4/3) (sum_k lambda(k/M) R(k))^2`` for the circular block bootstrap,
 
     where ``R`` is the sample autocovariance, ``lambda`` the flat-top lag window
     and the bandwidth ``M`` is twice the first lag that starts a run of five
@@ -76,13 +92,20 @@ def optimal_block_length(returns: ArrayLike) -> float:
     ----------
     returns:
         1-D series of at least 10 returns, without NaN.
+    kind:
+        ``"stationary"`` (mean of the geometric block lengths) or
+        ``"circular"`` (the fixed length; round it for
+        :func:`circular_block_bootstrap_indices`). The circular length is
+        ``(3/2)^(1/3)``, about 1.145, times the stationary one before clipping.
 
     Returns
     -------
     float
-        Mean block length in bars; 1 means no detectable dependence. The
+        Block length in bars; 1 means no detectable dependence. The
         stationary bootstrap draws a new block with probability ``1 / b``.
     """
+    if kind not in _D_FACTOR:
+        raise ValueError(f"kind must be 'stationary' or 'circular', got {kind!r}")
     x = as_returns(returns, min_obs=10)
     n = x.size
     m_max = math.ceil(math.sqrt(n)) + _K_N
@@ -116,7 +139,7 @@ def optimal_block_length(returns: ArrayLike) -> float:
     # length diverges and the upper bound applies.
     if long_run == 0.0:
         return float(b_max)
-    d = 2.0 * long_run**2
+    d = _D_FACTOR[kind] * long_run**2
     b = (2.0 * g**2 / d) ** (1.0 / 3.0) * n ** (1.0 / 3.0)
     return float(min(max(b, 1.0), b_max))
 
@@ -170,6 +193,54 @@ def stationary_bootstrap_indices(
     return (block_start + (pos - block_pos)) % n_obs
 
 
+def circular_block_bootstrap_indices(
+    n_obs: int,
+    block_length: int,
+    n_boot: int,
+    *,
+    seed: int | np.random.Generator | None = None,
+) -> NDArray[np.intp]:
+    """Row indices of ``n_boot`` circular-block-bootstrap resamples (Politis & Romano 1992).
+
+    Each resample is ``ceil(n_obs / block_length)`` blocks of exactly
+    ``block_length`` consecutive bars, each starting at a uniformly drawn bar
+    and wrapping around the end of the series. Wrapping gives every bar the same
+    chance of being drawn, so the bootstrap mean of the sample mean equals the
+    observed mean.
+
+    Parameters
+    ----------
+    n_obs:
+        Length of the series.
+    block_length:
+        Number of bars per block, at least 1, for example
+        ``round(optimal_block_length(x, kind="circular"))``.
+    n_boot:
+        Number of resamples.
+    seed:
+        Seed or generator, for reproducible resamples.
+
+    Returns
+    -------
+    numpy.ndarray
+        Integer array of shape ``(n_boot, n_blocks * block_length)``. Rows are
+        whole blocks, which block-based standard errors need, so they are
+        longer than ``n_obs`` unless ``block_length`` divides it; take
+        ``idx[:, :n_obs]`` for resamples of the original length.
+    """
+    if n_obs < 1 or n_boot < 1:
+        raise ValueError(f"n_obs and n_boot must be positive, got {n_obs} and {n_boot}")
+    if isinstance(block_length, bool) or not isinstance(block_length, (int, np.integer)):
+        raise TypeError(f"block_length must be an integer, got {block_length!r}")
+    if not 1 <= block_length <= n_obs:
+        raise ValueError(f"block_length must be in [1, n_obs], got {block_length}")
+    rng = np.random.default_rng(seed)
+    n_blocks = -(-n_obs // block_length)
+    starts = rng.integers(0, n_obs, size=(n_boot, n_blocks, 1))
+    idx = (starts + np.arange(block_length)) % n_obs
+    return idx.reshape(n_boot, n_blocks * block_length)
+
+
 @dataclass(frozen=True)
 class SharpeInterval:
     """Bootstrap confidence interval for a per-period Sharpe ratio.
@@ -179,18 +250,23 @@ class SharpeInterval:
     sharpe:
         Sharpe ratio of the observed series.
     lower, upper:
-        Percentile interval of the bootstrap Sharpe ratios.
+        Confidence bounds.
     confidence:
         Two-sided coverage the interval was computed for.
     standard_error:
-        Standard deviation of the bootstrap Sharpe ratios.
+        Serial-dependence-robust standard error: the standard deviation of the
+        bootstrap Sharpe ratios (percentile method) or the HAC standard error
+        the interval is scaled by (studentized method).
     iid_standard_error:
         :func:`~backtest_audit.sharpe.sharpe_standard_error` at the sample skew
         and kurtosis: what PSR, MinTRL and DSR assume.
     block_length:
-        Mean block length used.
+        Mean block length (stationary bootstrap) or block length (circular
+        block bootstrap) used.
     n_boot:
         Number of resamples.
+    method:
+        ``"percentile"`` or ``"studentized"``.
     """
 
     sharpe: float
@@ -201,15 +277,75 @@ class SharpeInterval:
     iid_standard_error: float
     block_length: float
     n_boot: int
+    method: str = "percentile"
 
     @property
     def standard_error_ratio(self) -> float:
-        """Bootstrap over i.i.d. standard error; above 1, serial dependence widens the error."""
+        """Robust over i.i.d. standard error; above 1, serial dependence widens the error."""
         return self.standard_error / self.iid_standard_error
 
 
 # Resamples are processed in chunks of about this many elements.
 _CHUNK = 1 << 20
+
+_ZERO_VARIANCE = (
+    "a resample has zero variance; the series is too short or too flat for this block length"
+)
+
+
+def _bootstrap_sharpe(sample: NDArray[np.float64]) -> NDArray[np.float64]:
+    sd = sample.std(axis=1, ddof=1)
+    if not np.all(sd > 0.0):
+        raise ValueError(_ZERO_VARIANCE)
+    result: NDArray[np.float64] = sample.mean(axis=1) / sd
+    return result
+
+
+def _percentile_interval(
+    excess: NDArray[np.float64],
+    confidence: float,
+    n_boot: int,
+    block_length: float,
+    rng: np.random.Generator,
+) -> tuple[float, float, float]:
+    n = excess.size
+    chunk = max(1, _CHUNK // n)
+    boot = np.empty(n_boot)
+    for start in range(0, n_boot, chunk):
+        stop = min(start + chunk, n_boot)
+        idx = stationary_bootstrap_indices(n, block_length, stop - start, seed=rng)
+        boot[start:stop] = _bootstrap_sharpe(excess[idx])
+    alpha = 1.0 - confidence
+    lower, upper = np.quantile(boot, [alpha / 2.0, 1.0 - alpha / 2.0])
+    return float(lower), float(upper), float(boot.std(ddof=1))
+
+
+def _studentized_interval(
+    excess: NDArray[np.float64],
+    sharpe: float,
+    confidence: float,
+    n_boot: int,
+    block_length: int,
+    rng: np.random.Generator,
+) -> tuple[float, float, float]:
+    n = excess.size
+    n_blocks = -(-n // block_length)
+    length = n_blocks * block_length
+    chunk = max(1, _CHUNK // length)
+    t = np.empty(n_boot)
+    for start in range(0, n_boot, chunk):
+        stop = min(start + chunk, n_boot)
+        sample = excess[circular_block_bootstrap_indices(n, block_length, stop - start, seed=rng)]
+        boot = _bootstrap_sharpe(sample)
+        # Gotze & Kunsch (1996): the long-run variance of the influence series
+        # in the bootstrap world is the mean square of its scaled block sums.
+        z = _sharpe_influence(sample)
+        block_sums = z.reshape(stop - start, n_blocks, block_length).sum(axis=2)
+        boot_se = np.sqrt((block_sums**2).mean(axis=1) / block_length / length)
+        t[start:stop] = (boot - sharpe) / boot_se
+    q = float(np.quantile(np.abs(t), confidence))
+    se = sharpe_hac_standard_error(excess)
+    return sharpe - q * se, sharpe + q * se, se
 
 
 def sharpe_confidence_interval(
@@ -219,14 +355,25 @@ def sharpe_confidence_interval(
     confidence: float = 0.95,
     n_boot: int = 5000,
     block_length: float | None = None,
+    method: str = "percentile",
     seed: int | np.random.Generator | None = None,
 ) -> SharpeInterval:
-    """Stationary-bootstrap confidence interval for the per-period Sharpe ratio.
+    """Block-bootstrap confidence interval for the per-period Sharpe ratio.
 
-    Resamples the excess returns with :func:`stationary_bootstrap_indices`,
-    recomputes the Sharpe ratio of every resample and reports the percentile
-    interval and the bootstrap standard error, next to the i.i.d. standard error
-    the closed-form tools use.
+    ``method="percentile"`` resamples the excess returns with
+    :func:`stationary_bootstrap_indices`, recomputes the Sharpe ratio of every
+    resample and reports the percentile interval and the bootstrap standard
+    error.
+
+    ``method="studentized"`` is the interval of Ledoit & Wolf (2008): the
+    Sharpe ratio plus or minus the HAC standard error
+    (:func:`~backtest_audit.hac.sharpe_hac_standard_error`) times the
+    ``confidence`` quantile of ``|t*|``, where ``t* = (SR* - SR) / se*`` comes
+    from circular-block resamples and ``se*`` from their block sums. It is
+    symmetric around the Sharpe ratio and covers closer to the nominal level
+    on short or persistent series (docs/design.md, section 2).
+
+    Both report the i.i.d. standard error the closed-form tools use alongside.
 
     Parameters
     ----------
@@ -239,8 +386,13 @@ def sharpe_confidence_interval(
     n_boot:
         Number of resamples.
     block_length:
-        Mean block length; ``None`` estimates it with :func:`optimal_block_length`.
-        1 gives the i.i.d. bootstrap.
+        Mean block length (percentile) or block length, rounded to an integer
+        (studentized). ``None`` estimates it with :func:`optimal_block_length`:
+        on the returns for the stationary bootstrap, and with
+        ``kind="circular"`` on the Sharpe ratio's influence series for the
+        studentized interval. 1 gives the i.i.d. bootstrap.
+    method:
+        ``"percentile"`` or ``"studentized"``.
     seed:
         Seed or generator, for reproducible intervals.
     """
@@ -249,36 +401,35 @@ def sharpe_confidence_interval(
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
     if n_boot < 2:
         raise ValueError(f"n_boot must be at least 2, got {n_boot}")
+    if method not in ("percentile", "studentized"):
+        raise ValueError(f"method must be 'percentile' or 'studentized', got {method!r}")
     moments = return_moments(excess)
-    if block_length is None:
-        block_length = optimal_block_length(excess)
     rng = np.random.default_rng(seed)
 
-    n = excess.size
-    chunk = max(1, _CHUNK // n)
-    boot = np.empty(n_boot)
-    for start in range(0, n_boot, chunk):
-        stop = min(start + chunk, n_boot)
-        sample = excess[stationary_bootstrap_indices(n, block_length, stop - start, seed=rng)]
-        sd = sample.std(axis=1, ddof=1)
-        if not np.all(sd > 0.0):
-            raise ValueError(
-                "a resample has zero variance; the series is too short or too flat "
-                "for this block length"
-            )
-        boot[start:stop] = sample.mean(axis=1) / sd
+    if method == "percentile":
+        if block_length is None:
+            block_length = optimal_block_length(excess)
+        lower, upper, se = _percentile_interval(excess, confidence, n_boot, block_length, rng)
+    else:
+        if block_length is None:
+            block_length = optimal_block_length(_sharpe_influence(excess), kind="circular")
+        if not (block_length >= 1.0 and math.isfinite(block_length)):
+            raise ValueError(f"block_length must be finite and >= 1, got {block_length}")
+        block_length = min(round(block_length), excess.size)
+        lower, upper, se = _studentized_interval(
+            excess, moments.sharpe, confidence, n_boot, block_length, rng
+        )
 
-    alpha = 1.0 - confidence
-    lower, upper = np.quantile(boot, [alpha / 2.0, 1.0 - alpha / 2.0])
     return SharpeInterval(
         sharpe=moments.sharpe,
-        lower=float(lower),
-        upper=float(upper),
+        lower=lower,
+        upper=upper,
         confidence=confidence,
-        standard_error=float(boot.std(ddof=1)),
+        standard_error=se,
         iid_standard_error=sharpe_standard_error(
-            moments.sharpe, n, skew=moments.skew, kurtosis=moments.kurtosis
+            moments.sharpe, excess.size, skew=moments.skew, kurtosis=moments.kurtosis
         ),
         block_length=float(block_length),
         n_boot=n_boot,
+        method=method,
     )
