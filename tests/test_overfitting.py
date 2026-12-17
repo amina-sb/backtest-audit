@@ -183,6 +183,44 @@ def test_serial_dependence_threshold_and_short_series(edge_trials):
     assert len(short.checks()) == 4
 
 
+def test_hac_grading_uses_the_hac_error_everywhere():
+    rng = np.random.default_rng(5)
+    m = _overlapping_trials(rng, 1_500, 20, window=5, edge=0.004)
+    iid = audit_overfitting(m)
+    hac = audit_overfitting(m, standard_error="hac")
+    assert hac.standard_error == "hac"
+    assert hac.sharpe_se_hac == iid.sharpe_se_hac
+    assert hac.dsr.dsr == pytest.approx(iid.dsr_hac)
+    assert hac.dsr.dsr == hac.dsr_hac
+    assert hac.min_track_record_length == pytest.approx(iid.min_track_record_length_hac)
+    assert hac.psr == pytest.approx(
+        probabilistic_sharpe_ratio(hac.sharpe, hac.n_obs, standard_error=hac.sharpe_se_hac)
+    )
+    # Each trial's p-value uses its own HAC error, which is about sqrt(5) times larger.
+    assert hac.haircut_adjusted_p_value > iid.haircut_adjusted_p_value
+    assert hac.haircut_sharpe < iid.haircut_sharpe
+    grades = {c.name: c.grade for c in hac.checks()}
+    assert grades["deflated_sharpe_ratio"] == "warn"  # 0.79 with the HAC error
+    assert grades["serial_dependence"] == "pass"
+    assert hac.to_dict()["standard_error"] == "hac"
+
+
+def test_hac_grading_changes_little_for_independent_returns(edge_trials):
+    iid = audit_overfitting(edge_trials)
+    hac = audit_overfitting(edge_trials, standard_error="hac")
+    assert [c.grade for c in hac.checks()] == [c.grade for c in iid.checks()]
+    assert hac.min_track_record_length == pytest.approx(iid.min_track_record_length, rel=0.2)
+    assert hac.pbo is not None and iid.pbo is not None and hac.pbo.pbo == iid.pbo.pbo
+
+
+def test_hac_grading_validation():
+    rng = np.random.default_rng(4)
+    with pytest.raises(ValueError, match="at least 10 observations"):
+        audit_overfitting(rng.normal(0.001, 0.01, size=(9, 4)), standard_error="hac")
+    with pytest.raises(ValueError, match="'iid' or 'hac'"):
+        audit_overfitting(rng.normal(0.001, 0.01, size=(50, 4)), standard_error="nw")
+
+
 def test_pandas_input(edge_trials):
     pd = pytest.importorskip("pandas")
     audit = audit_overfitting(pd.DataFrame(edge_trials))
