@@ -63,6 +63,19 @@ def _detail_table(report: AuditReport, key: str) -> Table | None:
             ),
             ("Haircut", f"{a.haircut:.1%}"),
         ]
+        if not math.isnan(a.se_ratio):
+            mtrl_hac = a.min_track_record_length_hac
+            rows += [
+                (
+                    "Sharpe standard error, i.i.d. / HAC (per period)",
+                    f"{a.sharpe_se_iid:.4f} / {a.sharpe_se_hac:.4f}",
+                ),
+                ("DSR with the HAC error", f"{a.dsr_hac:.3f}"),
+                (
+                    "Minimum track record with the HAC error",
+                    "inf" if math.isinf(mtrl_hac) else f"{math.ceil(mtrl_hac):,}",
+                ),
+            ]
         if a.pbo is not None:
             rows.append(("OOS loss probability of the IS winner", f"{a.pbo.prob_oos_loss:.1%}"))
         return Table(("Quantity", "Value"), rows, frozenset({1}))
@@ -132,7 +145,8 @@ def _thresholds(report: AuditReport) -> str:
     o = th.overfitting
     return (
         f"DSR pass >= {o.dsr_pass}, fail < {o.dsr_fail}; PBO pass <= {o.pbo_pass}, "
-        f"fail >= {o.pbo_fail}; haircut alpha {o.alpha}; break-even cost >= "
+        f"fail >= {o.pbo_fail}; haircut alpha {o.alpha}; HAC / i.i.d. standard error "
+        f"warn > {o.se_ratio_warn}; break-even cost >= "
         f"{th.cost_margin}x assumed; participation <= {th.max_participation:.0%}"
     )
 
