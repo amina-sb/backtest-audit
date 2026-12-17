@@ -43,6 +43,8 @@ __all__ = [
 # the search for the bandwidth.
 _C = 2.0
 _K_N = 5
+# D = factor * g(0)^2 in Politis & White (2004), section 2.
+_D_FACTOR = {"stationary": 2.0, "circular": 4.0 / 3.0}
 
 
 def _autocovariances(x: NDArray[np.float64], max_lag: int) -> NDArray[np.float64]:
@@ -58,14 +60,15 @@ def _flat_top(t: NDArray[np.float64]) -> NDArray[np.float64]:
     return np.clip(2.0 * (1.0 - a), 0.0, 1.0)
 
 
-def optimal_block_length(returns: ArrayLike) -> float:
-    """Mean block length for the stationary bootstrap (Politis & White 2004).
+def optimal_block_length(returns: ArrayLike, *, kind: str = "stationary") -> float:
+    """Block length for the stationary or circular block bootstrap (Politis & White 2004).
 
     Estimates the block length that minimises the asymptotic mean squared
     error of the bootstrap variance of the sample mean,
 
     ``b = (2 G^2 / D)^(1/3) n^(1/3)``, with ``G = sum_k lambda(k/M) |k| R(k)``
-    and ``D = 2 (sum_k lambda(k/M) R(k))^2``,
+    and ``D = 2 (sum_k lambda(k/M) R(k))^2`` for the stationary bootstrap or
+    ``D = (4/3) (sum_k lambda(k/M) R(k))^2`` for the circular block bootstrap,
 
     where ``R`` is the sample autocovariance, ``lambda`` the flat-top lag window
     and the bandwidth ``M`` is twice the first lag that starts a run of five
@@ -76,13 +79,20 @@ def optimal_block_length(returns: ArrayLike) -> float:
     ----------
     returns:
         1-D series of at least 10 returns, without NaN.
+    kind:
+        ``"stationary"`` (mean of the geometric block lengths) or
+        ``"circular"`` (the fixed length; round it for
+        :func:`circular_block_bootstrap_indices`). The circular length is
+        ``(3/2)^(1/3)``, about 1.145, times the stationary one before clipping.
 
     Returns
     -------
     float
-        Mean block length in bars; 1 means no detectable dependence. The
+        Block length in bars; 1 means no detectable dependence. The
         stationary bootstrap draws a new block with probability ``1 / b``.
     """
+    if kind not in _D_FACTOR:
+        raise ValueError(f"kind must be 'stationary' or 'circular', got {kind!r}")
     x = as_returns(returns, min_obs=10)
     n = x.size
     m_max = math.ceil(math.sqrt(n)) + _K_N
@@ -116,7 +126,7 @@ def optimal_block_length(returns: ArrayLike) -> float:
     # length diverges and the upper bound applies.
     if long_run == 0.0:
         return float(b_max)
-    d = 2.0 * long_run**2
+    d = _D_FACTOR[kind] * long_run**2
     b = (2.0 * g**2 / d) ** (1.0 / 3.0) * n ** (1.0 / 3.0)
     return float(min(max(b, 1.0), b_max))
 

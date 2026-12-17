@@ -52,6 +52,33 @@ def test_block_length_matches_reference_values(phi, n, expected):
     assert optimal_block_length(_logistic_ar1(phi, n)) == pytest.approx(expected, rel=1e-12)
 
 
+@pytest.mark.parametrize(
+    ("phi", "n", "expected"),
+    [
+        (0.0, 1500, 3.477178904870861),
+        (0.4, 1500, 15.94736091643761),
+        (0.7, 1500, 27.69944316346786),
+        (-0.4, 1500, 30.033445986342034),
+        (0.98, 150, 21.088864458250953),
+    ],
+)
+def test_circular_block_length_matches_reference_values(phi, n, expected):
+    # The `arch` package's "circular" column for the same series.
+    got = optimal_block_length(_logistic_ar1(phi, n), kind="circular")
+    assert got == pytest.approx(expected, rel=1e-12)
+
+
+def test_circular_block_length_is_clipped_like_the_stationary_one():
+    n = 2000
+    x = np.diff(_ar1(0.0, n + 1, seed=0))
+    assert optimal_block_length(x, kind="circular") == math.ceil(3 * math.sqrt(n))
+
+
+def test_block_length_rejects_an_unknown_kind():
+    with pytest.raises(ValueError, match="kind"):
+        optimal_block_length(_ar1(0.0, 100, seed=0), kind="moving")
+
+
 @pytest.mark.parametrize("phi", [0.2, 0.5, 0.8])
 def test_block_length_is_close_to_the_ar1_optimum(phi):
     # For AR(1), G / sum R(k) = 2 phi / (1 - phi^2), so b* = (2 phi / (1 - phi^2))^(2/3) n^(1/3).
