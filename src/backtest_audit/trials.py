@@ -23,7 +23,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.integrate import quad
 from scipy.optimize import brentq
-from scipy.stats import norm
+from scipy.special import log_ndtr
 
 __all__ = [
     "EffectiveTrials",
@@ -35,9 +35,10 @@ __all__ = [
 # rank-deficient correlation matrix (more trials than observations, or exact
 # duplicates) is factorised without a Cholesky failure.
 _EIGEN_RTOL = 1e-10
-# Upper end of the root search for n: E[max] of 10^15 normals is about 7.9,
+# Upper end of the root search for n: E[max] of 10^15 normals is about 8.01,
 # beyond anything a correlation matrix that fits in memory can produce.
 _MAX_N = 1e15
+_MAX_EXPECTED = 8.0
 # Simulated maxima are produced in chunks of about this many matrix entries.
 _CHUNK_ENTRIES = 4_000_000
 
@@ -55,9 +56,10 @@ def expected_max_normal(n: float) -> float:
     if n == 1.0:
         return 0.0
     log_n = math.log(n)
+    log_c = log_n - 0.5 * math.log(2.0 * math.pi)
 
     def density(x: float) -> float:
-        return x * math.exp(log_n + norm.logpdf(x) + (n - 1.0) * norm.logcdf(x))
+        return x * math.exp(log_c - 0.5 * x * x + (n - 1.0) * float(log_ndtr(x)))
 
     # The density of the maximum is concentrated around sqrt(2 log n); split the
     # range there so quad sees the peak.
@@ -71,7 +73,7 @@ def expected_max_normal(n: float) -> float:
 def _effective_n(expected_max: float) -> float:
     if expected_max <= 0.0:
         return 1.0
-    if expected_max >= expected_max_normal(_MAX_N):
+    if expected_max >= _MAX_EXPECTED:
         raise ValueError(f"expected maximum {expected_max:.3f} is out of range")
     log_n = brentq(
         lambda s: expected_max_normal(math.exp(s)) - expected_max,
