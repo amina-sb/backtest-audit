@@ -1,4 +1,5 @@
 import html
+import math
 import re
 from dataclasses import replace
 from html.parser import HTMLParser
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 
 from backtest_audit import SlippageModel
+from backtest_audit.bootstrap import SharpeInterval
 from backtest_audit.overfitting import Check
 from backtest_audit.report import Section, audit_backtest
 
@@ -69,6 +71,22 @@ def test_markdown_escapes_pipes(full_report):
     odd = Section("x", "X", (Check("c", 1.0, "pass", "a | b"),))
     rep = replace(full_report, sections=(odd,))
     assert "a \\| b" in rep.to_markdown()
+
+
+def test_markdown_shows_the_interval_only_when_requested(full_report):
+    assert "bootstrap interval" not in full_report.to_markdown()
+    assert full_report.overfitting is not None
+    audit = replace(full_report.overfitting, sharpe_interval=_interval())
+    md = replace(full_report, overfitting=audit).to_markdown()
+    lo, hi = 0.01 * math.sqrt(252), 0.05 * math.sqrt(252)
+    expected = f"| Sharpe ratio, 95% studentized bootstrap interval (ann.) | {lo:.2f} to {hi:.2f} |"
+    assert expected in md
+    rows = [line for line in md.splitlines() if line.startswith("| Sharpe ratio")]
+    assert rows[1] == expected  # right after the point estimate
+
+
+def _interval():
+    return SharpeInterval(0.03, 0.01, 0.05, 0.95, 0.01, 0.01, 4.0, 1000, "studentized")
 
 
 def test_markdown_states_assumptions(full_report):

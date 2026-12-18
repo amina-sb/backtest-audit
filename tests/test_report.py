@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from backtest_audit import SlippageModel
+from backtest_audit import SlippageModel, audit_overfitting
 from backtest_audit.report import ReportThresholds, audit_backtest
 
 
@@ -64,6 +64,14 @@ def test_overfitting_section_matches_audit(edge_trials):
     assert rep.overfitting is not None
     assert rep.section("overfitting").checks == tuple(rep.overfitting.checks())
     assert rep.grade == rep.overfitting.grade == "pass"
+
+
+def test_interval_reaches_the_overfitting_audit(edge_trials):
+    rep = audit_backtest(trials=edge_trials, interval="studentized", seed=3)
+    assert rep.overfitting is not None
+    direct = audit_overfitting(edge_trials, interval="studentized", seed=3)
+    assert rep.overfitting.sharpe_interval == direct.sharpe_interval
+    assert json.loads(json.dumps(rep.to_dict()))["overfitting"]["sharpe_interval"] is not None
 
 
 def test_cost_grade_against_assumed_cost(momentum):

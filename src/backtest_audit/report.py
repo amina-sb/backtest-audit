@@ -34,6 +34,7 @@ from backtest_audit.overfitting import (
     _SEVERITY,
     Check,
     Grade,
+    IntervalMethod,
     OverfittingAudit,
     StandardError,
     Thresholds,
@@ -291,6 +292,8 @@ def audit_backtest(
     thresholds: ReportThresholds | None = None,
     n_jobs: int = 1,
     standard_error: StandardError = "iid",
+    interval: IntervalMethod | None = None,
+    seed: int | None = 0,
 ) -> AuditReport:
     """Run every applicable check on a backtest and grade the result.
 
@@ -329,6 +332,10 @@ def audit_backtest(
     standard_error:
         Sharpe-ratio standard error for the overfitting section, ``"iid"`` or
         ``"hac"`` (see :func:`audit_overfitting`).
+    interval, seed:
+        Bootstrap confidence interval of the selected Sharpe ratio for the
+        overfitting section, ``"percentile"`` or ``"studentized"``, and the seed
+        of its resamples (see :func:`audit_overfitting`). Not graded.
     """
     th = thresholds or ReportThresholds()
     if (positions is None) != (returns is None):
@@ -356,6 +363,8 @@ def audit_backtest(
             thresholds=th.overfitting,
             n_jobs=n_jobs,
             standard_error=standard_error,
+            interval=interval,
+            seed=seed,
         )
         sections.append(Section("overfitting", "Overfitting", tuple(overfit.checks())))
     if positions is not None:
