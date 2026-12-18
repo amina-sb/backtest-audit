@@ -395,15 +395,74 @@ Choices:
 PBO measures whether *choosing* the in-sample winner adds value over the other
 configurations, not whether the family has an edge. When every configuration
 has about the same true performance (24 look-backs of one momentum signal,
-say), the IS and OOS halves of each configuration add up to nearly the same
-full-sample total, so whichever configuration happens to lead IS tends to
-trail OOS and PBO rises *above* 0.5 - the stronger and more common the shared
-edge, the more reliably. The bundled example shows this: PBO is 0.83 while
-the selected configuration loses money in 2.3% of OOS halves. Both numbers are correct; they answer different questions. The PBO
-check therefore always reports the OOS loss probability of the IS winner next
-to PBO, and `audit_backtest` lists it in the overfitting table. Grading on the
-two together is left open (see the roadmap) because it changes what a `fail`
-means.
+say), the IS and OOS performance vectors come from disjoint blocks, so the IS
+winner's OOS rank is close to uniform and PBO is about 0.5 *on average* -
+whatever the size of the shared edge. On a single path it scatters widely
+around 0.5: conditional on the realised sample, each configuration's IS and OOS
+halves add up to its full-sample total, and when those totals are nearly equal
+the IS leader tends to trail OOS. The bundled example is such a path: PBO is
+0.83 while the selected configuration loses money in 2.3% of OOS halves. Both
+numbers are correct; they answer different questions.
+
+An earlier version of this section said PBO rises above 0.5 more reliably the
+stronger the shared edge. The simulation below does not support that: the
+median stays at 0.48-0.50 for every family without a better configuration,
+with or without an edge.
+
+### Shared edge: grading PBO with the OOS loss probability
+
+Graded on PBO alone, a family with a shared edge fails the check on about half
+of its paths, at random. The check therefore also looks at the probability that
+the IS winner loses money OOS (`PBOResult.prob_oos_loss`): when PBO is at or
+above `pbo_fail` but that probability is at most
+`Thresholds.pbo_shared_edge_loss` (5%), the grade is `warn` instead of `fail`,
+and the detail says the configurations share an edge but picking the IS best
+adds nothing. The OOS halves are not used for the selection, so a winner that
+stays profitable in 95% of them is evidence that the family, not the selection,
+carries the edge.
+
+`benchmarks/pbo_oos_loss.py` (T = 1,008, N = 24, 400 paths per family, seed 11;
+annual Sharpe ratios, `rho` the correlation between configurations):
+
+| family | median PBO | PBO >= 0.5 | median OOS loss | PBO check fails (PBO only / with exception) | audit fails (PBO only / with exception) |
+|---|---:|---:|---:|---:|---:|
+| independent, no edge | 0.48 | 48% | 47.2% | 48% / 48% | 100% / 100% |
+| rho = 0.8, no edge | 0.48 | 45% | 54.8% | 45% / 45% | 100% / 100% |
+| rho = 0.95, no edge | 0.48 | 48% | 51.1% | 48% / 45% | 100% / 100% |
+| independent, one edge (SR 1.5) | 0.21 | 10% | 21.6% | 10% / 10% | 71% / 71% |
+| rho = 0.8, shared SR 0.7 | 0.49 | 48% | 8.5% | 48% / 34% | 92% / 86% |
+| rho = 0.8, shared SR 1.5 | 0.50 | 49% | 0.1% | 49% / 5% | 63% / 28% |
+| rho = 0.95, shared SR 1.0 | 0.50 | 50% | 2.0% | 50% / 19% | 89% / 74% |
+| rho = 0.95, shared SR 1.5 | 0.49 | 48% | 0.0% | 48% / 6% | 66% / 33% |
+
+Zero-mean families keep their PBO failures except for 3% of the paths with
+correlation 0.95, where a common factor that happened to drift up made every
+configuration profitable; the audit still fails all of them, on the DSR or the
+haircut. A single real edge is unaffected. For shared edges the random PBO
+failures mostly disappear; what remains of the audit failures comes from the
+haircut, which counts 24 highly correlated tests as 24 (see "Effective number
+of trials" in the roadmap ideas).
+
+Decisions:
+
+- *Downgrade, never upgrade.* A high PBO still means the IS ranking carries no
+  information, so the check warns: expect the family's typical performance, not
+  the winner's. A PBO in the warn band stays `warn` whatever the loss
+  probability.
+- *5% rather than 10%.* With `--limit 0.1` the zero-mean families lose 5
+  points of their PBO failures at correlation 0.95 (3 at 5%) and 1 point at
+  0.8 (none at 5%); the shared-edge families lose 3-8 more points, mostly the
+  weaker ones (SR 0.7-1.0) whose loss probability sits near the threshold. The
+  check grades only PBO's question and should not rely on DSR and the haircut
+  to catch a lucky common factor, so the stricter value is the default.
+- *The loss probability is not a p-value.* The 12,870 OOS halves overlap
+  heavily, so 5% of them losing money is a descriptive threshold, not a 5% test.
+  Whether the family's edge is significant is the DSR's and the haircut's job.
+- *Opt-out.* `pbo_shared_edge_loss=None` grades on PBO alone, as before 0.3.0.
+- *Alternative considered:* grading on the median OOS Sharpe ratio of the IS
+  winner instead of the loss probability. It needs a threshold in Sharpe units
+  that depends on the sampling frequency, while the loss probability is
+  unit-free and already reported.
 
 Limitations: CSCV assumes the trial matrix contains *every* configuration that
 was tried, and that performance is roughly stationary across blocks. The cost
@@ -897,7 +956,8 @@ the assumed number of trials, PBO on stationarity across blocks, the haircut
 on the independence structure, and MinTRL ignores the search entirely.
 
 Grades are `pass` / `warn` / `fail` with thresholds in a `Thresholds` dataclass
-(DSR 0.95/0.5, PBO 0.2/0.5, haircut alpha 0.05). They are conventions, not
+(DSR 0.95/0.5, PBO 0.2/0.5 with the shared-edge exception of section 3,
+haircut alpha 0.05). They are conventions, not
 statistical guarantees; they are visible in the output and easy to change.
 The overall grade is the worst individual grade, so one failing check is
 enough to flag the strategy. An average was considered and rejected: a
