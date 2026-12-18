@@ -44,6 +44,7 @@ from backtest_audit.render import to_html, to_markdown
 from backtest_audit.slippage import CapacityCurve, SlippageModel, capacity_curve
 from backtest_audit.stats import annualize_sharpe
 from backtest_audit.survivorship import SurvivorshipReport, survivorship_hints
+from backtest_audit.trials import EffectiveTrials
 
 __all__ = ["AuditReport", "ReportThresholds", "Section", "audit_backtest"]
 
@@ -288,7 +289,7 @@ def audit_backtest(
     *,
     trials: ArrayLike | None = None,
     selected: int | None = None,
-    n_trials: int | None = None,
+    n_trials: int | EffectiveTrials | None = None,
     positions: Any = None,
     returns: Any = None,
     universe: Any = None,
@@ -312,8 +313,9 @@ def audit_backtest(
     ----------
     trials, selected, n_trials:
         ``(T, N)`` returns of every configuration tried, the one you intend
-        to trade and the effective number of trials (see
-        :func:`audit_overfitting`). Enables the overfitting section.
+        to trade and the number of trials, or
+        :func:`~backtest_audit.trials.effective_number_of_trials` of ``trials``
+        (see :func:`audit_overfitting`). Enables the overfitting section.
     positions, returns:
         Weights of the selected strategy decided at the close of each bar and
         the asset returns they earn, ``(T,)`` or ``(T, N)``. Enables the

@@ -65,6 +65,10 @@ def _detail_table(report: AuditReport, key: str) -> Table | None:
             ),
             ("Haircut", f"{a.haircut:.1%}"),
         ]
+        eff = a.effective_trials
+        if eff is not None:
+            label = f"Effective number of trials (mean correlation {eff.mean_correlation:.2f})"
+            rows.insert(5, (label, f"{eff.n_effective:.1f} of {eff.n_trials}"))
         ci = a.sharpe_interval
         if ci is not None:
             lo, hi = (annualize_sharpe(v, a.periods_per_year) for v in (ci.lower, ci.upper))
@@ -165,6 +169,8 @@ def _assumptions(report: AuditReport) -> list[str]:
     out = [f"{report.periods_per_year:g} periods per year"]
     if report.overfitting is not None and report.overfitting.standard_error == "hac":
         out.append("HAC Sharpe-ratio standard errors")
+    if report.overfitting is not None and report.overfitting.effective_trials is not None:
+        out.append("DSR benchmark from the correlation of the trials")
     if report.cost_bps is not None:
         out.append(f"assumed one-way cost {report.cost_bps:g} bps")
     if report.capital is not None:
