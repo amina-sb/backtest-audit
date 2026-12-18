@@ -84,6 +84,18 @@ def _parser() -> argparse.ArgumentParser:
         "for autocorrelated returns such as overlapping holding periods (default: %(default)s)",
     )
     g.add_argument(
+        "--interval",
+        choices=("percentile", "studentized"),
+        help="also report a 95%% block-bootstrap interval of the selected Sharpe ratio; "
+        "studentized covers better on short or autocorrelated series (default: none)",
+    )
+    g.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="seed for the interval's resamples (default: %(default)s)",
+    )
+    g.add_argument(
         "-j",
         "--jobs",
         type=int,
@@ -247,6 +259,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             haircut_method=args.haircut_method,
             n_jobs=args.jobs,
             standard_error=args.standard_error,
+            interval=args.interval,
+            seed=args.seed,
         )
     except (InputError, ValueError) as e:
         print(f"backtest-audit: error: {e}", file=sys.stderr)

@@ -203,6 +203,20 @@ def test_hac_standard_error_matches_python_api(files, data, capsys):
     assert "the haircut use the HAC error" in out
 
 
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+def test_interval_matches_python_api(files, data, capsys, fmt):
+    argv = ["--trials", files["trials"], "--interval", "studentized", "--seed", "4", "-f", fmt]
+    _, out, _ = run(argv, capsys)
+    expected = audit_backtest(trials=data["trials"], interval="studentized", seed=4)
+    assert out == (expected.summary() + "\n" if fmt == "text" else expected.to_markdown())
+    assert "studentized bootstrap interval" in out
+
+
+def test_no_interval_without_the_option(files, capsys):
+    _, out, _ = run(["--trials", files["trials"], "-f", "json"], capsys)
+    assert json.loads(out)["overfitting"]["sharpe_interval"] is None
+
+
 def test_bad_jobs_value_exits_2(files, capsys):
     code, _, err = run(["--trials", files["trials"], "--jobs", "0"], capsys)
     assert code == 2 and "n_jobs" in err
