@@ -6,6 +6,7 @@ from scipy.stats import norm
 
 from backtest_audit.sharpe import (
     deflated_sharpe_ratio,
+    deflated_sharpe_ratio_effective,
     deflated_sharpe_ratio_from_trials,
     expected_max_sharpe,
     min_track_record_length,
@@ -13,6 +14,7 @@ from backtest_audit.sharpe import (
     sharpe_standard_error,
 )
 from backtest_audit.stats import return_moments, sharpe_ratio
+from backtest_audit.trials import effective_number_of_trials
 
 # ---------------------------------------------------------------- standard error
 
@@ -240,3 +242,77 @@ def test_from_trials_respects_selected_and_n_trials():
 def test_from_trials_validation(bad, kwargs):
     with pytest.raises(ValueError):
         deflated_sharpe_ratio_from_trials(bad, **kwargs)
+
+
+# ------------------------------------------------------- correlated trials
+
+
+def test_effective_trials_ignore_duplicated_configurations():
+    rng = np.random.default_rng(11)
+    base = rng.normal(0.0, 0.01, size=(1_500, 4))
+    base[:, 1] += 0.0008
+    copies = np.repeat(base, 25, axis=1)  # each idea tried at 25 leverages
+    copies *= np.tile(np.linspace(0.5, 2.0, 25), 4)
+    small = deflated_sharpe_ratio_from_trials(base, n_trials=effective_number_of_trials(base))
+    big = deflated_sharpe_ratio_from_trials(copies, n_trials=effective_number_of_trials(copies))
+    assert big.n_trials == pytest.approx(small.n_trials, rel=0.02)
+    assert big.dsr == pytest.approx(small.dsr, abs=0.005)
+    # Counting every copy as a trial deflates far more.
+    assert deflated_sharpe_ratio_from_trials(copies).dsr < big.dsr - 0.1
+
+
+def test_effective_trials_match_the_default_for_independent_trials():
+    # Without skill the cross-sectional variance estimates the null variance
+    # 1 / (T - 1), so both benchmarks agree up to the noise in that estimate
+    # (about 4% in the standard deviation for 400 trials).
+    trials = np.random.default_rng(12).normal(0.0, 0.01, size=(2_000, 400))
+    eff = deflated_sharpe_ratio_from_trials(trials, n_trials=effective_number_of_trials(trials))
+    default = deflated_sharpe_ratio_from_trials(trials)
+    assert eff.n_trials == pytest.approx(400, rel=0.05)
+    assert eff.sharpe_variance == pytest.approx(1 / 1_999)
+    assert eff.expected_max_sharpe == pytest.approx(default.expected_max_sharpe, rel=0.08)
+
+
+def test_skill_dispersion_makes_the_default_benchmark_stricter():
+    # The cross-sectional variance includes the spread of true Sharpe ratios;
+    # the null variance does not.
+    rng = np.random.default_rng(16)
+    trials = rng.normal(0.0, 0.01, size=(2_000, 50))
+    trials[:, :10] += np.linspace(0.0, 0.001, 10)
+    eff = deflated_sharpe_ratio_from_trials(trials, n_trials=effective_number_of_trials(trials))
+    assert eff.expected_max_sharpe < deflated_sharpe_ratio_from_trials(trials).expected_max_sharpe
+
+
+def test_effective_trials_keep_the_null_rejection_rate_below_nominal():
+    # Two independent ideas with 50 variants each (within-idea correlation 0.9),
+    # no skill anywhere. Clustering would call this 2 trials and reject about
+    # 10% of the time at 95%; the selection inside each idea must count too.
+    rng = np.random.default_rng(13)
+    t, reps, rejections = 1_000, 150, 0
+    for _ in range(reps):
+        common = np.repeat(rng.standard_normal((t, 2)), 50, axis=1)
+        r = 0.01 * (math.sqrt(0.9) * common + math.sqrt(0.1) * rng.standard_normal((t, 100)))
+        eff = effective_number_of_trials(r, n_draws=2_000)
+        rejections += deflated_sharpe_ratio_from_trials(r, n_trials=eff).passed()
+    assert rejections / reps <= 0.06
+
+
+def test_effective_dsr_definition_and_null_standard_error():
+    trials = effective_number_of_trials(np.random.default_rng(14).normal(size=(300, 8)))
+    res = deflated_sharpe_ratio_effective(0.15, 300, trials)
+    sr0 = trials.expected_max / math.sqrt(299)
+    assert res.expected_max_sharpe == pytest.approx(sr0)
+    assert res.dsr == pytest.approx(probabilistic_sharpe_ratio(0.15, 300, benchmark=sr0))
+    se0 = 2 / math.sqrt(299)
+    wider = deflated_sharpe_ratio_effective(0.15, 300, trials, null_standard_error=se0)
+    assert wider.expected_max_sharpe == pytest.approx(2 * sr0)
+    assert wider.dsr < res.dsr
+    with pytest.raises(ValueError, match="null_standard_error"):
+        deflated_sharpe_ratio_effective(0.15, 300, trials, null_standard_error=0.0)
+
+
+def test_effective_trials_must_come_from_the_same_matrix():
+    rng = np.random.default_rng(15)
+    eff = effective_number_of_trials(rng.normal(size=(100, 5)))
+    with pytest.raises(ValueError, match="estimated from 5 trials"):
+        deflated_sharpe_ratio_from_trials(rng.normal(size=(100, 6)), n_trials=eff)

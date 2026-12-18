@@ -61,6 +61,7 @@ from backtest_audit.report import AuditReport, ReportThresholds, Section, audit_
 from backtest_audit.sharpe import (
     DeflatedSharpeResult,
     deflated_sharpe_ratio,
+    deflated_sharpe_ratio_effective,
     deflated_sharpe_ratio_from_trials,
     expected_max_sharpe,
     min_track_record_length,
@@ -119,6 +120,7 @@ __all__ = [
     "cost_sensitivity",
     "deannualize_sharpe",
     "deflated_sharpe_ratio",
+    "deflated_sharpe_ratio_effective",
     "deflated_sharpe_ratio_from_trials",
     "effective_number_of_trials",
     "expected_max_normal",
