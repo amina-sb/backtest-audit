@@ -83,7 +83,7 @@ def test_readme_output_is_what_the_command_prints(at_root, capsys):
     out, err = capsys.readouterr()
     assert err == ""
     assert out == shown
-    assert code == 1  # the overall grade is FAIL
+    assert code == 0  # the overall grade is WARN
 
 
 def test_every_section_runs_with_the_expected_grade(at_root, capsys):
@@ -92,13 +92,13 @@ def test_every_section_runs_with_the_expected_grade(at_root, capsys):
     report = json.loads(capsys.readouterr().out)
     grades = {s["key"]: s["grade"] for s in report["sections"]}
     assert grades == {
-        "overfitting": "fail",
+        "overfitting": "warn",
         "timing": "pass",
         "survivorship": "pass",
         "costs": "pass",
         "capacity": "warn",
     }
-    assert report["grade"] == "fail"
+    assert report["grade"] == "warn"
 
 
 class _Tags(HTMLParser):
@@ -115,7 +115,7 @@ def test_html_report_file(at_root, tmp_path, capsys):
     out = tmp_path / "audit.html"
     code = main([*argv, "-o", str(out), "--fail-on", "never"])
     assert code == 0
-    assert capsys.readouterr().err.strip() == f"{out}: FAIL"
+    assert capsys.readouterr().err.strip() == f"{out}: WARN"
     html = out.read_text(encoding="utf-8")
     parser = _Tags()
     parser.feed(html)

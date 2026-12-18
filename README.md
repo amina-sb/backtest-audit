@@ -547,10 +547,10 @@ backtest-audit \
 ```
 
 ```text
-Backtest audit: FAIL
-  Overfitting [FAIL]
+Backtest audit: WARN
+  Overfitting [WARN]
     [PASS] deflated_sharpe_ratio: P(true SR > 0.0263, the expected best of 24 unskilled trials) = 0.996
-    [FAIL] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 83.1% of 12870 CSCV splits and lost money OOS in 2.3%
+    [WARN] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 83.1% of 12870 CSCV splits and lost money OOS in 2.3%; the configurations share an edge, but picking the IS best adds nothing over picking any of them
     [PASS] multiple_testing_haircut: BHY-adjusted p-value 0.0240; haircut SR 1.13 vs 1.74 annualised
     [PASS] min_track_record_length: 1008 observations vs minimum track record of 230
     [PASS] serial_dependence: HAC standard error is 1.00x the i.i.d. one used by PSR, DSR and MinTRL
@@ -569,13 +569,13 @@ Backtest audit: FAIL
 Reading it top to bottom:
 
 - The edge survives the search: the deflated Sharpe ratio and the BHY haircut
-  both pass with 24 trials. But PBO fails, and the second number on that line
-  explains why: the in-sample winner almost never loses money out of sample,
-  it just rarely stays the *best* look-back. The 24 windows are nearly
-  interchangeable, so picking `mom_15` over its neighbours adds nothing - expect
+  both pass with 24 trials. PBO is high, but the in-sample winner lost money in
+  only 2.3% of the out-of-sample halves, so the check warns instead of failing:
+  the winner rarely stays the *best* look-back because the 24 windows are nearly
+  interchangeable. Picking `mom_15` over its neighbours adds nothing - expect
   the family's typical Sharpe ratio (about 1.4 here), not the winner's 1.74.
   [docs/design.md](docs/design.md#3-probability-of-backtest-overfitting-pbopy)
-  explains why PBO exceeds 0.5 in this situation.
+  explains when PBO and the loss probability disagree.
 - Timing, survivorship and linear costs are fine: the edge decays gradually with
   delay, the universe gains and loses members, and break-even is 27 bps.
 - At 20 million the strategy is past its P&L-maximising size (about 11
@@ -583,7 +583,8 @@ Reading it top to bottom:
   impact law was fitted on.
 
 Add `-o audit.html` for the self-contained HTML report. The command exits with
-status 1 here because the overall grade is `FAIL`. `tests/test_example.py` runs
+status 0 here: the overall grade is `WARN`, below the default `--fail-on fail`
+(`--fail-on warn` stops on warnings too). `tests/test_example.py` runs
 this exact command and checks that the output above is current.
 
 ## Conventions

@@ -66,6 +66,14 @@ class Thresholds:
         DSR at or above ``dsr_pass`` passes; below ``dsr_fail`` fails.
     pbo_pass, pbo_fail:
         PBO at or below ``pbo_pass`` passes; at or above ``pbo_fail`` fails.
+    pbo_shared_edge_loss:
+        A PBO at or above ``pbo_fail`` is graded ``warn`` instead of ``fail``
+        when the in-sample winner lost money in at most this share of the
+        out-of-sample halves: the configurations share an edge and picking the
+        in-sample best adds nothing, which is not the same as having no edge.
+        Zero-mean families of 24 configurations reach a share of 5% or less in
+        about 1% of paths (docs/design.md, section 3). ``None`` grades on PBO
+        alone.
     alpha:
         Significance level for the haircut (adjusted p-value) check.
     se_ratio_warn:
@@ -80,6 +88,7 @@ class Thresholds:
     dsr_fail: float = 0.5
     pbo_pass: float = 0.2
     pbo_fail: float = 0.5
+    pbo_shared_edge_loss: float | None = 0.05
     alpha: float = 0.05
     se_ratio_warn: float = 1.2
 
@@ -159,17 +168,20 @@ class OverfittingAudit:
 
         if self.pbo is not None:
             p = self.pbo.pbo
+            loss = self.pbo.prob_oos_loss
             grade = "pass" if p <= th.pbo_pass else "fail" if p >= th.pbo_fail else "warn"
-            out.append(
-                Check(
-                    "probability_of_backtest_overfitting",
-                    p,
-                    grade,
-                    f"IS winner ranked in the OOS bottom half in {p:.1%} of "
-                    f"{self.pbo.n_combinations} CSCV splits and lost money OOS in "
-                    f"{self.pbo.prob_oos_loss:.1%}",
-                )
+            detail = (
+                f"IS winner ranked in the OOS bottom half in {p:.1%} of "
+                f"{self.pbo.n_combinations} CSCV splits and lost money OOS in {loss:.1%}"
             )
+            shared_edge = th.pbo_shared_edge_loss
+            if grade == "fail" and shared_edge is not None and loss <= shared_edge:
+                grade = "warn"
+                detail += (
+                    "; the configurations share an edge, but picking the IS best adds "
+                    "nothing over picking any of them"
+                )
+            out.append(Check("probability_of_backtest_overfitting", p, grade, detail))
 
         q = self.haircut_adjusted_p_value
         grade = "pass" if q < th.alpha else "fail"

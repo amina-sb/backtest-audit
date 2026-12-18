@@ -28,6 +28,15 @@ def edge_trials():
     return m
 
 
+@pytest.fixture(scope="module")
+def shared_edge_trials():
+    """24 configurations with a common annual Sharpe ratio of 1.5, correlation 0.9."""
+    rng = np.random.default_rng(2)
+    common = rng.standard_normal((1_008, 1))
+    own = rng.standard_normal((1_008, 24))
+    return 0.01 * (np.sqrt(0.9) * common + np.sqrt(0.1) * own + 1.5 / np.sqrt(252))
+
+
 def test_noise_search_fails(noise_trials):
     audit = audit_overfitting(noise_trials)
     assert audit.grade == "fail"
@@ -52,6 +61,43 @@ def test_pbo_check_reports_the_oos_loss_probability(edge_trials, noise_trials):
         assert audit.pbo is not None
         (check,) = [c for c in audit.checks() if c.name == "probability_of_backtest_overfitting"]
         assert check.detail.endswith(f"lost money OOS in {audit.pbo.prob_oos_loss:.1%}")
+
+
+def _pbo_check(audit):
+    (check,) = [c for c in audit.checks() if c.name == "probability_of_backtest_overfitting"]
+    return check
+
+
+def test_shared_edge_downgrades_a_failing_pbo_to_warn(shared_edge_trials):
+    audit = audit_overfitting(shared_edge_trials)
+    assert audit.pbo is not None
+    assert audit.pbo.pbo >= 0.5
+    assert 0.0 < audit.pbo.prob_oos_loss <= 0.05
+    check = _pbo_check(audit)
+    assert check.grade == "warn"
+    assert check.value == audit.pbo.pbo
+    assert "share an edge" in check.detail
+
+    loss = audit.pbo.prob_oos_loss
+    for limit, grade in ((loss, "warn"), (loss / 2, "fail"), (None, "fail")):
+        th = Thresholds(pbo_shared_edge_loss=limit)
+        check = _pbo_check(audit_overfitting(shared_edge_trials, thresholds=th))
+        assert check.grade == grade, limit
+        assert ("share an edge" in check.detail) == (grade == "warn")
+
+
+def test_shared_edge_never_upgrades_a_warning(shared_edge_trials):
+    audit = audit_overfitting(shared_edge_trials, thresholds=Thresholds(pbo_fail=0.9))
+    check = _pbo_check(audit)
+    assert check.grade == "warn"
+    assert "share an edge" not in check.detail
+
+
+def test_noise_is_not_mistaken_for_a_shared_edge(noise_trials):
+    audit = audit_overfitting(noise_trials)
+    assert audit.pbo is not None and audit.pbo.prob_oos_loss > 0.05
+    no_rule = audit_overfitting(noise_trials, thresholds=Thresholds(pbo_shared_edge_loss=None))
+    assert _pbo_check(audit) == _pbo_check(no_rule)
 
 
 def test_audit_numbers_match_building_blocks(noise_trials):
@@ -108,6 +154,7 @@ def test_summary_and_json_serialisation(edge_trials):
     assert len(payload["checks"]) == 5
     assert payload["se_ratio"] == pytest.approx(audit.se_ratio)
     assert payload["dsr_hac"] == pytest.approx(audit.dsr_hac)
+    assert payload["thresholds"]["pbo_shared_edge_loss"] == 0.05
 
 
 def _overlapping_trials(rng, t, n, window, edge):
