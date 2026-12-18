@@ -19,6 +19,12 @@ All notable changes to this project are documented here. The format follows
 
 - `OverfittingAudit.to_dict()` includes `pbo_prob_oos_loss`; the report footer states
   the shared-edge exception.
+- `audit_overfitting(..., interval="percentile" | "studentized", seed=0)` and the same
+  arguments on `audit_backtest`: a 95% block-bootstrap interval of the selected Sharpe
+  ratio (`OverfittingAudit.sharpe_interval`), shown in every report format and not
+  graded. `--interval` and `--seed` on the command line.
+- `AuditReport.to_dict()` (and `-f json`) includes the overfitting audit's numbers under
+  `overfitting`, not only its grades.
 - `benchmarks/pbo_oos_loss.py`: PBO, OOS loss probability and grades by family of
   configurations (docs/design.md, section 3).
 

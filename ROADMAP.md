@@ -8,8 +8,8 @@ Status legend: `[x]` done, `[ ]` planned.
 **Released:** 0.1.0 completes the MVP (stages A-D); 0.2.0 adds the compiled
 CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence.
 
-**Next up:** `--interval percentile|studentized` in the CLI and the report card,
-then an effective number of trials for correlated configurations (see Ideas).
+**Next up:** an effective number of trials for correlated configurations, for
+the DSR and the haircut (see Ideas), then release 0.3.0.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -101,11 +101,14 @@ Given the returns of every strategy variant that was tried:
       (`--standard-error hac`)
 - [x] Release 0.2.0 (compiled kernel, serial dependence)
 
-## Grading (post-0.2.0)
+## After 0.2.0
 
 - [x] Grade PBO together with the OOS loss probability of the IS winner: a failing
       PBO is `warn` when the winner loses money in at most 5% of OOS halves, so a
       family with a shared edge is not graded like a fluke (docs/design.md, section 3)
+- [x] Bootstrap interval of the selected Sharpe ratio in the report card and the CLI
+      (`interval=`, `--interval percentile|studentized`, `--seed`); reported, not graded
+- [x] Overfitting numbers in the report's JSON
 
 ## Ideas (post-MVP)
 
@@ -124,4 +127,3 @@ Given the returns of every strategy variant that was tried:
   third (docs/design.md, section 2)
 - Calibrated block length for the studentized interval (Ledoit & Wolf's
   double bootstrap), at least as an option for short series
-- `--interval percentile|studentized` in the CLI and the report card
