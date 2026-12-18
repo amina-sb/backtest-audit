@@ -1,0 +1,191 @@
+"""Effective number of trials for correlated strategy configurations.
+
+The deflated Sharpe ratio compares the selected Sharpe ratio with the expected
+maximum of ``N`` unskilled trials. Variants of one idea (a look-back of 20 vs 21
+days) are correlated, so their maximum is smaller than that of ``N`` independent
+trials. This module measures it directly: under the null every trial has a true
+Sharpe ratio of zero and the estimated Sharpe ratios are jointly normal with the
+correlation matrix of the trial returns, so the expected maximum is a Gaussian
+expectation that can be simulated. The *effective number of trials* is the
+number of independent trials with the same expected maximum.
+
+See docs/design.md, section 2, "Correlated trials", for the derivation and for
+why this is preferred over clustering the trials.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass
+from typing import Any
+
+import numpy as np
+from numpy.typing import ArrayLike
+from scipy.integrate import quad
+from scipy.optimize import brentq
+from scipy.stats import norm
+
+__all__ = [
+    "EffectiveTrials",
+    "effective_number_of_trials",
+    "expected_max_normal",
+]
+
+# Eigenvalues below this fraction of the largest are treated as zero, so a
+# rank-deficient correlation matrix (more trials than observations, or exact
+# duplicates) is factorised without a Cholesky failure.
+_EIGEN_RTOL = 1e-10
+# Upper end of the root search for n: E[max] of 10^15 normals is about 7.9,
+# beyond anything a correlation matrix that fits in memory can produce.
+_MAX_N = 1e15
+# Simulated maxima are produced in chunks of about this many matrix entries.
+_CHUNK_ENTRIES = 4_000_000
+
+
+def expected_max_normal(n: float) -> float:
+    """Expected maximum of ``n`` independent standard normal variables.
+
+    ``E[max] = integral of x * n * phi(x) * Phi(x)^(n - 1) dx``, evaluated by
+    quadrature, which also defines it for real ``n >= 1``. Exact values:
+    0 for ``n = 1``, ``1 / sqrt(pi)`` for ``n = 2``, ``3 / (2 sqrt(pi))`` for
+    ``n = 3``.
+    """
+    if not n >= 1.0:
+        raise ValueError(f"n must be at least 1, got {n}")
+    if n == 1.0:
+        return 0.0
+    log_n = math.log(n)
+
+    def density(x: float) -> float:
+        return x * math.exp(log_n + norm.logpdf(x) + (n - 1.0) * norm.logcdf(x))
+
+    # The density of the maximum is concentrated around sqrt(2 log n); split the
+    # range there so quad sees the peak.
+    peak = math.sqrt(2.0 * log_n)
+    lo, _ = quad(density, -np.inf, 0.0)
+    mid, _ = quad(density, 0.0, peak, limit=200)
+    hi, _ = quad(density, peak, np.inf, limit=200)
+    return float(lo + mid + hi)
+
+
+def _effective_n(expected_max: float) -> float:
+    if expected_max <= 0.0:
+        return 1.0
+    if expected_max >= expected_max_normal(_MAX_N):
+        raise ValueError(f"expected maximum {expected_max:.3f} is out of range")
+    log_n = brentq(
+        lambda s: expected_max_normal(math.exp(s)) - expected_max,
+        0.0,
+        math.log(_MAX_N),
+        xtol=1e-10,
+    )
+    return float(math.exp(log_n))
+
+
+@dataclass(frozen=True)
+class EffectiveTrials:
+    """Expected maximum of correlated unskilled trials.
+
+    Attributes
+    ----------
+    n_trials:
+        Number of configurations (columns) that were tried.
+    n_effective:
+        Number of independent trials whose expected maximum equals
+        ``expected_max``; between 1 and about ``n_trials`` (Monte Carlo error
+        can put it slightly above).
+    expected_max:
+        Expected maximum of the trials' Sharpe ratios under the null, in units
+        of the standard error of one Sharpe ratio. Multiply by that error to get
+        the deflation benchmark ``SR_0``.
+    expected_max_se:
+        Monte Carlo standard error of ``expected_max``.
+    mean_correlation:
+        Average off-diagonal correlation between the trials' returns.
+    n_draws:
+        Number of simulated maxima (antithetic pairs, so always even).
+    """
+
+    n_trials: int
+    n_effective: float
+    expected_max: float
+    expected_max_se: float
+    mean_correlation: float
+    n_draws: int
+
+    def summary(self) -> str:
+        return (
+            f"{self.n_trials} trials (mean correlation {self.mean_correlation:.2f}) "
+            f"behave like {self.n_effective:.1f} independent trials: "
+            f"E[max] = {self.expected_max:.3f} +/- {self.expected_max_se:.3f} standard errors"
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def effective_number_of_trials(
+    trial_returns: ArrayLike, *, n_draws: int = 10_000, seed: int | None = 0
+) -> EffectiveTrials:
+    """Effective number of independent trials in a matrix of trial returns.
+
+    Under the null that no configuration has skill, the estimated Sharpe ratios
+    of the ``N`` configurations are asymptotically ``N(0, C / (T - 1))``, where
+    ``C`` is the correlation matrix of their returns. The expected maximum of
+    ``N(0, C)`` is simulated from an eigendecomposition of the sample
+    correlation matrix, and the effective number of trials is the ``n`` with
+    ``expected_max_normal(n)`` equal to it.
+
+    Parameters
+    ----------
+    trial_returns:
+        ``(T, N)`` periodic returns, one column per configuration tried
+        (a pandas DataFrame works).
+    n_draws:
+        Simulated maxima, rounded up to an even number for antithetic
+        pairs. The cost is ``O(n_draws * N^2)``: about 1 s for
+        ``N = 1000`` at the default.
+    seed:
+        Seed for the simulation, so that the same inputs give the same result.
+        ``None`` draws fresh entropy.
+    """
+    m = np.asarray(trial_returns, dtype=np.float64)
+    if m.ndim != 2 or m.shape[1] < 2:
+        raise ValueError("trial_returns must be 2-D (T, N) with at least 2 columns")
+    if m.shape[0] < 3:
+        raise ValueError(f"need at least 3 observations, got {m.shape[0]}")
+    if not np.all(np.isfinite(m)):
+        raise ValueError("trial_returns contains NaN or infinite values")
+    if np.any(m.std(axis=0) == 0):
+        raise ValueError("at least one trial has zero variance")
+    if n_draws < 2:
+        raise ValueError(f"n_draws must be at least 2, got {n_draws}")
+
+    n = m.shape[1]
+    corr = np.corrcoef(m, rowvar=False)
+    eigval, eigvec = np.linalg.eigh(corr)
+    keep = eigval > _EIGEN_RTOL * eigval[-1]
+    factor = eigvec[:, keep] * np.sqrt(eigval[keep])  # corr ~ factor @ factor.T
+
+    # Antithetic pairs: z and -z are equally likely, and max(z) + max(-z) is the
+    # range of z, so the pair average has a smaller variance than two
+    # independent maxima. Exact copies of one trial then give exactly zero.
+    rng = np.random.default_rng(seed)
+    n_pairs = (n_draws + 1) // 2
+    chunk = max(1, _CHUNK_ENTRIES // n)
+    pair_means = np.empty(n_pairs)
+    for start in range(0, n_pairs, chunk):
+        stop = min(start + chunk, n_pairs)
+        z = rng.standard_normal((stop - start, factor.shape[1])) @ factor.T
+        pair_means[start:stop] = 0.5 * (z.max(axis=1) - z.min(axis=1))
+
+    expected = float(pair_means.mean())
+    off_diagonal = (corr.sum() - np.trace(corr)) / (n * (n - 1))
+    return EffectiveTrials(
+        n_trials=n,
+        n_effective=_effective_n(expected),
+        expected_max=expected,
+        expected_max_se=float(pair_means.std(ddof=1) / math.sqrt(n_pairs)),
+        mean_correlation=float(off_diagonal),
+        n_draws=2 * n_pairs,
+    )

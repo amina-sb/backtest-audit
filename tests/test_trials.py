@@ -1,0 +1,142 @@
+import math
+
+import numpy as np
+import pytest
+
+from backtest_audit.trials import effective_number_of_trials, expected_max_normal
+
+
+def blocks(rng, t, n_blocks, size, rho):
+    """``n_blocks`` independent groups of ``size`` trials, correlation ``rho`` within."""
+    common = np.repeat(rng.standard_normal((t, n_blocks)), size, axis=1)
+    own = rng.standard_normal((t, n_blocks * size))
+    return 0.01 * (math.sqrt(rho) * common + math.sqrt(1.0 - rho) * own)
+
+
+# ------------------------------------------------------------ expected maximum
+
+
+@pytest.mark.parametrize(
+    "n,exact",
+    [
+        (1, 0.0),
+        (2, 1.0 / math.sqrt(math.pi)),
+        (3, 3.0 / (2.0 * math.sqrt(math.pi))),
+        # Tabulated values (e.g. Harter 1961)
+        (5, 1.16296),
+        (10, 1.53875),
+        (100, 2.50759),
+    ],
+)
+def test_expected_max_normal_known_values(n, exact):
+    assert expected_max_normal(n) == pytest.approx(exact, abs=1e-5)
+
+
+def test_expected_max_normal_matches_simulation():
+    z = np.random.default_rng(0).standard_normal((20_000, 30)).max(axis=1)
+    assert expected_max_normal(30) == pytest.approx(z.mean(), abs=4 * z.std() / math.sqrt(z.size))
+
+
+def test_expected_max_normal_is_increasing_in_real_n():
+    values = [expected_max_normal(n) for n in (1.0, 1.5, 2.0, 7.3, 50.0, 1e4, 1e9)]
+    assert all(a < b for a, b in zip(values, values[1:], strict=False))
+
+
+def test_expected_max_normal_rejects_n_below_one():
+    with pytest.raises(ValueError, match="at least 1"):
+        expected_max_normal(0.5)
+
+
+# ----------------------------------------------------------- effective number
+
+
+def test_independent_trials_count_fully():
+    r = np.random.default_rng(1).normal(0.0, 0.01, size=(5_000, 40))
+    res = effective_number_of_trials(r)
+    assert res.n_trials == 40
+    # Sample correlations of independent series are not exactly zero, which
+    # costs a little; the Monte Carlo error is a fraction of a trial.
+    assert res.n_effective == pytest.approx(40, rel=0.05)
+    assert res.expected_max == pytest.approx(expected_max_normal(40), abs=0.03)
+
+
+def test_identical_trials_count_once():
+    x = np.random.default_rng(2).normal(0.0, 0.01, size=(500, 1))
+    r = np.hstack([x, 2.0 * x, 0.5 * x + 0.001])  # same returns at other leverage
+    res = effective_number_of_trials(r)
+    assert res.n_effective == 1.0
+    assert res.mean_correlation == pytest.approx(1.0)
+    assert res.expected_max == pytest.approx(0.0, abs=1e-12)
+
+
+def test_blocks_of_duplicates_count_as_blocks():
+    rng = np.random.default_rng(3)
+    base = rng.normal(0.0, 0.01, size=(2_000, 4))
+    r = np.repeat(base, 25, axis=1)  # 4 independent ideas, 25 copies each
+    res = effective_number_of_trials(r)
+    assert res.n_effective == pytest.approx(4, rel=0.05)
+
+
+def test_equicorrelated_trials_follow_the_one_factor_formula():
+    # x_i = sqrt(rho) z + sqrt(1 - rho) e_i, so max_i x_i has expectation
+    # sqrt(1 - rho) * E[max of N independent normals].
+    rho, n = 0.5, 100
+    r = blocks(np.random.default_rng(4), 20_000, 1, n, rho)
+    res = effective_number_of_trials(r)
+    assert res.expected_max == pytest.approx(math.sqrt(1 - rho) * expected_max_normal(n), rel=0.02)
+    assert 10 < res.n_effective < 25
+
+
+def test_within_block_selection_counts():
+    # Two independent ideas with 50 noisy variants each are more than two
+    # trials: the best variant inside a block is itself a selection.
+    res = effective_number_of_trials(blocks(np.random.default_rng(5), 2_000, 2, 50, 0.9))
+    assert 3 < res.n_effective < 10
+
+
+def test_more_observations_than_trials_not_required():
+    # T < N makes the correlation matrix singular; the factorisation copes.
+    r = np.random.default_rng(6).normal(size=(30, 80))
+    res = effective_number_of_trials(r)
+    assert 1 <= res.n_effective <= 80
+
+
+def test_result_is_reproducible_and_seeded():
+    r = blocks(np.random.default_rng(7), 500, 3, 5, 0.7)
+    a = effective_number_of_trials(r, seed=11)
+    assert a == effective_number_of_trials(r, seed=11)
+    assert a.expected_max != effective_number_of_trials(r, seed=12).expected_max
+
+
+def test_monte_carlo_error_shrinks_with_draws():
+    r = blocks(np.random.default_rng(8), 500, 5, 4, 0.5)
+    few = effective_number_of_trials(r, n_draws=500)
+    many = effective_number_of_trials(r, n_draws=20_000)
+    assert many.expected_max_se < few.expected_max_se / 4
+    assert few.expected_max == pytest.approx(many.expected_max, abs=4 * few.expected_max_se)
+
+
+def test_dataframe_input_and_dict():
+    pd = pytest.importorskip("pandas")
+    r = blocks(np.random.default_rng(9), 300, 2, 3, 0.5)
+    res = effective_number_of_trials(pd.DataFrame(r), n_draws=1_000)
+    d = res.to_dict()
+    assert d["n_trials"] == 6 and d["n_draws"] == 1_000
+    assert effective_number_of_trials(r, n_draws=7).n_draws == 8
+    assert "behave like" in res.summary()
+
+
+@pytest.mark.parametrize(
+    "bad,kwargs",
+    [
+        (np.zeros(10), {}),
+        (np.ones((10, 1)), {}),
+        (np.random.default_rng(0).normal(size=(2, 3)), {}),
+        (np.full((10, 3), np.nan), {}),
+        (np.hstack([np.zeros((10, 1)), np.ones((10, 2))]), {}),
+        (np.random.default_rng(0).normal(size=(10, 3)), {"n_draws": 1}),
+    ],
+)
+def test_validation(bad, kwargs):
+    with pytest.raises(ValueError):
+        effective_number_of_trials(bad, **kwargs)
