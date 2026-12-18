@@ -78,6 +78,16 @@ def test_markdown_states_assumptions(full_report):
     assert "HAC Sharpe-ratio standard errors" not in md
 
 
+def test_footer_states_the_shared_edge_threshold(full_report):
+    assert "unless the IS winner loses OOS in <= 5%" in full_report.to_markdown()
+    th = replace(
+        full_report.thresholds,
+        overfitting=replace(full_report.thresholds.overfitting, pbo_shared_edge_loss=None),
+    )
+    md = replace(full_report, thresholds=th).to_markdown()
+    assert "PBO pass <= 0.2, fail >= 0.5; haircut" in md
+
+
 class _Collector(HTMLParser):
     def __init__(self):
         super().__init__()

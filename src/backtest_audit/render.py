@@ -143,9 +143,12 @@ def _overview(report: AuditReport) -> Table:
 def _thresholds(report: AuditReport) -> str:
     th = report.thresholds
     o = th.overfitting
+    pbo_fail = f"fail >= {o.pbo_fail}"
+    if o.pbo_shared_edge_loss is not None:
+        pbo_fail += f" unless the IS winner loses OOS in <= {o.pbo_shared_edge_loss:.0%}"
     return (
         f"DSR pass >= {o.dsr_pass}, fail < {o.dsr_fail}; PBO pass <= {o.pbo_pass}, "
-        f"fail >= {o.pbo_fail}; haircut alpha {o.alpha}; HAC / i.i.d. standard error "
+        f"{pbo_fail}; haircut alpha {o.alpha}; HAC / i.i.d. standard error "
         f"warn > {o.se_ratio_warn}; break-even cost >= "
         f"{th.cost_margin}x assumed; participation <= {th.max_participation:.0%}"
     )
