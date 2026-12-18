@@ -1354,6 +1354,30 @@ A separate check warns when peak single-bar participation at `K` exceeds 10%,
 the range the square-root law is fitted on (Almgren et al. 2005). Its value is
 exact because participation is linear in capital.
 
+### Sharpe-ratio interval
+
+`interval="percentile" | "studentized"` (`--interval` on the command line) adds
+the 95% block-bootstrap interval of section 2 for the selected configuration
+to the overfitting section: a line in the text report, a row after the point
+estimate in the Markdown and HTML tables, and `sharpe_interval` in the JSON.
+
+- *Reported, not graded.* An interval that includes zero says roughly what a
+  PSR below 0.975 says, with a bootstrap error instead of the closed-form one,
+  and the audit already grades that through DSR and MinTRL with the search
+  taken into account. The interval ignores the search, so grading on it would
+  pass a selected configuration that only looks good because it was the best
+  of many. It is there to show the uncertainty in the
+  number people quote.
+- *Off by default.* It costs about 0.3 s for 5,000 resamples of 2,000
+  observations, more than the compiled CSCV for a typical search, and most
+  audits do not need it.
+- *Seed 0 by default.* An audit is a record: the same inputs should print
+  the same report, and the README examples are checked against the command's
+  output. `seed=None` draws fresh entropy.
+- *No method default.* The studentized interval covers better on short or
+  autocorrelated series (section 2), the percentile one is the more familiar.
+  The caller chooses, and the report names the method.
+
 ### Rendering
 
 Both renderers build the same intermediate tables (headers, rows, numeric
@@ -1366,7 +1390,10 @@ columns) and differ only in markup, so Markdown and HTML cannot drift apart.
   reviews, so the file must render offline, years later, and be safe to open.
   Every piece of text goes through `html.escape`.
 - *Strict JSON.* `to_dict()` writes non-finite values (an infinite MinTRL) as
-  `null`, since `NaN` and `Infinity` are not JSON and break other parsers.
+  `null`, since `NaN` and `Infinity` are not JSON and break other parsers. It
+  embeds the overfitting audit's own `to_dict()` (PBO, OOS loss probability,
+  standard errors, the interval) so that the JSON carries the numbers, not
+  only the grades.
 - *No charts yet.* An inline SVG of Sharpe ratio against cost or capital would
   help; it is deferred until the table layout has settled.
 

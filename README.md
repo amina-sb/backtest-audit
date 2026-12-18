@@ -118,7 +118,9 @@ Overfitting audit: PASS
 ```
 
 Run the same call on the pure-noise matrix from the first example and the
-grade is `FAIL`. `audit.to_dict()` returns a JSON-friendly version.
+grade is `FAIL`. `audit.to_dict()` returns a JSON-friendly version, and
+`interval="studentized"` (or `"percentile"`) adds a bootstrap interval of the
+selected Sharpe ratio to the result.
 
 ### Probability of backtest overfitting
 
@@ -530,7 +532,10 @@ text) or `--format`. The exit status is `1` when the overall grade reaches
 the command can gate a research pipeline. `--jobs N` runs the PBO on `N`
 threads. `--standard-error hac` grades the overfitting section with HAC
 standard errors, for strategies with overlapping holding periods or other
-autocorrelated returns. `backtest-audit --help` lists every option.
+autocorrelated returns. `--interval percentile|studentized` adds a 95%
+block-bootstrap interval of the selected Sharpe ratio to the report (reported,
+not graded; `--seed` fixes its resamples). `backtest-audit --help` lists every
+option.
 
 ### End-to-end example
 
