@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The PBO check of `audit_overfitting` grades a PBO at or above `pbo_fail` as `warn`
+  instead of `fail` when the in-sample winner lost money in at most 5% of the
+  out-of-sample halves (`Thresholds.pbo_shared_edge_loss`; `None` restores the old
+  grading). Families of configurations with a shared edge failed the check on about
+  half of their paths at random. The bundled example's overfitting section is now
+  `warn` and the command exits with status 0 on it.
+
+### Added
+
+- `OverfittingAudit.to_dict()` includes `pbo_prob_oos_loss`; the report footer states
+  the shared-edge exception.
+- `benchmarks/pbo_oos_loss.py`: PBO, OOS loss probability and grades by family of
+  configurations (docs/design.md, section 3).
+
 ## [0.2.0] - 2026-12-17
 
 Compiled CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence.

@@ -8,7 +8,8 @@ Status legend: `[x]` done, `[ ]` planned.
 **Released:** 0.1.0 completes the MVP (stages A-D); 0.2.0 adds the compiled
 CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence.
 
-**Next up:** the PBO grade that also weighs the OOS loss probability (see Ideas).
+**Next up:** `--interval percentile|studentized` in the CLI and the report card,
+then an effective number of trials for correlated configurations (see Ideas).
 
 ## Stage A - Overfitting auditor (done)
 
@@ -100,11 +101,14 @@ Given the returns of every strategy variant that was tried:
       (`--standard-error hac`)
 - [x] Release 0.2.0 (compiled kernel, serial dependence)
 
+## Grading (post-0.2.0)
+
+- [x] Grade PBO together with the OOS loss probability of the IS winner: a failing
+      PBO is `warn` when the winner loses money in at most 5% of OOS halves, so a
+      family with a shared edge is not graded like a fluke (docs/design.md, section 3)
+
 ## Ideas (post-MVP)
 
-- Grade PBO together with the OOS loss probability of the IS winner, so a family of
-  interchangeable configurations with a shared edge is not graded like a fluke
-  (see docs/design.md, section 3)
 - Combinatorial purged cross-validation (CPCV) helper
 - pandas accessor (`df.audit.pbo()`)
 - Effective number of trials from clustering the trial correlation matrix
