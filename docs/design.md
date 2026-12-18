@@ -97,16 +97,125 @@ Choices:
   does and needs no extra input, but it includes any genuine skill dispersion,
   which makes the test slightly conservative.
 - **`N` defaults to the number of columns.** Highly correlated variants (e.g. a
-  lookback of 20 vs 21 days) are not independent trials, so the true effective
-  `N` is smaller and the default DSR is conservative. The caller can pass
-  `n_trials`. Estimating it automatically (clustering the trial correlation
-  matrix, Lopez de Prado 2019) was considered and left for later: the
-  clustering choices are themselves tunable and would hide a decision the user
-  should make consciously.
+  lookback of 20 vs 21 days) are not independent trials. Passing a smaller
+  `n_trials` together with the cross-sectional `V` is *not* a fix: `V` already
+  shrinks with the correlation, and the two corrections compound (next
+  subsection). `effective_number_of_trials` replaces both numbers with one
+  simulated benchmark instead.
 - **Approximation vs simulation.** The expected maximum could be estimated by
   Monte Carlo instead. The closed form is accurate to a few percent for
   `N >= 10`, is deterministic and costs nothing; `tests/test_sharpe.py` checks it
   against simulated maxima.
+
+### Correlated trials (`trials.py`)
+
+Under the null every configuration has a true Sharpe ratio of zero. Then each
+estimated Sharpe ratio is approximately `mean / sigma`, its influence function
+is `r_t / sigma`, and the estimates are jointly normal:
+
+```
+SR_hat ~ N(0, C / (T - 1)),   C = correlation matrix of the trial returns
+```
+
+The variance factor `1 - g3 SR + (g4 - 1)/4 SR^2` of the i.i.d. standard error
+is exactly 1 at `SR = 0`, so this holds for skewed and fat-tailed returns too.
+The expected best of the trials is therefore
+
+```
+SR_0 = E[max_i Z_i] / sqrt(T - 1),   Z ~ N(0, C)
+```
+
+which needs no estimate of `V` and no count of trials. The effective number of
+trials is the `n` whose independent maximum has the same expectation,
+`E[max of n] = E[max_i Z_i]`, with `E[max of n] = int x n phi(x) Phi(x)^(n-1) dx`
+evaluated by quadrature (so `n` is real; tabulated values in Harter 1961 are
+reproduced in the tests). It is reported for reading, not used in the test:
+the Gumbel approximation of the previous subsection is 8% low at `n = 2`, so
+`deflated_sharpe_ratio_effective` uses the simulated maximum directly.
+
+**Why the default is not simply too conservative.** Take one common factor,
+`x_i = sqrt(rho) z + sqrt(1 - rho) e_i`. The maximum is
+`sqrt(rho) z + sqrt(1 - rho) max e_i`, with expectation
+`sqrt(1 - rho) E[max of N]`. The expected cross-sectional variance of the
+estimates is `V_0 (1 - rho_bar)` for mean off-diagonal correlation `rho_bar`
+(here `rho`), so the paper's `sqrt(V) E[max of N]` already gets this case
+right, and a reduced `N` on top of it is anti-conservative. With independent
+*groups* of correlated configurations it is the other way round: `rho_bar` is
+small, `V` stays close to `V_0`, and `N` overcounts. A smaller count paired with
+the same `V` fixes the second case and breaks the first; the simulation is right
+in both.
+
+**Simulation.** `C` is factorised as `U diag(lambda) U^T` with eigenvalues below
+`1e-10 lambda_max` dropped, so more trials than observations, or exact copies,
+need no special case. Draws come in antithetic pairs `(z, -z)`; the pair average
+`(max z - min z) / 2` has a smaller variance than two independent maxima, and
+copies of one configuration give exactly zero, i.e. one effective trial. The
+default 10,000 draws give a Monte Carlo error of about 0.2% of `E[max]` for
+100 independent trials (`expected_max_se` reports it). Cost: one
+eigendecomposition and an `(n_draws, N) x (N, N)` product, 0.7 s for `N = 1,000`
+on two 2.3 GHz cores.
+
+**Serial dependence.** With `standard_error="hac"` the audit multiplies the null
+error `1 / sqrt(T - 1)` by the selected configuration's HAC-to-i.i.d. ratio:
+autocorrelation widens every trial's Sharpe-ratio distribution, and with it the
+expected maximum. The correlation matrix is that of the per-bar returns; for
+autocorrelated returns the correlation of the Sharpe ratios is that of the
+long-run covariance instead, which this does not estimate.
+
+**Measured.** `benchmarks/effective_trials.py`: 100 configurations of 1,000
+daily returns in independent groups (correlation `rho` within a group, copies
+scaled to different volatilities), 400 paths, share of paths with
+`DSR >= 0.95` for the best configuration. Columns: `N` with the cross-sectional
+variance (default); the true number of groups with the same variance; the true
+number of groups with the variance of the groups' equal-weighted Sharpe ratios
+(Lopez de Prado 2019, with a perfect clustering); the simulated benchmark.
+
+| family | effective N | N | groups | groups, agg. | effective |
+|---|---:|---:|---:|---:|---:|
+| 100 independent | 99.1 | 0.0% | 0.0% | 0.0% | 0.0% |
+| 1 group, rho = 0.5 | 16.2 | 0.8% | 60.0% | 60.0% | 1.2% |
+| 2 groups of 50, rho = 0.9 | 5.8 | 0.2% | 16.5% | 13.0% | 2.8% |
+| 5 groups of 20, rho = 0.9 | 14.2 | 0.0% | 3.8% | 2.5% | 1.2% |
+| 10 groups of 10, rho = 0.5 | 67.1 | 0.2% | 3.0% | 2.5% | 0.2% |
+| 4 groups of 25 copies | 4.0 | 0.0% | 1.0% | 0.5% | 2.8% |
+| 5 groups of 20, rho = 0.9, SR 1.5 | 14.2 | 0.0% | 64.2% | 50.0% | 61.8% |
+| 4 groups of 25 copies, SR 1.5 | 4.0 | 0.2% | 39.0% | 23.0% | 66.2% |
+
+The first six rows are null families: a test at 95% should reject at most 5%.
+Counting groups rejects 13-17% with two groups and 60% with one, where every
+group count gives `n_trials = 1` and the DSR becomes the PSR. The DSR is
+conservative even with the right benchmark (the selected Sharpe ratio is
+compared with the *expected* maximum, using the full standard error of one
+trial), so 0-3% is the expected range. The last two rows put an annual Sharpe
+ratio of 1.5 in every configuration of one group: the default never detects it,
+because the cross-sectional `V` then contains the skill dispersion as well;
+the effective benchmark detects it on 62-66% of paths.
+
+Alternatives considered:
+
+- *Clustering the trials* (ONC, Lopez de Prado & Lewis 2019) and deflating with
+  the number of clusters. A prototype with average-linkage clustering and the
+  ONC silhouette score recovered the number of groups exactly for 2 to 20
+  groups with correlation 0.5 to 0.95 inside a group, and the table shows that
+  even the exact count is anti-conservative:
+  the selected configuration is the best of its group, not the group's
+  aggregate, so the selection inside a group is lost. On 100 independent
+  trials the prototype also found about 45 clusters in pure noise. Clustering
+  remains useful for describing a search; it is not used for the benchmark.
+- *Eigenvalue-based effective numbers of tests* (Nyholt 2004; Li & Ji 2005).
+  They are calibrated for family-wise error rates of Bonferroni-type
+  corrections, not for the expected maximum, and give no `V` to pair with.
+- *The one-factor closed form* `sqrt(1 - rho_bar) E[max of N]`. Exact only for
+  equal correlations; the simulation costs little and covers any structure.
+
+Limitations: the sample correlation of independent series is not exactly zero,
+which lowers the effective count slightly (99.1 of 100 at 1,000 observations,
+and less at shorter `T`). Pearson correlation is sensitive to outliers. The
+benchmark answers the null question only: unlike the cross-sectional `V`, it
+does not grow with skill dispersion among the configurations, which is why it
+has more power. The haircut still counts all `N` tests; BHY controls the false
+discovery rate under any dependence, and an effective count for Bonferroni or
+Sidak is not implemented.
 
 ### Serial dependence: stationary bootstrap (`bootstrap.py`)
 
@@ -1479,7 +1588,9 @@ inventing delisting returns.
   returns (GARCH) at large per-period Sharpe ratios (section 2, "Studentized
   interval", limitations).
 - DSR and the haircut need an honest count of trials; the library cannot know
-  how many were run.
+  how many were run. With every configuration in the matrix,
+  `effective_number_of_trials` accounts for their correlation in the DSR, not
+  in the haircut (section 2, "Correlated trials").
 - The CLI reads a first column of numeric bar numbers with a header as data,
   not labels. Write such files without the column, or with an unnamed one.
 - CSCV ties trials whose Sharpe ratios differ by at most `tie_tolerance`
@@ -1522,6 +1633,8 @@ inventing delisting returns.
   Blockwise Bootstrap for Stationary Observations. *Annals of Statistics* 24(5).
 - Hall, P. (1988). On Symmetric Bootstrap Confidence Intervals. *Journal of the
   Royal Statistical Society, Series B* 50(1).
+- Harter, H. L. (1961). Expected Values of Normal Order Statistics.
+  *Biometrika* 48(1/2).
 - Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio
   Management* 42(1).
 - Higham, N. J. (2002). *Accuracy and Stability of Numerical Algorithms*,
@@ -1536,10 +1649,17 @@ inventing delisting returns.
   the Sharpe Ratio. *Journal of Empirical Finance* 15(5).
 - Lo, A. W. (2002). The Statistics of Sharpe Ratios. *Financial Analysts
   Journal* 58(4).
+- Li, J. and Ji, L. (2005). Adjusting Multiple Testing in Multilocus Analyses
+  Using the Eigenvalues of a Correlation Matrix. *Heredity* 95(3).
 - Lopez de Prado, M. (2019). A Data Science Solution to the Multiple-Testing
   Crisis in Financial Research. *Journal of Financial Data Science* 1(1).
+- Lopez de Prado, M. and Lewis, M. J. (2019). Detection of False Investment
+  Strategies Using Unsupervised Learning Methods. *Quantitative Finance* 19(9).
 - Mertens, E. (2002). Comments on Variance of the IID Estimator in Lo (2002).
   Working paper, University of Basel.
+- Nyholt, D. R. (2004). A Simple Correction for Multiple Testing for
+  Single-Nucleotide Polymorphisms in Linkage Disequilibrium with Each Other.
+  *American Journal of Human Genetics* 74(4).
 - Patton, A., Politis, D. N. and White, H. (2009). Correction to "Automatic
   Block-Length Selection for the Dependent Bootstrap". *Econometric Reviews*
   28(4).
