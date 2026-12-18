@@ -254,6 +254,7 @@ class OverfittingAudit:
             "dsr": self.dsr.dsr,
             "expected_max_sharpe": self.dsr.expected_max_sharpe,
             "pbo": None if self.pbo is None else self.pbo.pbo,
+            "pbo_prob_oos_loss": None if self.pbo is None else self.pbo.prob_oos_loss,
             "haircut_sharpe": self.haircut_sharpe,
             "haircut": self.haircut,
             "haircut_adjusted_p_value": self.haircut_adjusted_p_value,

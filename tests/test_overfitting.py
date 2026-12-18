@@ -154,6 +154,7 @@ def test_summary_and_json_serialisation(edge_trials):
     assert len(payload["checks"]) == 5
     assert payload["se_ratio"] == pytest.approx(audit.se_ratio)
     assert payload["dsr_hac"] == pytest.approx(audit.dsr_hac)
+    assert payload["pbo_prob_oos_loss"] == pytest.approx(audit.pbo.prob_oos_loss)
     assert payload["thresholds"]["pbo_shared_edge_loss"] == 0.05
 
 
