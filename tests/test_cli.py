@@ -5,7 +5,7 @@ import sys
 import numpy as np
 import pytest
 
-from backtest_audit import SlippageModel, __version__, audit_backtest
+from backtest_audit import SlippageModel, __version__, audit_backtest, effective_number_of_trials
 from backtest_audit.cli import main
 
 ASSETS = ("AAA", "BBB", "CCC")
@@ -212,6 +212,25 @@ def test_interval_matches_python_api(files, data, capsys, fmt):
     assert "studentized bootstrap interval" in out
 
 
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+def test_effective_trials_match_python_api(files, data, capsys, fmt):
+    argv = ["--trials", files["trials"], "--effective-trials", "--seed", "3", "-f", fmt]
+    _, out, _ = run(argv, capsys)
+    eff = effective_number_of_trials(data["trials"], seed=3)
+    expected = audit_backtest(trials=data["trials"], n_trials=eff)
+    assert out == (expected.summary() + "\n" if fmt == "text" else expected.to_markdown())
+    assert f"{eff.n_effective:.1f} effective" in out
+    if fmt == "markdown":
+        assert f"| {eff.n_effective:.1f} of 20 |" in out
+        assert "DSR benchmark from the correlation of the trials" in out
+
+
+def test_effective_trials_in_json(files, capsys):
+    _, out, _ = run(["--trials", files["trials"], "--effective-trials", "-f", "json"], capsys)
+    eff = json.loads(out)["overfitting"]["effective_trials"]
+    assert eff["n_trials"] == 20 and 15 < eff["n_effective"] < 21
+
+
 def test_no_interval_without_the_option(files, capsys):
     _, out, _ = run(["--trials", files["trials"], "-f", "json"], capsys)
     assert json.loads(out)["overfitting"]["sharpe_interval"] is None
@@ -236,6 +255,8 @@ def test_library_validation_errors_exit_2(files, capsys):
         ["--positions", "p.csv", "--returns", "r.csv", "--capital", "1e6"],
         ["--positions", "p.csv", "--returns", "r.csv", "--volatility", "v.csv"],
         ["--universe", "u.csv", "--selected", "0"],
+        ["--universe", "u.csv", "--effective-trials"],
+        ["--trials", "t.csv", "--n-trials", "5", "--effective-trials"],
     ],
 )
 def test_usage_errors(argv, capsys):
