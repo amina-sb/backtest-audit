@@ -144,8 +144,9 @@ class AuditReport:
     def to_dict(self) -> dict[str, Any]:
         """JSON-friendly dictionary of grades and checks.
 
-        Non-finite check values (an infinite minimum track record, say) are
-        written as ``None`` so that the output is strict JSON.
+        ``overfitting`` holds :meth:`OverfittingAudit.to_dict` when that
+        section ran. Non-finite values (an infinite minimum track record, say)
+        are written as ``None`` so that the output is strict JSON.
         """
         return {
             "grade": self.grade,
@@ -164,8 +165,22 @@ class AuditReport:
                 }
                 for s in self.sections
             ],
+            "overfitting": None
+            if self.overfitting is None
+            else _finite(self.overfitting.to_dict()),
             "thresholds": asdict(self.thresholds),
         }
+
+
+def _finite(obj: Any) -> Any:
+    """Replace non-finite floats with ``None`` in nested dicts and lists."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _finite(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_finite(v) for v in obj]
+    return obj
 
 
 def _timing_section(profile: DelayProfile) -> Section:

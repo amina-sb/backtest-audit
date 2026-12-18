@@ -162,6 +162,12 @@ def test_to_dict_is_strict_json(momentum):
     checks = {c["name"]: c for s in d["sections"] for c in s["checks"]}
     assert checks["min_track_record_length"]["value"] is None
     assert math.isinf(rep.overfitting.min_track_record_length)
+    assert d["overfitting"]["min_track_record_length"] is None
+    assert d["overfitting"]["selected"] == rep.overfitting.selected
+    assert d["overfitting"]["pbo"] == pytest.approx(rep.overfitting.pbo.pbo)
+
+    d = json.loads(json.dumps(audit_backtest(positions=pos, returns=ret).to_dict()))
+    assert d["overfitting"] is None
 
 
 def test_summary_lists_every_check(edge_trials, momentum):
