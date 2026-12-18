@@ -195,6 +195,44 @@ strategy 67: SR=0.075 -> haircut SR=0.000 (adj. p=1.000)
 The runner-up has a single-test p-value below 1%, yet after accounting for 100
 tests it carries no evidence of skill; the real strategy keeps most of its Sharpe ratio.
 
+### Correlated configurations
+
+Twenty-five look-backs of one idea are not twenty-five independent trials.
+`effective_number_of_trials` simulates the expected best Sharpe ratio of the
+configurations under the null from the correlation of their returns, and the
+DSR can be deflated against that instead of against `N` independent trials:
+
+```python
+import numpy as np
+from backtest_audit import deflated_sharpe_ratio_from_trials, effective_number_of_trials
+
+# 4 ideas, 25 variants of each (look-backs, thresholds): correlation 0.95 within
+# an idea, independent across ideas. Only idea 0 works. 4 years of daily returns.
+rng = np.random.default_rng(4)
+idea = np.repeat(rng.standard_normal((1_000, 4)), 25, axis=1)
+trials = 0.01 * (np.sqrt(0.95) * idea + np.sqrt(0.05) * rng.standard_normal((1_000, 100)))
+trials[:, :25] += 0.0006
+
+eff = effective_number_of_trials(trials)
+print(eff.summary())
+print(f"DSR, 100 independent trials: {deflated_sharpe_ratio_from_trials(trials).dsr:.3f}")
+print(f"DSR, correlated trials     : {deflated_sharpe_ratio_from_trials(trials, n_trials=eff).dsr:.3f}")
+```
+
+```text
+100 trials (mean correlation 0.22) behave like 8.5 independent trials: E[max] = 1.458 +/- 0.006 standard errors
+DSR, 100 independent trials: 0.318
+DSR, correlated trials     : 0.996
+```
+
+Do not pass a smaller integer `n_trials` instead: the default benchmark uses
+the spread of the trials' Sharpe ratios, which already shrinks when they are
+correlated, and a smaller count on top of that is anti-conservative.
+`audit_overfitting(trials, n_trials=eff)` and `--effective-trials` on the
+command line use the same benchmark. Rejection rates under the null and the
+reasons clustering the configurations was not used are in
+[docs/design.md](docs/design.md), section 2, "Correlated trials".
+
 ### Serial dependence
 
 PSR, MinTRL and DSR assume i.i.d. returns. When positions overlap, returns are
@@ -534,8 +572,9 @@ threads. `--standard-error hac` grades the overfitting section with HAC
 standard errors, for strategies with overlapping holding periods or other
 autocorrelated returns. `--interval percentile|studentized` adds a 95%
 block-bootstrap interval of the selected Sharpe ratio to the report (reported,
-not graded; `--seed` fixes its resamples). `backtest-audit --help` lists every
-option.
+not graded; `--seed` fixes its resamples). `--effective-trials` deflates the
+Sharpe ratio against the expected best of the correlated configurations.
+`backtest-audit --help` lists every option.
 
 ### End-to-end example
 
@@ -619,9 +658,11 @@ this exact command and checks that the output above is current.
 | `min_track_record_length(sr, benchmark=0, confidence=0.95)` | Observations needed for PSR >= confidence - MinTRL |
 | `expected_max_sharpe(N, var)` | Expected best Sharpe ratio of N unskilled trials |
 | `deflated_sharpe_ratio(sr, T, n_trials=N, sharpe_variance=var)` | PSR against the expected maximum - DSR |
-| `deflated_sharpe_ratio_from_trials(returns_matrix)` | DSR straight from a `(T, N)` matrix of trial returns |
+| `deflated_sharpe_ratio_from_trials(returns_matrix, n_trials=None)` | DSR straight from a `(T, N)` matrix of trial returns; `n_trials` may be an `EffectiveTrials` result |
+| `effective_number_of_trials(returns_matrix, n_draws=10_000, seed=0)` | Expected best Sharpe ratio of correlated unskilled trials and the equivalent number of independent ones |
+| `deflated_sharpe_ratio_effective(sr, T, trials)` / `expected_max_normal(n)` | Building blocks: DSR against that benchmark; expected maximum of `n` independent normals |
 | `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None, backend="auto", tie_tolerance=1e-9, n_jobs=1)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
-| `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL, with a serial-dependence check; `standard_error="hac"` grades with HAC errors |
+| `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL, with a serial-dependence check; `standard_error="hac"` grades with HAC errors, `n_trials=effective_number_of_trials(...)` deflates against correlated trials |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
 | `survivorship_hints(panel, periods_per_year=252)` | Universe entries/exits, gaps and survivorship-bias warnings |
