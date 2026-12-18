@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from backtest_audit import audit_overfitting, sharpe_hac_standard_error
+from backtest_audit import audit_overfitting, sharpe_confidence_interval, sharpe_hac_standard_error
 from backtest_audit.overfitting import Thresholds
 from backtest_audit.sharpe import (
     deflated_sharpe_ratio_from_trials,
@@ -269,6 +269,33 @@ def test_hac_grading_validation():
         audit_overfitting(rng.normal(0.001, 0.01, size=(50, 4)), standard_error="nw")
 
 
+def test_no_interval_by_default(edge_trials):
+    audit = audit_overfitting(edge_trials)
+    assert audit.sharpe_interval is None
+    assert audit.to_dict()["sharpe_interval"] is None
+    assert "interval" not in audit.summary()
+
+
+@pytest.mark.parametrize("method", ["percentile", "studentized"])
+def test_interval_of_the_selected_configuration(edge_trials, method):
+    audit = audit_overfitting(edge_trials, interval=method, seed=5)
+    ci = audit.sharpe_interval
+    assert ci is not None
+    assert ci == sharpe_confidence_interval(edge_trials[:, 3], method=method, seed=5)
+    assert ci.lower < audit.sharpe < ci.upper
+    assert f"95% interval (ann.)    : [{ci.lower * math.sqrt(252):.2f}, " in audit.summary()
+    payload = json.loads(json.dumps(audit.to_dict()))
+    assert payload["sharpe_interval"]["method"] == method
+    assert payload["sharpe_interval"]["upper"] == pytest.approx(ci.upper)
+    # The interval is reported, not graded.
+    assert audit.checks() == audit_overfitting(edge_trials).checks()
+
+
+def test_interval_is_reproducible_with_the_default_seed(edge_trials):
+    first = audit_overfitting(edge_trials, interval="percentile").sharpe_interval
+    assert first == audit_overfitting(edge_trials, interval="percentile").sharpe_interval
+
+
 def test_pandas_input(edge_trials):
     pd = pytest.importorskip("pandas")
     audit = audit_overfitting(pd.DataFrame(edge_trials))
@@ -283,6 +310,8 @@ def test_pandas_input(edge_trials):
         (np.full((10, 3), np.nan), {}),
         (np.ones((10, 3)), {}),
         (np.random.default_rng(0).normal(size=(50, 3)), {"selected": 7}),
+        (np.random.default_rng(0).normal(size=(50, 3)), {"interval": "basic"}),
+        (np.random.default_rng(0).normal(size=(9, 3)), {"interval": "percentile"}),
     ],
 )
 def test_validation(data, kwargs):

@@ -30,6 +30,7 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import ArrayLike
 
+from backtest_audit.bootstrap import SharpeInterval, sharpe_confidence_interval
 from backtest_audit.hac import sharpe_hac_standard_error
 from backtest_audit.haircut import HaircutMethod, haircut_sharpe_ratios
 from backtest_audit.pbo import PBOResult, probability_of_backtest_overfitting
@@ -45,6 +46,7 @@ from backtest_audit.stats import annualize_sharpe, return_moments
 __all__ = [
     "Check",
     "Grade",
+    "IntervalMethod",
     "OverfittingAudit",
     "StandardError",
     "Thresholds",
@@ -53,6 +55,7 @@ __all__ = [
 
 Grade = Literal["pass", "warn", "fail"]
 StandardError = Literal["iid", "hac"]
+IntervalMethod = Literal["percentile", "studentized"]
 _SEVERITY = {"pass": 0, "warn": 1, "fail": 2}
 
 
@@ -117,6 +120,9 @@ class OverfittingAudit:
     than 10 observations). ``dsr_hac`` and ``min_track_record_length_hac`` are
     always computed with the HAC error, so they equal ``dsr.dsr`` and
     ``min_track_record_length`` when ``standard_error == "hac"``.
+
+    ``sharpe_interval`` is the bootstrap confidence interval of the selected
+    Sharpe ratio when one was requested; it is reported, not graded.
     """
 
     selected: int
@@ -138,6 +144,7 @@ class OverfittingAudit:
     min_track_record_length_hac: float = math.nan
     standard_error: StandardError = "iid"
     thresholds: Thresholds = field(default_factory=Thresholds)
+    sharpe_interval: SharpeInterval | None = None
 
     @property
     def haircut(self) -> float:
@@ -236,6 +243,11 @@ class OverfittingAudit:
             f"  Sharpe (annualised)    : {self.sharpe_annualized:.2f}",
             f"  PSR vs 0               : {self.psr:.3f}",
         ]
+        ci = self.sharpe_interval
+        if ci is not None:
+            lo, hi = (annualize_sharpe(v, self.periods_per_year) for v in (ci.lower, ci.upper))
+            label = f"{ci.confidence:.0%} interval (ann.)"
+            lines.append(f"  {label:<23}: [{lo:.2f}, {hi:.2f}], {ci.method}")
         for c in self.checks():
             lines.append(f"  [{c.grade.upper():4}] {c.name}: {c.detail}")
         return "\n".join(lines)
@@ -265,6 +277,9 @@ class OverfittingAudit:
             "dsr_hac": self.dsr_hac,
             "min_track_record_length_hac": self.min_track_record_length_hac,
             "standard_error": self.standard_error,
+            "sharpe_interval": None
+            if self.sharpe_interval is None
+            else asdict(self.sharpe_interval),
             "checks": [asdict(c) for c in self.checks()],
             "thresholds": asdict(self.thresholds),
         }
@@ -286,6 +301,8 @@ def audit_overfitting(
     thresholds: Thresholds | None = None,
     n_jobs: int = 1,
     standard_error: StandardError = "iid",
+    interval: IntervalMethod | None = None,
+    seed: int | None = 0,
 ) -> OverfittingAudit:
     """Audit a strategy search for backtest overfitting.
 
@@ -321,6 +338,15 @@ def audit_overfitting(
         configuration; needs at least 10 observations). Use ``"hac"`` for
         autocorrelated returns, e.g. overlapping holding periods; it is noisier
         on short series (docs/design.md, section 5).
+    interval:
+        Also compute a 95% block-bootstrap confidence interval of the selected
+        Sharpe ratio with :func:`~backtest_audit.bootstrap.sharpe_confidence_interval`:
+        ``"percentile"`` (stationary bootstrap) or ``"studentized"`` (Ledoit &
+        Wolf 2008, better coverage on short or persistent series). Needs at least
+        10 observations. ``None`` (default) skips it.
+    seed:
+        Seed for the interval's resamples, so that the same inputs give the same
+        report. ``None`` draws fresh entropy.
     """
     m = np.asarray(trial_returns, dtype=np.float64)
     if m.ndim != 2 or m.shape[1] < 2:
@@ -340,6 +366,10 @@ def audit_overfitting(
         raise ValueError(f"standard_error must be 'iid' or 'hac', got {standard_error!r}")
     if standard_error == "hac" and t < 10:
         raise ValueError(f"standard_error='hac' needs at least 10 observations, got {t}")
+    if interval not in (None, "percentile", "studentized"):
+        raise ValueError(f"interval must be None, 'percentile' or 'studentized', got {interval!r}")
+    if interval is not None and t < 10:
+        raise ValueError(f"interval needs at least 10 observations, got {t}")
 
     mom = return_moments(m[:, sel])
     se_iid = sharpe_standard_error(mom.sharpe, mom.n_obs, skew=mom.skew, kurtosis=mom.kurtosis)
@@ -386,6 +416,12 @@ def audit_overfitting(
         sharpes, t, method=haircut_method, n_tests=max(eff_trials, n), standard_errors=trial_se
     )
 
+    ci = (
+        None
+        if interval is None
+        else sharpe_confidence_interval(m[:, sel], method=interval, seed=seed)
+    )
+
     return OverfittingAudit(
         selected=sel,
         n_obs=t,
@@ -406,4 +442,5 @@ def audit_overfitting(
         min_track_record_length_hac=mtrl_hac,
         standard_error=standard_error,
         thresholds=thresholds or Thresholds(),
+        sharpe_interval=ci,
     )
