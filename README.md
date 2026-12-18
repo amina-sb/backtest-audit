@@ -147,6 +147,12 @@ noise only : PBO=0.59 over 12870 splits
 with edge  : PBO=0.00, column 3 picked in 100% of splits
 ```
 
+PBO says whether picking the in-sample winner helps, not whether the family
+has an edge: configurations that all share one edge give a PBO around 0.5.
+`res.prob_oos_loss` is how often the in-sample winner lost money
+out-of-sample, and `audit_overfitting` grades a high PBO as `warn` rather than
+`fail` when that is 5% or less (`Thresholds.pbo_shared_edge_loss`).
+
 CSCV evaluates `C(S, S/2)` splits, 184,756 for `S = 20`. With the default
 Sharpe-ratio metric they run in the compiled kernel when it was built
 (`res.backend == "cpp"`), 4-8 times faster than the NumPy path on the machine
