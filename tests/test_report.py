@@ -72,6 +72,12 @@ def test_interval_reaches_the_overfitting_audit(edge_trials):
     direct = audit_overfitting(edge_trials, interval="studentized", seed=3)
     assert rep.overfitting.sharpe_interval == direct.sharpe_interval
     assert json.loads(json.dumps(rep.to_dict()))["overfitting"]["sharpe_interval"] is not None
+    ci = direct.sharpe_interval
+    assert ci is not None
+    line = rep.summary().splitlines()[2]
+    assert line.startswith("    annualised Sharpe 2.47, 95% studentized bootstrap interval")
+    assert line.endswith(f"{ci.upper * math.sqrt(252):.2f}")
+    assert "bootstrap interval" not in audit_backtest(trials=edge_trials).summary()
 
 
 def test_cost_grade_against_assumed_cost(momentum):

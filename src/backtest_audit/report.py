@@ -42,6 +42,7 @@ from backtest_audit.overfitting import (
 )
 from backtest_audit.render import to_html, to_markdown
 from backtest_audit.slippage import CapacityCurve, SlippageModel, capacity_curve
+from backtest_audit.stats import annualize_sharpe
 from backtest_audit.survivorship import SurvivorshipReport, survivorship_hints
 
 __all__ = ["AuditReport", "ReportThresholds", "Section", "audit_backtest"]
@@ -130,6 +131,14 @@ class AuditReport:
         lines = [f"Backtest audit: {self.grade.upper()}"]
         for s in self.sections:
             lines.append(f"  {s.title} [{s.grade.upper()}]")
+            a = self.overfitting
+            if s.key == "overfitting" and a is not None and a.sharpe_interval is not None:
+                ci = a.sharpe_interval
+                lo, hi = (annualize_sharpe(v, a.periods_per_year) for v in (ci.lower, ci.upper))
+                lines.append(
+                    f"    annualised Sharpe {a.sharpe_annualized:.2f}, {ci.confidence:.0%} "
+                    f"{ci.method} bootstrap interval {lo:.2f} to {hi:.2f}"
+                )
             for c in s.checks:
                 lines.append(f"    [{c.grade.upper():4}] {c.name}: {c.detail}")
         return "\n".join(lines)
