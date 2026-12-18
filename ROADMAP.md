@@ -5,10 +5,10 @@
 
 Status legend: `[x]` done, `[ ]` planned.
 
-**Released:** 0.1.0 completes the MVP (stages A-D).
+**Released:** 0.1.0 completes the MVP (stages A-D); 0.2.0 adds the compiled
+CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence.
 
-**Next up:** release 0.2.0 (serial dependence), then the PBO grade that also
-weighs the OOS loss probability (see Ideas). Stage E is complete.
+**Next up:** the PBO grade that also weighs the OOS loss probability (see Ideas).
 
 ## Stage A - Overfitting auditor (done)
 
@@ -81,7 +81,7 @@ Given the returns of every strategy variant that was tried:
 - [x] Wheels in CI (cibuildwheel): Linux x86_64 / aarch64, macOS arm64, Windows x86_64,
       CPython 3.10-3.13, each tested with `--require-kernel`; sdist installed and tested
 
-## Serial dependence (post-MVP, in progress)
+## Serial dependence (post-MVP, done)
 
 - [x] Stationary bootstrap (Politis & Romano 1994) with the Politis-White block length
       (`optimal_block_length`, `stationary_bootstrap_indices`)
@@ -98,6 +98,7 @@ Given the returns of every strategy variant that was tried:
 - [x] Opt-in HAC grading: `audit_overfitting(..., standard_error="hac")` grades PSR,
       DSR, MinTRL and the haircut with the HAC error instead of the i.i.d. one
       (`--standard-error hac`)
+- [x] Release 0.2.0 (compiled kernel, serial dependence)
 
 ## Ideas (post-MVP)
 

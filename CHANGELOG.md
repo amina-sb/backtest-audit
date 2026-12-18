@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
+Compiled CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence.
+
 ### Added
 
 - `benchmarks/bench_cscv.py`: wall-time grid for `probability_of_backtest_overfitting`
@@ -157,5 +161,6 @@ First release: the MVP (stages A-D of the roadmap).
 - The PBO check and the report's overfitting table show how often the in-sample winner
   loses money out of sample, next to PBO.
 
-[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/amina-sb/backtest-audit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/amina-sb/backtest-audit/releases/tag/v0.1.0
