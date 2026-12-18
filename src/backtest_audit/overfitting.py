@@ -71,9 +71,9 @@ class Thresholds:
         when the in-sample winner lost money in at most this share of the
         out-of-sample halves: the configurations share an edge and picking the
         in-sample best adds nothing, which is not the same as having no edge.
-        Zero-mean families of 24 configurations reach a share of 5% or less in
-        about 1% of paths (docs/design.md, section 3). ``None`` grades on PBO
-        alone.
+        In simulated zero-mean families of 24 configurations this moved at
+        most 3% of paths from fail to warn, all of which failed other checks
+        (docs/design.md, section 3). ``None`` grades on PBO alone.
     alpha:
         Significance level for the haircut (adjusted p-value) check.
     se_ratio_warn:
