@@ -7,7 +7,8 @@ Implements, in per-period (non-annualised) Sharpe units:
 * the probabilistic Sharpe ratio, PSR (Bailey & Lopez de Prado 2012),
 * the minimum track record length, MinTRL (Bailey & Lopez de Prado 2012),
 * the expected maximum Sharpe ratio of ``N`` unskilled trials and the
-  deflated Sharpe ratio, DSR (Bailey & Lopez de Prado 2014).
+  deflated Sharpe ratio, DSR (Bailey & Lopez de Prado 2014), also against the
+  expected maximum of correlated trials (:mod:`backtest_audit.trials`).
 
 References
 ----------
@@ -29,11 +30,13 @@ from numpy.typing import ArrayLike
 from scipy.stats import norm
 
 from backtest_audit.stats import return_moments, sharpe_ratio
+from backtest_audit.trials import EffectiveTrials
 
 __all__ = [
     "EULER_MASCHERONI",
     "DeflatedSharpeResult",
     "deflated_sharpe_ratio",
+    "deflated_sharpe_ratio_effective",
     "deflated_sharpe_ratio_from_trials",
     "expected_max_sharpe",
     "min_track_record_length",
@@ -206,14 +209,17 @@ class DeflatedSharpeResult:
     expected_max_sharpe:
         The deflation benchmark ``SR_0`` (per period).
     n_obs, n_trials, sharpe_variance, skew, kurtosis:
-        Inputs used in the test.
+        Inputs used in the test. With an
+        :class:`~backtest_audit.trials.EffectiveTrials` benchmark, ``n_trials``
+        is the effective number of trials and ``sharpe_variance`` the null
+        variance ``1 / (T - 1)`` of an unskilled trial's Sharpe ratio.
     """
 
     dsr: float
     sharpe: float
     expected_max_sharpe: float
     n_obs: int
-    n_trials: int
+    n_trials: float
     sharpe_variance: float
     skew: float
     kurtosis: float
@@ -282,7 +288,7 @@ def deflated_sharpe_ratio_from_trials(
     trial_returns: ArrayLike,
     *,
     selected: int | None = None,
-    n_trials: int | None = None,
+    n_trials: int | EffectiveTrials | None = None,
 ) -> DeflatedSharpeResult:
     """Deflated Sharpe ratio computed directly from a matrix of trial returns.
 
@@ -296,9 +302,15 @@ def deflated_sharpe_ratio_from_trials(
         with the highest Sharpe ratio, i.e. what a researcher who simply
         picks the best backtest would do.
     n_trials:
-        Effective number of independent trials. Defaults to ``N``, the number
-        of columns. Pass a smaller number if the configurations are highly
-        correlated (e.g. from clustering the trials).
+        Number of trials. Defaults to ``N``, the number of columns, and is
+        paired with the cross-sectional variance of their Sharpe ratios.
+        Do not pass a smaller count for correlated configurations: that
+        variance already shrinks with the correlation, and a reduced count on
+        top of it understates the benchmark (docs/design.md, section 2,
+        "Correlated trials"). Pass the result of
+        :func:`~backtest_audit.trials.effective_number_of_trials` on the same
+        returns instead: the benchmark is then the simulated expected maximum
+        of the correlated trials under the null, ``SR_0 = E[max] / sqrt(T - 1)``.
     """
     m = np.asarray(trial_returns, dtype=np.float64)
     if m.ndim != 2:
@@ -308,6 +320,11 @@ def deflated_sharpe_ratio_from_trials(
         raise ValueError("need at least 2 trials to estimate the Sharpe-ratio variance")
     if not np.all(np.isfinite(m)):
         raise ValueError("trial_returns contains NaN or infinite values")
+    if isinstance(n_trials, EffectiveTrials) and n_trials.n_trials != n_cols:
+        raise ValueError(
+            f"effective trials were estimated from {n_trials.n_trials} trials, "
+            f"trial_returns has {n_cols}"
+        )
     sharpes = np.array([sharpe_ratio(m[:, j]) for j in range(n_cols)])
     if np.any(np.isnan(sharpes)):
         raise ValueError("at least one trial has zero variance")
@@ -316,6 +333,14 @@ def deflated_sharpe_ratio_from_trials(
     if not 0 <= selected < n_cols:
         raise ValueError(f"selected must be in [0, {n_cols}), got {selected}")
     moments = return_moments(m[:, selected])
+    if isinstance(n_trials, EffectiveTrials):
+        return deflated_sharpe_ratio_effective(
+            moments.sharpe,
+            moments.n_obs,
+            n_trials,
+            skew=moments.skew,
+            kurtosis=moments.kurtosis,
+        )
     return deflated_sharpe_ratio(
         moments.sharpe,
         moments.n_obs,
@@ -323,4 +348,60 @@ def deflated_sharpe_ratio_from_trials(
         sharpe_variance=float(np.var(sharpes, ddof=1)),
         skew=moments.skew,
         kurtosis=moments.kurtosis,
+    )
+
+
+def deflated_sharpe_ratio_effective(
+    sharpe: float,
+    n_obs: int,
+    trials: EffectiveTrials,
+    *,
+    skew: float = 0.0,
+    kurtosis: float = 3.0,
+    standard_error: float | None = None,
+    null_standard_error: float | None = None,
+) -> DeflatedSharpeResult:
+    """Deflated Sharpe ratio against the expected maximum of correlated trials.
+
+    ``SR_0 = trials.expected_max * se_0``, where ``se_0`` is the standard error
+    of an unskilled trial's Sharpe ratio: ``1 / sqrt(T - 1)`` for i.i.d.
+    returns (the variance factor of :func:`sharpe_standard_error` is 1 at a
+    Sharpe ratio of 0, whatever the skewness and kurtosis).
+
+    Parameters
+    ----------
+    sharpe, n_obs, skew, kurtosis, standard_error:
+        As in :func:`deflated_sharpe_ratio`.
+    trials:
+        Result of :func:`~backtest_audit.trials.effective_number_of_trials`.
+    null_standard_error:
+        ``se_0`` to use instead of ``1 / sqrt(T - 1)``, e.g. scaled by the
+        ratio of a HAC to the i.i.d. standard error for autocorrelated returns.
+    """
+    if null_standard_error is None:
+        se0 = sharpe_standard_error(0.0, n_obs)
+    elif null_standard_error > 0.0 and math.isfinite(null_standard_error):
+        se0 = null_standard_error
+    else:
+        raise ValueError(
+            f"null_standard_error must be positive and finite, got {null_standard_error}"
+        )
+    sr0 = trials.expected_max * se0
+    dsr = probabilistic_sharpe_ratio(
+        sharpe,
+        n_obs,
+        benchmark=sr0,
+        skew=skew,
+        kurtosis=kurtosis,
+        standard_error=standard_error,
+    )
+    return DeflatedSharpeResult(
+        dsr=dsr,
+        sharpe=float(sharpe),
+        expected_max_sharpe=sr0,
+        n_obs=int(n_obs),
+        n_trials=trials.n_effective,
+        sharpe_variance=se0**2,
+        skew=float(skew),
+        kurtosis=float(kurtosis),
     )

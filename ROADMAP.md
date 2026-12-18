@@ -8,8 +8,8 @@ Status legend: `[x]` done, `[ ]` planned.
 **Released:** 0.1.0 completes the MVP (stages A-D); 0.2.0 adds the compiled
 CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence.
 
-**Next up:** an effective number of trials for correlated configurations, for
-the DSR and the haircut (see Ideas), then release 0.3.0.
+**Next up:** release 0.3.0 (effective number of trials, PBO shared-edge grade,
+Sharpe interval in the report card).
 
 ## Stage A - Overfitting auditor (done)
 
@@ -109,12 +109,19 @@ Given the returns of every strategy variant that was tried:
 - [x] Bootstrap interval of the selected Sharpe ratio in the report card and the CLI
       (`interval=`, `--interval percentile|studentized`, `--seed`); reported, not graded
 - [x] Overfitting numbers in the report's JSON
+- [x] Effective number of trials for correlated configurations: the DSR benchmark
+      simulated from the trials' correlation matrix (`effective_number_of_trials`,
+      `--effective-trials`); clustering was prototyped and rejected because even the
+      exact number of groups is anti-conservative (docs/design.md, section 2)
 
 ## Ideas (post-MVP)
 
 - Combinatorial purged cross-validation (CPCV) helper
 - pandas accessor (`df.audit.pbo()`)
-- Effective number of trials from clustering the trial correlation matrix
+- Effective number of tests for Bonferroni / Sidak haircuts of correlated
+  configurations (BHY already holds under any dependence)
+- Correlation of the trials' Sharpe ratios from the long-run covariance, for the
+  effective number of trials under serial dependence
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars
 - Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])

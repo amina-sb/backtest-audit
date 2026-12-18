@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- `DeflatedSharpeResult.n_trials` is a float, so that it can hold an effective number
+  of trials.
+
 - The PBO check of `audit_overfitting` grades a PBO at or above `pbo_fail` as `warn`
   instead of `fail` when the in-sample winner lost money in at most 5% of the
   out-of-sample halves (`Thresholds.pbo_shared_edge_loss`; `None` restores the old
@@ -27,6 +30,21 @@ All notable changes to this project are documented here. The format follows
   `overfitting`, not only its grades.
 - `benchmarks/pbo_oos_loss.py`: PBO, OOS loss probability and grades by family of
   configurations (docs/design.md, section 3).
+- `effective_number_of_trials` (`backtest_audit.trials`): the expected maximum Sharpe
+  ratio of correlated unskilled trials, simulated from the correlation matrix of their
+  returns, and the number of independent trials with the same expected maximum.
+  `deflated_sharpe_ratio_from_trials` and `audit_overfitting` accept the result as
+  `n_trials`; `--effective-trials` on the command line. The report card shows the
+  effective count. `benchmarks/effective_trials.py` measures null and power rejection
+  rates (docs/design.md, section 2, "Correlated trials").
+- `deflated_sharpe_ratio_effective` and `expected_max_normal` as building blocks.
+
+### Fixed
+
+- The `n_trials` documentation of `deflated_sharpe_ratio_from_trials`, `audit_overfitting`
+  and `--n-trials` suggested passing a smaller count for correlated configurations. Paired
+  with the cross-sectional Sharpe-ratio variance this is anti-conservative: with two
+  groups of 50 configurations it rejected a true null 13-17% of the time at 95%.
 
 ## [0.2.0] - 2026-12-17
 

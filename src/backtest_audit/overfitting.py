@@ -37,11 +37,13 @@ from backtest_audit.pbo import PBOResult, probability_of_backtest_overfitting
 from backtest_audit.sharpe import (
     DeflatedSharpeResult,
     deflated_sharpe_ratio,
+    deflated_sharpe_ratio_effective,
     min_track_record_length,
     probabilistic_sharpe_ratio,
     sharpe_standard_error,
 )
 from backtest_audit.stats import annualize_sharpe, return_moments
+from backtest_audit.trials import EffectiveTrials
 
 __all__ = [
     "Check",
@@ -123,6 +125,10 @@ class OverfittingAudit:
 
     ``sharpe_interval`` is the bootstrap confidence interval of the selected
     Sharpe ratio when one was requested; it is reported, not graded.
+
+    ``effective_trials`` is set when the DSR was deflated against the expected
+    maximum of the correlated configurations; ``n_trials`` stays the count used
+    by the haircut.
     """
 
     selected: int
@@ -145,6 +151,7 @@ class OverfittingAudit:
     standard_error: StandardError = "iid"
     thresholds: Thresholds = field(default_factory=Thresholds)
     sharpe_interval: SharpeInterval | None = None
+    effective_trials: EffectiveTrials | None = None
 
     @property
     def haircut(self) -> float:
@@ -163,13 +170,19 @@ class OverfittingAudit:
 
         d = self.dsr.dsr
         grade: Grade = "pass" if d >= th.dsr_pass else "fail" if d < th.dsr_fail else "warn"
+        trials = f"{self.n_trials} unskilled trials"
+        if self.effective_trials is not None:
+            trials = (
+                f"{self.effective_trials.n_trials} correlated unskilled trials, "
+                f"{self.effective_trials.n_effective:.1f} effective"
+            )
         out.append(
             Check(
                 "deflated_sharpe_ratio",
                 d,
                 grade,
                 f"P(true SR > {self.dsr.expected_max_sharpe:.4f}, the expected best of "
-                f"{self.n_trials} unskilled trials) = {d:.3f}",
+                f"{trials}) = {d:.3f}",
             )
         )
 
@@ -243,6 +256,12 @@ class OverfittingAudit:
             f"  Sharpe (annualised)    : {self.sharpe_annualized:.2f}",
             f"  PSR vs 0               : {self.psr:.3f}",
         ]
+        eff = self.effective_trials
+        if eff is not None:
+            lines.append(
+                f"  effective trials       : {eff.n_effective:.1f} "
+                f"(mean correlation {eff.mean_correlation:.2f})"
+            )
         ci = self.sharpe_interval
         if ci is not None:
             lo, hi = (annualize_sharpe(v, self.periods_per_year) for v in (ci.lower, ci.upper))
@@ -280,6 +299,9 @@ class OverfittingAudit:
             "sharpe_interval": None
             if self.sharpe_interval is None
             else asdict(self.sharpe_interval),
+            "effective_trials": None
+            if self.effective_trials is None
+            else self.effective_trials.to_dict(),
             "checks": [asdict(c) for c in self.checks()],
             "thresholds": asdict(self.thresholds),
         }
@@ -294,7 +316,7 @@ def audit_overfitting(
     trial_returns: ArrayLike,
     *,
     selected: int | None = None,
-    n_trials: int | None = None,
+    n_trials: int | EffectiveTrials | None = None,
     periods_per_year: float = 252.0,
     n_splits: int = 16,
     haircut_method: HaircutMethod = "bhy",
@@ -316,8 +338,14 @@ def audit_overfitting(
         Column of the configuration you intend to trade. Defaults to the
         highest Sharpe ratio.
     n_trials:
-        Effective number of independent trials for the DSR and the haircut.
-        Defaults to ``N``.
+        Number of trials for the DSR and the haircut. Defaults to ``N``. A
+        larger count accounts for configurations that were tried but are not
+        in ``trial_returns``; a smaller one is only used by the DSR and is
+        anti-conservative there for correlated configurations (see
+        :func:`~backtest_audit.sharpe.deflated_sharpe_ratio_from_trials`).
+        Pass :func:`~backtest_audit.trials.effective_number_of_trials` of
+        ``trial_returns`` instead to deflate against the expected maximum of
+        the correlated configurations; the haircut then counts ``N`` tests.
     periods_per_year:
         Used only to annualise Sharpe ratios for display.
     n_splits:
@@ -361,7 +389,16 @@ def audit_overfitting(
     sel = int(np.argmax(sharpes)) if selected is None else int(selected)
     if not 0 <= sel < n:
         raise ValueError(f"selected must be in [0, {n}), got {sel}")
-    eff_trials = n if n_trials is None else int(n_trials)
+    effective: EffectiveTrials | None = None
+    if isinstance(n_trials, EffectiveTrials):
+        if n_trials.n_trials != n:
+            raise ValueError(
+                f"effective trials were estimated from {n_trials.n_trials} trials, "
+                f"trial_returns has {n}"
+            )
+        effective, eff_trials = n_trials, n
+    else:
+        eff_trials = n if n_trials is None else int(n_trials)
     if standard_error not in ("iid", "hac"):
         raise ValueError(f"standard_error must be 'iid' or 'hac', got {standard_error!r}")
     if standard_error == "hac" and t < 10:
@@ -376,15 +413,31 @@ def audit_overfitting(
     se_hac = sharpe_hac_standard_error(m[:, sel]) if t >= 10 else math.nan
     se = se_hac if standard_error == "hac" else None
 
-    dsr = deflated_sharpe_ratio(
-        mom.sharpe,
-        mom.n_obs,
-        n_trials=eff_trials,
-        sharpe_variance=float(np.var(sharpes, ddof=1)),
-        skew=mom.skew,
-        kurtosis=mom.kurtosis,
-        standard_error=se,
-    )
+    if effective is None:
+        dsr = deflated_sharpe_ratio(
+            mom.sharpe,
+            mom.n_obs,
+            n_trials=eff_trials,
+            sharpe_variance=float(np.var(sharpes, ddof=1)),
+            skew=mom.skew,
+            kurtosis=mom.kurtosis,
+            standard_error=se,
+        )
+        sr0_hac = dsr.expected_max_sharpe
+    else:
+        # The null error of an unskilled trial scales with serial dependence
+        # like the selected one's, so the benchmark grows by the same ratio.
+        se0 = sharpe_standard_error(0.0, t)
+        sr0_hac = effective.expected_max * se0 * se_hac / se_iid
+        dsr = deflated_sharpe_ratio_effective(
+            mom.sharpe,
+            mom.n_obs,
+            effective,
+            skew=mom.skew,
+            kurtosis=mom.kurtosis,
+            standard_error=se,
+            null_standard_error=None if se is None else se0 * se_hac / se_iid,
+        )
     psr = probabilistic_sharpe_ratio(
         mom.sharpe, mom.n_obs, skew=mom.skew, kurtosis=mom.kurtosis, standard_error=se
     )
@@ -393,7 +446,7 @@ def audit_overfitting(
         dsr_hac = mtrl_hac = math.nan
     else:
         dsr_hac = probabilistic_sharpe_ratio(
-            mom.sharpe, mom.n_obs, benchmark=dsr.expected_max_sharpe, standard_error=se_hac
+            mom.sharpe, mom.n_obs, benchmark=sr0_hac, standard_error=se_hac
         )
         # MinTRL - 1 is proportional to the per-observation variance of the
         # Sharpe ratio, so it scales with the squared ratio of the errors.
@@ -443,4 +496,5 @@ def audit_overfitting(
         standard_error=standard_error,
         thresholds=thresholds or Thresholds(),
         sharpe_interval=ci,
+        effective_trials=effective,
     )

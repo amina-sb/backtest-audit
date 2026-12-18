@@ -10,6 +10,8 @@ The package is organised by audit stage:
   returns: block-length selection and Sharpe-ratio confidence intervals.
 * :mod:`backtest_audit.hac` - HAC (long-run variance) standard errors, including
   the Sharpe ratio's.
+* :mod:`backtest_audit.trials` - effective number of trials for correlated
+  configurations.
 * :mod:`backtest_audit.pbo` - probability of backtest overfitting (CSCV).
 * :mod:`backtest_audit.haircut` - multiple-testing Sharpe-ratio haircuts.
 * :mod:`backtest_audit.leakage` - look-ahead detection for signal pipelines.
@@ -59,6 +61,7 @@ from backtest_audit.report import AuditReport, ReportThresholds, Section, audit_
 from backtest_audit.sharpe import (
     DeflatedSharpeResult,
     deflated_sharpe_ratio,
+    deflated_sharpe_ratio_effective,
     deflated_sharpe_ratio_from_trials,
     expected_max_sharpe,
     min_track_record_length,
@@ -78,6 +81,11 @@ from backtest_audit.survivorship import (
     UniverseHint,
     survivorship_hints,
 )
+from backtest_audit.trials import (
+    EffectiveTrials,
+    effective_number_of_trials,
+    expected_max_normal,
+)
 
 __version__ = "0.2.0"
 
@@ -88,6 +96,7 @@ __all__ = [
     "CostSensitivity",
     "DeflatedSharpeResult",
     "DelayProfile",
+    "EffectiveTrials",
     "HaircutResult",
     "LeakageViolation",
     "OverfittingAudit",
@@ -111,7 +120,10 @@ __all__ = [
     "cost_sensitivity",
     "deannualize_sharpe",
     "deflated_sharpe_ratio",
+    "deflated_sharpe_ratio_effective",
     "deflated_sharpe_ratio_from_trials",
+    "effective_number_of_trials",
+    "expected_max_normal",
     "expected_max_sharpe",
     "future_perturbation_test",
     "haircut_sharpe_ratios",

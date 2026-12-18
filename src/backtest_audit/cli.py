@@ -24,6 +24,7 @@ from backtest_audit.overfitting import _SEVERITY
 from backtest_audit.readers import Table, read_table
 from backtest_audit.report import AuditReport, audit_backtest
 from backtest_audit.slippage import SlippageModel
+from backtest_audit.trials import EffectiveTrials, effective_number_of_trials
 
 __all__ = ["main"]
 
@@ -64,11 +65,19 @@ def _parser() -> argparse.ArgumentParser:
         help="configuration you intend to trade, by column name or 0-based number "
         "(default: best in-sample Sharpe ratio)",
     )
-    g.add_argument(
+    n_trials = g.add_mutually_exclusive_group()
+    n_trials.add_argument(
         "--n-trials",
         type=int,
         metavar="N",
-        help="effective number of independent trials (default: number of columns)",
+        help="number of trials for the DSR and the haircut, e.g. to count configurations "
+        "missing from --trials (default: number of columns)",
+    )
+    n_trials.add_argument(
+        "--effective-trials",
+        action="store_true",
+        help="deflate the Sharpe ratio against the expected maximum of the correlated "
+        "configurations instead of N independent ones",
     )
     g.add_argument(
         "--haircut-method",
@@ -93,7 +102,8 @@ def _parser() -> argparse.ArgumentParser:
         "--seed",
         type=int,
         default=0,
-        help="seed for the interval's resamples (default: %(default)s)",
+        help="seed for the interval's resamples and the effective-trials simulation "
+        "(default: %(default)s)",
     )
     g.add_argument(
         "-j",
@@ -200,8 +210,9 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
         parser.error("--positions and --returns must be given together")
     if args.trials is None and args.positions is None and args.universe is None:
         parser.error("nothing to audit: give --trials, --positions/--returns or --universe")
-    if (args.selected is not None or args.n_trials is not None) and args.trials is None:
-        parser.error("--selected and --n-trials need --trials")
+    trial_options = (args.selected, args.n_trials, args.effective_trials or None)
+    if args.trials is None and any(o is not None for o in trial_options):
+        parser.error("--selected, --n-trials and --effective-trials need --trials")
     market = (args.volatility, args.dollar_volume)
     if args.capital is not None:
         if args.positions is None:
@@ -214,9 +225,13 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
     kw: dict[str, Any] = {}
     if args.trials is not None:
         trials = _read(args.trials)
-        kw.update(
-            trials=trials.values, selected=_selected(trials, args.selected), n_trials=args.n_trials
-        )
+        n: int | EffectiveTrials | None = args.n_trials
+        if args.effective_trials:
+            try:
+                n = effective_number_of_trials(trials.values, seed=args.seed)
+            except ValueError as e:
+                raise InputError(f"{args.trials}: {e}") from None
+        kw.update(trials=trials.values, selected=_selected(trials, args.selected), n_trials=n)
     if args.positions is not None:
         positions = _read(args.positions)
         kw.update(positions=positions.values, returns=_aligned(args.returns, positions).values)

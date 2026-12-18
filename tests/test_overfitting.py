@@ -12,6 +12,7 @@ from backtest_audit.sharpe import (
     probabilistic_sharpe_ratio,
 )
 from backtest_audit.stats import return_moments
+from backtest_audit.trials import effective_number_of_trials
 
 
 @pytest.fixture(scope="module")
@@ -267,6 +268,42 @@ def test_hac_grading_validation():
         audit_overfitting(rng.normal(0.001, 0.01, size=(9, 4)), standard_error="hac")
     with pytest.raises(ValueError, match="'iid' or 'hac'"):
         audit_overfitting(rng.normal(0.001, 0.01, size=(50, 4)), standard_error="nw")
+
+
+def test_effective_trials_in_the_audit(shared_edge_trials):
+    eff = effective_number_of_trials(shared_edge_trials)
+    plain = audit_overfitting(shared_edge_trials)
+    res = audit_overfitting(shared_edge_trials, n_trials=eff)
+    assert res.effective_trials is eff
+    assert res.n_trials == 24
+    assert res.dsr == deflated_sharpe_ratio_from_trials(shared_edge_trials, n_trials=eff)
+    # PBO and the haircut do not change.
+    assert res.haircut_adjusted_p_value == plain.haircut_adjusted_p_value
+    assert res.pbo is not None and plain.pbo is not None and res.pbo.pbo == plain.pbo.pbo
+    (check,) = [c for c in res.checks() if c.name == "deflated_sharpe_ratio"]
+    assert f"24 correlated unskilled trials, {eff.n_effective:.1f} effective" in check.detail
+    assert "effective trials" in res.summary()
+    d = json.loads(json.dumps(res.to_dict()))
+    assert d["effective_trials"]["n_effective"] == pytest.approx(eff.n_effective)
+    assert plain.to_dict()["effective_trials"] is None
+
+
+def test_effective_trials_scale_the_benchmark_with_the_hac_error():
+    rng = np.random.default_rng(6)
+    m = _overlapping_trials(rng, 1_500, 20, window=5, edge=0.004)
+    eff = effective_number_of_trials(m)
+    iid = audit_overfitting(m, n_trials=eff)
+    hac = audit_overfitting(m, n_trials=eff, standard_error="hac")
+    ratio = iid.se_ratio
+    assert ratio > 1.5
+    assert hac.dsr.expected_max_sharpe == pytest.approx(iid.dsr.expected_max_sharpe * ratio)
+    assert hac.dsr.dsr == pytest.approx(iid.dsr_hac)
+
+
+def test_effective_trials_must_match_the_audited_matrix(edge_trials):
+    eff = effective_number_of_trials(edge_trials[:, :10])
+    with pytest.raises(ValueError, match="estimated from 10 trials"):
+        audit_overfitting(edge_trials, n_trials=eff)
 
 
 def test_no_interval_by_default(edge_trials):
