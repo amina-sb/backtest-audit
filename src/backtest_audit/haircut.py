@@ -35,6 +35,7 @@ Wiley.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -211,17 +212,26 @@ def maxt_adjusted_pvalues(
     correlation: ArrayLike,
     *,
     two_sided: bool = True,
+    step_down: bool = False,
     n_draws: int = 10_000,
     seed: int | None = 0,
 ) -> NDArray[np.float64]:
-    """Single-step max-T adjusted p-values for jointly normal test statistics.
+    """Max-T adjusted p-values for jointly normal test statistics.
 
-    The adjusted p-value of statistic ``t_i`` is the probability that the
-    largest of ``N`` null statistics reaches it,
+    Single-step (default): the adjusted p-value of statistic ``t_i`` is the
+    probability that the largest of ``N`` null statistics reaches it,
     ``P(max_j |Z_j| >= |t_i|)`` with ``Z ~ N(0, C)`` (``max_j Z_j >= t_i``
     one-sided). It controls the family-wise error rate like Bonferroni and
     Sidak but uses the correlation between the tests: copies of one test need
     no adjustment, independent tests get Sidak's.
+
+    Step-down (``step_down=True``, Westfall & Young 1993, algorithm 2.8): with
+    the tests ranked by decreasing ``|t|``, the test ranked ``r`` is compared
+    with the maximum over itself and the tests ranked below it only, and the
+    adjusted p-values are made non-decreasing in rank. The largest statistic
+    gets the single-step value; the others get smaller ones, so more of them
+    are rejected at the same family-wise error rate. Independent tests get
+    Holm's step-down Sidak.
 
     Each tail probability is estimated from simulated null statistics. Below
     0.25, an importance sampler takes over that draws from the mixture of the
@@ -229,7 +239,7 @@ def maxt_adjusted_pvalues(
     ``Z | |Z_i| >= c``; its estimate ``N p / #{j : |Z_j| >= c}`` always lies in
     ``[p, N p]`` (docs/design.md, section 4). Results are clipped to the exact
     bounds: the raw p-value below, Sidak (two-sided, valid for any correlation)
-    or Bonferroni (one-sided) above.
+    or Bonferroni (one-sided) above, each over the tests in the maximum.
 
     Parameters
     ----------
@@ -241,10 +251,13 @@ def maxt_adjusted_pvalues(
         Sharpe ratios, that of the strategies' returns.
     two_sided:
         Two-sided (default) or one-sided (large positive statistics) tests.
+    step_down:
+        Use the step-down adjustment instead of the single-step one.
     n_draws:
         Simulated null vectors for the plain estimate and again for each
         threshold that needs the importance sampler. The cost is
-        ``O(n_draws * N^2)`` plus ``O(n_draws * N)`` per such threshold.
+        ``O(n_draws * N^2)`` plus ``O(n_draws * N)`` per such threshold; the
+        step-down adjustment can need one per test.
     seed:
         Seed for the simulation; ``None`` draws fresh entropy.
 
@@ -263,13 +276,7 @@ def maxt_adjusted_pvalues(
     n = t.size
     factor = correlation_factor(_validated_correlation(correlation, n))
 
-    if two_sided:
-        p = 2.0 * norm.sf(np.abs(t))
-        with np.errstate(divide="ignore"):  # p = 1 gives log(0) and the right bound, 1
-            upper = -np.expm1(n * np.log1p(-p))  # Sidak, 1 - (1 - p)^n
-    else:
-        p = norm.sf(t)
-        upper = np.minimum(n * p, 1.0)
+    p = 2.0 * norm.sf(np.abs(t)) if two_sided else norm.sf(t)
     if n == 1:
         return p
 
@@ -280,9 +287,14 @@ def maxt_adjusted_pvalues(
         return z
 
     z = draw(plain_rng)
-    maxima = np.sort(np.abs(z).max(axis=1) if two_sided else z.max(axis=1))
-
+    if two_sided:
+        z = np.abs(z)
     stat = np.abs(t) if two_sided else t
+
+    if step_down:
+        return _step_down_maxt(stat, p, z, draw, tail_rng, factor, two_sided=two_sided)
+
+    maxima = np.sort(z.max(axis=1))
     thresholds, inverse = np.unique(stat, return_inverse=True)
     hits = n_draws - np.searchsorted(maxima, thresholds, side="left")
     estimate = hits / n_draws
@@ -297,7 +309,59 @@ def maxt_adjusted_pvalues(
                 thresholds[k], everyone, w, cov, tail_rng, two_sided=two_sided
             )
 
-    return np.clip(estimate[inverse], p, upper)
+    return np.clip(estimate[inverse], p, _family_bound(p, n, two_sided=two_sided))
+
+
+def _family_bound(
+    p: NDArray[np.float64], size: int | NDArray[np.intp], *, two_sided: bool
+) -> NDArray[np.float64]:
+    """Exact upper bound on the max-T p-value over ``size`` tests."""
+    if two_sided:
+        with np.errstate(divide="ignore"):  # p = 1 gives log(0) and the right bound, 1
+            bound: NDArray[np.float64] = -np.expm1(size * np.log1p(-p))  # Sidak
+        return bound
+    return np.minimum(size * p, 1.0)  # Bonferroni
+
+
+def _step_down_maxt(
+    stat: NDArray[np.float64],
+    p: NDArray[np.float64],
+    z: NDArray[np.float64],
+    draw: Callable[[np.random.Generator], NDArray[np.float64]],
+    tail_rng: np.random.Generator,
+    factor: NDArray[np.float64],
+    *,
+    two_sided: bool,
+) -> NDArray[np.float64]:
+    n = stat.size
+    order = np.argsort(-stat, kind="stable")
+    # Column r: the largest null statistic among the tests ranked r and below.
+    trailing = np.maximum.accumulate(z[:, order[::-1]], axis=1)[:, ::-1]
+    estimate = np.mean(trailing >= stat[order], axis=0)
+    del trailing
+    p_ranked = p[order]
+    upper = _family_bound(p_ranked, n - np.arange(n), two_sided=two_sided)
+
+    w: NDArray[np.float64] | None = None
+    cov = factor @ factor.T
+    adjusted = np.empty(n)
+    running = 0.0
+    for r in range(n):
+        # Once the running maximum reaches this test's upper bound, its own
+        # estimate cannot change the result.
+        if upper[r] > running:
+            est = float(estimate[r])
+            if est < _IMPORTANCE_BELOW:
+                if w is None:
+                    w = draw(tail_rng)
+                est = _tail_by_importance(
+                    float(stat[order[r]]), order[r:], w, cov, tail_rng, two_sided=two_sided
+                )
+            running = max(running, min(max(est, float(p_ranked[r])), float(upper[r])))
+        adjusted[r] = running
+    out = np.empty(n)
+    out[order] = adjusted
+    return out
 
 
 @dataclass(frozen=True)
