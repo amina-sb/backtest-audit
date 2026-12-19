@@ -1194,7 +1194,117 @@ ratios' correlation is that of the long-run covariance, which is not
 estimated (with `standard_error="hac"` the statistics use HAC errors but `C`
 does not change). Every configuration's returns are needed, so `n_tests`
 larger than `N` is rejected. The single-step adjustment is less powerful than
-a step-down version for the second-best and later configurations.
+the step-down version below for the second-best and later configurations.
+
+### Step-down max-T
+
+The single-step adjustment compares every configuration with the maximum over
+all `N`, including configurations that are clearly real. Once those are
+rejected they cannot be false discoveries, so the others only need to be
+compared with each other. `method="maxt_stepdown"` (Westfall & Young 1993,
+algorithm 2.8) ranks the tests by decreasing `|t|`, with `s_1, ..., s_N` the
+indices in that order and `S_r = {s_r, ..., s_N}`, and sets
+
+```
+p~_(r) = max_{k <= r}  P(max_{j in S_k} |Z_j| >= |t_{s_k}|),   Z ~ N(0, C)
+```
+
+The first rank gets the single-step value. The running maximum makes the
+adjusted p-values non-decreasing in rank, so "reject while `p~ < alpha`" stops
+at the first test it keeps, as a step-down procedure must; tied statistics get
+the same value.
+
+**Why the family-wise error is still controlled.** Let `I_0` be the true nulls
+and `s_k` the highest-ranked of them. Every test ranked above `s_k` is a false
+null, so `S_k` contains `I_0`, and `|t_{s_k}| = max_{j in I_0} |t_j|`. A false
+rejection needs `s_k` rejected, i.e. `|t_{s_k}|` at least the `1 - alpha`
+quantile of `max_{S_k} |Z_j|`, which is at least that of `max_{I_0} |Z_j|`
+because `S_k` is the larger set. The true nulls' statistics are `N(0, C_{I_0})`
+whatever the false nulls are doing (Westfall & Young's subset pivotality, which
+the normal model has by construction), so that event has probability at most
+`alpha`. The argument is Romano & Wolf's (2005) general step-down theorem in
+this model.
+
+Exact bounds, used to clip each rank before the running maximum:
+
+```
+p_(r)  <=  P(max_{S_r} |Z_j| >= |t_(r)|)  <=  1 - (1 - p_(r))^(N - r + 1)
+```
+
+so the result lies between the raw p-value and Holm's step-down Sidak, which it
+equals for independent tests; exact copies keep their raw p-values (one-sided:
+Bonferroni over `S_r`, so at most Holm).
+
+**Estimation.** One `(D, N)` matrix of null draws serves every rank: with the
+columns in rank order, a reversed cumulative maximum gives
+`max_{j in S_r} |Z_j|` for all `r` at once (`O(D N)` after the draws). Below
+0.25 the importance sampler of the previous section runs on `S_r` alone: `i` is
+drawn uniformly from `S_r` and the count `K` runs over `S_r`, so each term lies
+in `[p, |S_r| p]`. A rank whose upper bound does not exceed the running maximum
+cannot change the result and is skipped. Every tail rank still costs one
+`O(D |S_r|)` pass, against one per distinct threshold for single-step; on the
+same inputs the step-down adjustment took 1.2-1.3x as long (`N = 100`,
+equicorrelated returns with correlation 0.5: 0.24 s vs 0.28 s; `N = 1,000`:
+1.8 s vs 2.2 s with `t ~ N(0, 1)` and 23.6 s vs 30.4 s with `t ~ N(0, 2^2)`,
+where many more statistics fall in the tail; one 2.3 GHz core).
+
+In theory the step-down value never exceeds the single-step one. The two
+estimates use different importance draws, so on one input a runner-up's
+step-down estimate can exceed its single-step estimate by the Monte Carlo
+error (0.2% for one runner-up of a correlated 100-test example). Taking the smaller of the two would remove
+that, but the minimum of two noisy estimates is biased low, i.e.
+anti-conservative, so it is not done.
+
+**When it matters.** The best configuration gets the same adjusted p-value
+either way, so the audit's haircut changes only when `selected` is a
+runner-up. Researchers who report several surviving configurations, or pick
+one for reasons other than its Sharpe ratio, get the extra power.
+
+**Measured.** `benchmarks/maxt_stepdown.py --paths 500`: 100 configurations of
+1,000 daily normal returns in independent groups; every configuration of the
+listed groups has the stated annual Sharpe ratio, the others none. FWER: share
+of paths on which any configuration without an edge is rejected at 5%. Power:
+average share of the configurations with an edge that are rejected, and of the
+weakest group alone.
+
+| family | method | FWER | power | power, weakest group |
+|---|---|---:|---:|---:|
+| 10 of 100 independent, SR 1.5 | Holm | 5.0% | 31.5% | 31.5% |
+| | max-T | 5.2% | 31.5% | 31.5% |
+| | step-down max-T | 5.2% | 31.6% | 31.6% |
+| 5 groups of 20, rho = 0.9, SR 2.0 / 1.0 | Holm | 1.0% | 39.3% | 6.8% |
+| | max-T | 3.6% | 48.0% | 12.9% |
+| | step-down max-T | 4.6% | 49.1% | 14.5% |
+| 2 groups of 50, rho = 0.9, SR 2.0 / 1.2 | Holm | - | 48.3% | 22.0% |
+| | max-T | - | 58.4% | 30.5% |
+| | step-down max-T | - | 65.2% | 41.3% |
+| 10 groups of 10, rho = 0.5, SR 2.0 / 1.5 / 1.0 | Holm | 2.0% | 36.9% | 5.9% |
+| | max-T | 2.0% | 37.1% | 6.0% |
+| | step-down max-T | 2.6% | 38.1% | 6.6% |
+
+The Monte Carlo error is about 1 point for the FWER cells and 1-2 points for
+the power cells. The gain follows the share of the family's *effective* tests
+that are rejected first: with 2 correlated groups, rejecting the strong one
+halves the competition for the weak one (11 points on the weakest group); with
+5 groups it removes a fifth (1.6 points); with independent configurations and
+a small edge few configurations are rejected early, and both max-T versions
+behave like Holm.
+The FWER stays below 5% throughout; step-down spends part of the slack that
+single-step leaves when some configurations are real.
+
+Alternatives considered:
+
+- *Closed testing* over all subsets (Marcus, Peritz & Gabriel 1976) is the
+  most powerful family-wise procedure but needs `2^N - 1` intersection tests;
+  with max-T statistics and subset pivotality it reduces to exactly this
+  step-down shortcut.
+- *Step-up procedures* (Hochberg 1988) are more powerful than Holm but rely on
+  the Simes inequality, proven for positively dependent (MTP2) statistics
+  (Sarkar 1998); absolute values of correlated normals with mixed-sign
+  correlations are not covered, and the strategies' correlations can be
+  negative (long/short variants).
+- *Bootstrap step-down* (Romano & Wolf 2005): same algorithm with resampled
+  statistics; listed with the bootstrap max-T under section 4's alternatives.
 
 ## 5. One-call audit (`overfitting.py`)
 
@@ -1778,6 +1888,10 @@ inventing delisting returns.
   Management* 42(1).
 - Higham, N. J. (2002). *Accuracy and Stability of Numerical Algorithms*,
   2nd ed. SIAM.
+- Hochberg, Y. (1988). A Sharper Bonferroni Procedure for Multiple Tests of
+  Significance. *Biometrika* 75(4).
+- Holm, S. (1979). A Simple Sequentially Rejective Multiple Test Procedure.
+  *Scandinavian Journal of Statistics* 6(2).
 - Knuth, D. E. (2011). *The Art of Computer Programming, Volume 4A:
   Combinatorial Algorithms, Part 1*. Addison-Wesley. Section 7.2.1.3.
 - Kyle, A. S. (1985). Continuous Auctions and Insider Trading.
@@ -1794,6 +1908,9 @@ inventing delisting returns.
   Crisis in Financial Research. *Journal of Financial Data Science* 1(1).
 - Lopez de Prado, M. and Lewis, M. J. (2019). Detection of False Investment
   Strategies Using Unsupervised Learning Methods. *Quantitative Finance* 19(9).
+- Marcus, R., Peritz, E. and Gabriel, K. R. (1976). On Closed Testing
+  Procedures with Special Reference to Ordered Analysis of Variance.
+  *Biometrika* 63(3).
 - Mertens, E. (2002). Comments on Variance of the IID Estimator in Lo (2002).
   Working paper, University of Basel.
 - Nyholt, D. R. (2004). A Simple Correction for Multiple Testing for
@@ -1811,6 +1928,8 @@ inventing delisting returns.
   Dependent Bootstrap. *Econometric Reviews* 23(1).
 - Romano, J. P. and Wolf, M. (2005). Stepwise Multiple Testing as Formalized
   Data Snooping. *Econometrica* 73(4).
+- Sarkar, S. K. (1998). Some Probability Inequalities for Ordered MTP2 Random
+  Variables: A Proof of the Simes Conjecture. *Annals of Statistics* 26(2).
 - Shumway, T. (1997). The Delisting Bias in CRSP Data. *Journal of Finance* 52(1).
 - Sidak, Z. (1967). Rectangular Confidence Regions for the Means of
   Multivariate Normal Distributions. *Journal of the American Statistical
