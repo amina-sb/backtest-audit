@@ -173,6 +173,39 @@ def _validated_correlation(corr: ArrayLike, n: int) -> NDArray[np.float64]:
     return c
 
 
+def _tail_by_importance(
+    c: float,
+    subset: NDArray[np.intp],
+    w: NDArray[np.float64],
+    cov: NDArray[np.float64],
+    rng: np.random.Generator,
+    *,
+    two_sided: bool,
+) -> float:
+    """Importance-sampling estimate of ``P(max_{j in subset} |Z_j| >= c)``.
+
+    ``w`` holds ``(D, N)`` draws from ``N(0, cov)``; only the columns in
+    ``subset`` enter the maximum (docs/design.md, section 4).
+    """
+    p_c = 2.0 * norm.sf(c) if two_sided else norm.sf(c)
+    if p_c == 0.0:
+        return 0.0
+    n_draws = w.shape[0]
+    # Draw Z | Z_i in the tail for i chosen uniformly from the subset: Z_i from
+    # the truncated normal, the rest from N(0, C) conditioned on Z_i.
+    i = subset[rng.integers(subset.size, size=n_draws)]
+    u = rng.uniform(size=n_draws)
+    if two_sided:
+        zi = norm.isf(0.5 * u * p_c) * rng.choice((-1.0, 1.0), size=n_draws)
+    else:
+        zi = norm.isf(u * p_c)
+    rows = np.arange(n_draws)
+    cond = w[:, subset] + cov[i[:, None], subset] * (zi - w[rows, i])[:, None]
+    exceed = np.abs(cond) >= c if two_sided else cond >= c
+    count = np.maximum(exceed.sum(axis=1), 1)
+    return float(subset.size * p_c * np.mean(1.0 / count))
+
+
 def maxt_adjusted_pvalues(
     statistics: ArrayLike,
     correlation: ArrayLike,
@@ -258,25 +291,11 @@ def maxt_adjusted_pvalues(
     if rare.size:
         w = draw(tail_rng)
         cov = factor @ factor.T  # covariance of the simulated vectors
-        rows = np.arange(n_draws)
+        everyone = np.arange(n)
         for k in rare:
-            c = thresholds[k]
-            p_c = 2.0 * norm.sf(c) if two_sided else norm.sf(c)
-            if p_c == 0.0:
-                estimate[k] = 0.0
-                continue
-            # Draw Z | Z_i in the tail for a uniformly chosen i: Z_i from the
-            # truncated normal, the rest from N(0, C) conditioned on Z_i.
-            i = tail_rng.integers(n, size=n_draws)
-            u = tail_rng.uniform(size=n_draws)
-            if two_sided:
-                zi = norm.isf(0.5 * u * p_c) * tail_rng.choice((-1.0, 1.0), size=n_draws)
-            else:
-                zi = norm.isf(u * p_c)
-            cond = w + cov[i] * (zi - w[rows, i])[:, None]
-            exceed = np.abs(cond) >= c if two_sided else cond >= c
-            count = np.maximum(exceed.sum(axis=1), 1)
-            estimate[k] = n * p_c * np.mean(1.0 / count)
+            estimate[k] = _tail_by_importance(
+                thresholds[k], everyone, w, cov, tail_rng, two_sided=two_sided
+            )
 
     return np.clip(estimate[inverse], p, upper)
 
