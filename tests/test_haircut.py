@@ -4,7 +4,12 @@ import numpy as np
 import pytest
 from scipy.stats import norm
 
-from backtest_audit.haircut import adjust_pvalues, haircut_sharpe_ratios, sharpe_pvalues
+from backtest_audit.haircut import (
+    adjust_pvalues,
+    haircut_sharpe_ratios,
+    maxt_adjusted_pvalues,
+    sharpe_pvalues,
+)
 
 P = np.array([0.01, 0.04, 0.03, 0.005])
 
@@ -154,3 +159,92 @@ def test_per_strategy_standard_errors():
 def test_standard_errors_validation(se):
     with pytest.raises(ValueError):
         sharpe_pvalues([0.1, 0.2, 0.3], 100, standard_errors=se)
+
+
+def _equicorrelated(n, rho):
+    c = np.full((n, n), rho)
+    np.fill_diagonal(c, 1.0)
+    return c
+
+
+def _one_factor_maxt(c, n, rho):
+    """Exact P(max |Z_j| >= c) for n equicorrelated standard normals."""
+    from scipy.integrate import quad
+
+    a, b = math.sqrt(rho), math.sqrt(1.0 - rho)
+
+    def integrand(x):
+        inside = norm.cdf((c - a * x) / b) - norm.cdf((-c - a * x) / b)
+        return norm.pdf(x) * -math.expm1(n * math.log(inside)) if inside > 0 else norm.pdf(x)
+
+    return quad(integrand, -12, 12, limit=400, points=[0.0])[0]
+
+
+def test_maxt_with_independent_tests_is_sidak():
+    t = np.linspace(0.0, 5.0, 30)
+    adj = maxt_adjusted_pvalues(t, np.eye(30))
+    np.testing.assert_allclose(adj, adjust_pvalues(2 * norm.sf(t), "sidak"), rtol=0.03)
+
+
+def test_maxt_with_copies_needs_no_adjustment():
+    t = np.linspace(0.5, 5.0, 20)
+    adj = maxt_adjusted_pvalues(t, np.ones((20, 20)))
+    np.testing.assert_allclose(adj, 2 * norm.sf(t), rtol=0.03)
+
+
+@pytest.mark.parametrize("c", [1.0, 2.5, 3.5, 4.5, 5.5])
+def test_maxt_matches_the_one_factor_closed_form(c):
+    n, rho = 50, 0.9
+    t = np.zeros(n)
+    t[0] = c
+    adj = maxt_adjusted_pvalues(t, _equicorrelated(n, rho), n_draws=20_000)
+    assert adj[0] == pytest.approx(_one_factor_maxt(c, n, rho), rel=0.03)
+
+
+def test_maxt_one_sided_independent_is_sidak():
+    t = np.array([-1.0, 0.5, 2.0, 3.0, 4.0])
+    adj = maxt_adjusted_pvalues(t, np.eye(5), two_sided=False, n_draws=40_000)
+    np.testing.assert_allclose(adj, 1 - (1 - norm.sf(t)) ** 5, rtol=0.03)
+
+
+def test_maxt_stays_within_the_exact_bounds_and_is_monotone():
+    rng = np.random.default_rng(3)
+    x = rng.standard_normal((500, 40)) @ rng.standard_normal((40, 40))
+    corr = np.corrcoef(x, rowvar=False)
+    t = rng.normal(0.0, 2.0, size=40)
+    adj = maxt_adjusted_pvalues(t, corr)
+    p = 2 * norm.sf(np.abs(t))
+    assert np.all(adj >= p)
+    assert np.all(adj <= adjust_pvalues(p, "sidak") + 1e-15)
+    order = np.argsort(np.abs(t))
+    assert np.all(np.diff(adj[order]) <= 1e-12)
+
+
+def test_maxt_is_reproducible_with_a_seed():
+    t = np.array([1.0, 2.0, 3.5, 4.5])
+    corr = _equicorrelated(4, 0.5)
+    a = maxt_adjusted_pvalues(t, corr, seed=7)
+    np.testing.assert_array_equal(a, maxt_adjusted_pvalues(t, corr, seed=7))
+    assert not np.array_equal(a, maxt_adjusted_pvalues(t, corr, seed=8))
+
+
+def test_maxt_single_test_and_huge_statistics():
+    np.testing.assert_allclose(maxt_adjusted_pvalues([2.0], [[1.0]]), [2 * norm.sf(2.0)])
+    adj = maxt_adjusted_pvalues([50.0, 1.0], np.eye(2))
+    assert adj[0] == 0.0
+    assert 0 < adj[1] < 1
+
+
+@pytest.mark.parametrize(
+    "corr,match",
+    [
+        (np.eye(2), r"\(3, 3\)"),
+        ([[1, 0.5, 0], [0.4, 1, 0], [0, 0, 1]], "symmetric"),
+        ([[2, 0, 0], [0, 1, 0], [0, 0, 1]], "unit diagonal"),
+        ([[1, 0.9, -0.9], [0.9, 1, 0.9], [-0.9, 0.9, 1]], "semi-definite"),
+        ([[1, np.nan, 0], [np.nan, 1, 0], [0, 0, 1]], "NaN"),
+    ],
+)
+def test_maxt_correlation_validation(corr, match):
+    with pytest.raises(ValueError, match=match):
+        maxt_adjusted_pvalues([1.0, 2.0, 3.0], corr)

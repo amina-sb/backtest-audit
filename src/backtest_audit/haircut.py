@@ -16,6 +16,10 @@ Supported adjustments:
 * ``"bhy"`` - false discovery rate under arbitrary dependence
   (Benjamini & Yekutieli 2001), the method Harvey & Liu recommend
 * ``"bh"`` - false discovery rate under independence (Benjamini & Hochberg 1995)
+* ``"maxt"`` - family-wise error rate for correlated tests: the single-step
+  max-T adjustment (Westfall & Young 1993), ``P(max_j |Z_j| >= |t_i|)`` with
+  ``Z ~ N(0, C)`` and ``C`` the correlation matrix of the strategies' returns,
+  simulated by :func:`maxt_adjusted_pvalues`
 
 References
 ----------
@@ -24,6 +28,9 @@ Management 42(1).
 
 Benjamini, Y. and Yekutieli, D. (2001). "The Control of the False Discovery
 Rate in Multiple Testing under Dependency." Annals of Statistics 29(4).
+
+Westfall, P. H. and Young, S. S. (1993). *Resampling-Based Multiple Testing.*
+Wiley.
 """
 
 from __future__ import annotations
@@ -35,16 +42,25 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.stats import norm
 
+from backtest_audit.trials import correlation_factor
+
 __all__ = [
     "HaircutMethod",
     "HaircutResult",
     "adjust_pvalues",
     "haircut_sharpe_ratios",
+    "maxt_adjusted_pvalues",
     "sharpe_pvalues",
 ]
 
-HaircutMethod = Literal["bonferroni", "sidak", "holm", "bh", "bhy"]
+HaircutMethod = Literal["bonferroni", "sidak", "holm", "bh", "bhy", "maxt"]
 _METHODS = ("bonferroni", "sidak", "holm", "bh", "bhy")
+_CORRELATED_METHODS = ("maxt",)
+
+# Tail probabilities whose plain Monte Carlo estimate is below this are
+# re-estimated with the importance sampler, which has the smaller error there
+# for independent and for strongly correlated tests (docs/design.md, section 4).
+_IMPORTANCE_BELOW = 0.25
 
 
 def _standard_errors(
@@ -135,6 +151,129 @@ def adjust_pvalues(
     adjusted = np.empty(m)
     adjusted[order] = adj_sorted
     return adjusted[:k]
+
+
+def _validated_correlation(corr: ArrayLike, n: int) -> NDArray[np.float64]:
+    c = np.asarray(corr, dtype=np.float64)
+    if c.shape != (n, n):
+        raise ValueError(f"correlation must be ({n}, {n}), got {c.shape}")
+    if not np.all(np.isfinite(c)):
+        raise ValueError("correlation contains NaN or infinite values")
+    if not np.allclose(c, c.T, rtol=0.0, atol=1e-12):
+        raise ValueError("correlation must be symmetric")
+    if not np.allclose(np.diag(c), 1.0, rtol=0.0, atol=1e-12):
+        raise ValueError("correlation must have a unit diagonal")
+    if np.linalg.eigvalsh(c)[0] < -1e-8 * n:
+        raise ValueError("correlation is not positive semi-definite")
+    return c
+
+
+def maxt_adjusted_pvalues(
+    statistics: ArrayLike,
+    correlation: ArrayLike,
+    *,
+    two_sided: bool = True,
+    n_draws: int = 10_000,
+    seed: int | None = 0,
+) -> NDArray[np.float64]:
+    """Single-step max-T adjusted p-values for jointly normal test statistics.
+
+    The adjusted p-value of statistic ``t_i`` is the probability that the
+    largest of ``N`` null statistics reaches it,
+    ``P(max_j |Z_j| >= |t_i|)`` with ``Z ~ N(0, C)`` (``max_j Z_j >= t_i``
+    one-sided). It controls the family-wise error rate like Bonferroni and
+    Sidak but uses the correlation between the tests: copies of one test need
+    no adjustment, independent tests get Sidak's.
+
+    Each tail probability is estimated from simulated null statistics. Below
+    0.25, an importance sampler takes over that draws from the mixture of the
+    conditional laws
+    ``Z | |Z_i| >= c``; its estimate ``N p / #{j : |Z_j| >= c}`` always lies in
+    ``[p, N p]`` (docs/design.md, section 4). Results are clipped to the exact
+    bounds: the raw p-value below, Sidak (two-sided, valid for any correlation)
+    or Bonferroni (one-sided) above.
+
+    Parameters
+    ----------
+    statistics:
+        Test statistics ``t_i``, asymptotically standard normal under the null,
+        e.g. ``SR_i / se_i``.
+    correlation:
+        ``(N, N)`` correlation matrix of the statistics under the null; for
+        Sharpe ratios, that of the strategies' returns.
+    two_sided:
+        Two-sided (default) or one-sided (large positive statistics) tests.
+    n_draws:
+        Simulated null vectors for the plain estimate and again for each
+        threshold that needs the importance sampler. The cost is
+        ``O(n_draws * N^2)`` plus ``O(n_draws * N)`` per such threshold.
+    seed:
+        Seed for the simulation; ``None`` draws fresh entropy.
+
+    Returns
+    -------
+    numpy.ndarray
+        Adjusted p-values in the order of ``statistics``.
+    """
+    t = np.atleast_1d(np.asarray(statistics, dtype=np.float64))
+    if t.ndim != 1 or t.size == 0:
+        raise ValueError("statistics must be a non-empty 1-D array")
+    if not np.all(np.isfinite(t)):
+        raise ValueError("statistics contains NaN or infinite values")
+    if n_draws < 2:
+        raise ValueError(f"n_draws must be at least 2, got {n_draws}")
+    n = t.size
+    factor = correlation_factor(_validated_correlation(correlation, n))
+
+    if two_sided:
+        p = 2.0 * norm.sf(np.abs(t))
+        with np.errstate(divide="ignore"):  # p = 1 gives log(0) and the right bound, 1
+            upper = -np.expm1(n * np.log1p(-p))  # Sidak, 1 - (1 - p)^n
+    else:
+        p = norm.sf(t)
+        upper = np.minimum(n * p, 1.0)
+    if n == 1:
+        return p
+
+    plain_rng, tail_rng = np.random.default_rng(seed).spawn(2)
+
+    def draw(rng: np.random.Generator) -> NDArray[np.float64]:
+        z: NDArray[np.float64] = rng.standard_normal((n_draws, factor.shape[1])) @ factor.T
+        return z
+
+    z = draw(plain_rng)
+    maxima = np.sort(np.abs(z).max(axis=1) if two_sided else z.max(axis=1))
+
+    stat = np.abs(t) if two_sided else t
+    thresholds, inverse = np.unique(stat, return_inverse=True)
+    hits = n_draws - np.searchsorted(maxima, thresholds, side="left")
+    estimate = hits / n_draws
+
+    rare = np.flatnonzero(estimate < _IMPORTANCE_BELOW)
+    if rare.size:
+        w = draw(tail_rng)
+        cov = factor @ factor.T  # covariance of the simulated vectors
+        rows = np.arange(n_draws)
+        for k in rare:
+            c = thresholds[k]
+            p_c = 2.0 * norm.sf(c) if two_sided else norm.sf(c)
+            if p_c == 0.0:
+                estimate[k] = 0.0
+                continue
+            # Draw Z | Z_i in the tail for a uniformly chosen i: Z_i from the
+            # truncated normal, the rest from N(0, C) conditioned on Z_i.
+            i = tail_rng.integers(n, size=n_draws)
+            u = tail_rng.uniform(size=n_draws)
+            if two_sided:
+                zi = norm.isf(0.5 * u * p_c) * tail_rng.choice((-1.0, 1.0), size=n_draws)
+            else:
+                zi = norm.isf(u * p_c)
+            cond = w + cov[i] * (zi - w[rows, i])[:, None]
+            exceed = np.abs(cond) >= c if two_sided else cond >= c
+            count = np.maximum(exceed.sum(axis=1), 1)
+            estimate[k] = n * p_c * np.mean(1.0 / count)
+
+    return np.clip(estimate[inverse], p, upper)
 
 
 @dataclass(frozen=True)
