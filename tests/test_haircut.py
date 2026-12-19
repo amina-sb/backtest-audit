@@ -340,6 +340,26 @@ def test_maxt_haircut_is_milder_than_bonferroni_for_correlated_variants():
     assert maxt.method == "maxt" and maxt.n_tests == 60
 
 
+def test_stepdown_haircut_keeps_the_best_and_relaxes_the_runner_ups():
+    rng = np.random.default_rng(5)
+    t_obs = 1_260
+    a = rng.normal(0, 0.01, size=(t_obs, 1))
+    b = rng.normal(0, 0.01, size=(t_obs, 1))
+    own = rng.normal(0, 0.01, size=(t_obs, 40))
+    trials = np.hstack([0.95 * a + 0.31 * own[:, :20], 0.95 * b + 0.31 * own[:, 20:]])
+    trials[:, :20] += 0.0015  # signal a is real, signal b is weaker
+    trials[:, 20:] += 0.0007
+    sharpes = trials.mean(0) / trials.std(0, ddof=1)
+    corr = np.corrcoef(trials, rowvar=False)
+    single = haircut_sharpe_ratios(sharpes, t_obs, method="maxt", correlation=corr)
+    step = haircut_sharpe_ratios(sharpes, t_obs, method="maxt_stepdown", correlation=corr)
+    best = int(np.argmax(sharpes))
+    assert step.adjusted_p_value[best] == pytest.approx(single.adjusted_p_value[best], rel=0.03)
+    assert np.all(step.adjusted_p_value[20:] < single.adjusted_p_value[20:])
+    assert np.all(np.abs(step.haircut_sharpe) <= np.abs(sharpes))
+    assert step.method == "maxt_stepdown" and step.n_tests == 40
+
+
 def test_maxt_haircut_validation():
     with pytest.raises(ValueError, match="needs the correlation"):
         haircut_sharpe_ratios([0.1, 0.2], 500, method="maxt")
@@ -347,5 +367,8 @@ def test_maxt_haircut_validation():
         haircut_sharpe_ratios([0.1, 0.2], 500, method="maxt", correlation=np.eye(2), n_tests=5)
     with pytest.raises(ValueError, match="only used by"):
         haircut_sharpe_ratios([0.1, 0.2], 500, method="holm", correlation=np.eye(2))
-    with pytest.raises(ValueError, match="maxt_adjusted_pvalues"):
-        adjust_pvalues([0.1, 0.2], "maxt")
+    with pytest.raises(ValueError, match="needs the correlation"):
+        haircut_sharpe_ratios([0.1, 0.2], 500, method="maxt_stepdown")
+    for method in ("maxt", "maxt_stepdown"):
+        with pytest.raises(ValueError, match="maxt_adjusted_pvalues"):
+            adjust_pvalues([0.1, 0.2], method)

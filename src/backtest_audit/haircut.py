@@ -20,6 +20,9 @@ Supported adjustments:
   max-T adjustment (Westfall & Young 1993), ``P(max_j |Z_j| >= |t_i|)`` with
   ``Z ~ N(0, C)`` and ``C`` the correlation matrix of the strategies' returns,
   simulated by :func:`maxt_adjusted_pvalues`
+* ``"maxt_stepdown"`` - the step-down version of ``"maxt"`` (Westfall & Young
+  1993, algorithm 2.8): same family-wise guarantee and the same adjustment for
+  the best strategy, smaller adjusted p-values for the others
 
 References
 ----------
@@ -54,9 +57,9 @@ __all__ = [
     "sharpe_pvalues",
 ]
 
-HaircutMethod = Literal["bonferroni", "sidak", "holm", "bh", "bhy", "maxt"]
+HaircutMethod = Literal["bonferroni", "sidak", "holm", "bh", "bhy", "maxt", "maxt_stepdown"]
 _METHODS = ("bonferroni", "sidak", "holm", "bh", "bhy")
-_CORRELATED_METHODS = ("maxt",)
+_CORRELATED_METHODS = ("maxt", "maxt_stepdown")
 
 # Tail probabilities whose plain Monte Carlo estimate is below this are
 # re-estimated with the importance sampler, which has the smaller error there
@@ -418,8 +421,9 @@ def haircut_sharpe_ratios(
         Number of return observations ``T`` behind each Sharpe ratio.
     method:
         p-value adjustment, see :func:`adjust_pvalues`. ``"bhy"`` is the
-        default, as recommended by Harvey & Liu. ``"maxt"`` uses
-        :func:`maxt_adjusted_pvalues` and needs ``correlation``.
+        default, as recommended by Harvey & Liu. ``"maxt"`` and
+        ``"maxt_stepdown"`` use :func:`maxt_adjusted_pvalues` (single-step and
+        step-down) and need ``correlation``.
     n_tests:
         Total number of strategies tested if more than ``len(sharpes)``.
     two_sided:
@@ -431,10 +435,10 @@ def haircut_sharpe_ratios(
         p-value back to a Sharpe ratio, as in :func:`sharpe_pvalues`.
     correlation:
         ``(N, N)`` correlation matrix of the strategies' returns, for
-        ``method="maxt"`` (``np.corrcoef(returns, rowvar=False)``). Every
+        the max-T methods (``np.corrcoef(returns, rowvar=False)``). Every
         tested strategy must be included, so ``n_tests`` cannot exceed ``N``.
     seed:
-        Seed for the ``"maxt"`` simulation.
+        Seed for the max-T simulation.
 
     Returns
     -------
@@ -453,7 +457,13 @@ def haircut_sharpe_ratios(
                 f"method {method!r} needs every tested strategy; got {sr.size} Sharpe "
                 f"ratios and n_tests={n_tests}"
             )
-        p_adj = maxt_adjusted_pvalues(sr / se, correlation, two_sided=two_sided, seed=seed)
+        p_adj = maxt_adjusted_pvalues(
+            sr / se,
+            correlation,
+            two_sided=two_sided,
+            step_down=method == "maxt_stepdown",
+            seed=seed,
+        )
     else:
         if correlation is not None:
             raise ValueError(f"correlation is only used by {_CORRELATED_METHODS}")
