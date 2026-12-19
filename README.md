@@ -233,6 +233,41 @@ command line use the same benchmark. Rejection rates under the null and the
 reasons clustering the configurations was not used are in
 [docs/design.md](docs/design.md), section 2, "Correlated trials".
 
+The same correlation matrix gives a family-wise haircut that does not count
+the 25 variants of an idea as 25 independent tests. `method="maxt"` simulates
+the probability that the best of the configurations' null t-statistics reaches
+each observed one (same four ideas as above):
+
+```python
+import numpy as np
+from backtest_audit import haircut_sharpe_ratios
+
+rng = np.random.default_rng(4)
+idea = np.repeat(rng.standard_normal((1_000, 4)), 25, axis=1)
+trials = 0.01 * (np.sqrt(0.95) * idea + np.sqrt(0.05) * rng.standard_normal((1_000, 100)))
+trials[:, :25] += 0.0006
+
+sharpes = trials.mean(0) / trials.std(0, ddof=1)
+best = int(np.argmax(sharpes))
+corr = np.corrcoef(trials, rowvar=False)
+
+bonf = haircut_sharpe_ratios(sharpes, n_obs=1_000, method="bonferroni")
+maxt = haircut_sharpe_ratios(sharpes, n_obs=1_000, method="maxt", correlation=corr)
+for name, res in (("bonferroni", bonf), ("maxt", maxt)):
+    print(f"{name:<10}: adj. p={res.adjusted_p_value[best]:.3f}, "
+          f"haircut SR={res.haircut_sharpe[best]:.3f} (from {sharpes[best]:.3f})")
+```
+
+```text
+bonferroni: adj. p=0.004, haircut SR=0.091 (from 0.130)
+maxt      : adj. p=0.001, haircut SR=0.106 (from 0.130)
+```
+
+Both control the family-wise error rate; max-T is never stricter than Sidak
+and needs no adjustment at all for exact copies. `--haircut-method maxt` does
+the same on the command line. Measured error rates are in
+[docs/design.md](docs/design.md), section 4, "Correlated tests: max-T".
+
 ### Serial dependence
 
 PSR, MinTRL and DSR assume i.i.d. returns. When positions overlap, returns are
@@ -675,8 +710,9 @@ this exact command and checks that the output above is current.
 | `sharpe_hac_standard_error(returns, prewhiten=False)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio |
 | `optimal_block_length(returns, kind="stationary")` / `stationary_bootstrap_indices(T, b, n_boot)` / `circular_block_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |
 | `long_run_variance(series, prewhiten=False, bandwidth=None)` | Building block: kernel long-run variance with Andrews' bandwidth |
-| `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None, standard_errors=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY), optionally with HAC errors |
+| `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None, standard_errors=None, correlation=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY, max-T), optionally with HAC errors |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
+| `maxt_adjusted_pvalues(t, correlation, two_sided=True, n_draws=10_000, seed=0)` | Family-wise max-T adjustment for correlated, jointly normal statistics |
 
 ## References
 
