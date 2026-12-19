@@ -10,8 +10,7 @@ CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence; 0.3.0
 handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade).
 
-**Next up:** step-down max-T for the runner-up configurations, then inline
-charts in the HTML report (see Ideas).
+**Next up:** inline charts in the HTML report (see Ideas).
 
 ## Stage A - Overfitting auditor (done)
 
@@ -121,12 +120,17 @@ Given the returns of every strategy variant that was tried:
       families (docs/design.md, section 4)
 - [x] Release 0.3.0 (correlated configurations)
 
+## After 0.3.0
+
+- [x] Step-down max-T (Westfall & Young 1993) for more power on the second-best and
+      later configurations (`haircut_method="maxt_stepdown"`); measured gain on the
+      weakest real group from 0.6 to 11 points, depending on how much of the family
+      is rejected first (docs/design.md, section 4)
+
 ## Ideas (post-MVP)
 
 - Combinatorial purged cross-validation (CPCV) helper
 - pandas accessor (`df.audit.pbo()`)
-- Step-down max-T (Westfall & Young 1993) for more power on the second-best and
-  later configurations
 - Bootstrap max-T (Romano & Wolf 2005) for fat tails and serial dependence
 - Correlation of the trials' Sharpe ratios from the long-run covariance, for the
   effective number of trials under serial dependence

@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Step-down max-T (Westfall & Young 1993, algorithm 2.8):
+  `maxt_adjusted_pvalues(..., step_down=True)`, `method="maxt_stepdown"` in
+  `haircut_sharpe_ratios`, `haircut_method="maxt_stepdown"` in `audit_overfitting` and
+  `audit_backtest`, and `--haircut-method maxt_stepdown`. The best configuration gets
+  the single-step value; runner-ups get smaller adjusted p-values at the same
+  family-wise error rate, which changes the audit when `selected` is not the best.
+- `benchmarks/maxt_stepdown.py`: family-wise error and power of Holm, max-T and
+  step-down max-T on families with several real edges (docs/design.md, section 4).
+
 ## [0.3.0] - 2026-12-18
 
 Correlated configurations: the deflated Sharpe ratio and the family-wise haircut use
