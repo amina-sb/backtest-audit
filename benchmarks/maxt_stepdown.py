@@ -77,7 +77,10 @@ def adjusted(m: np.ndarray, method: str, draws: int, seed: int) -> np.ndarray:
 
 
 def run(fam: Family, paths: int, t: int, draws: int, seed: int) -> np.ndarray:
-    """``(len(METHODS), 3)``: FWER, power, power on the weakest edge group."""
+    """``(len(METHODS), 3)``: FWER, power, power on the weakest edge group.
+
+    The FWER is NaN when every configuration has an edge.
+    """
     rng = np.random.default_rng(seed)
     out = np.zeros((len(METHODS), 3))
     for i in range(paths):
@@ -86,6 +89,8 @@ def run(fam: Family, paths: int, t: int, draws: int, seed: int) -> np.ndarray:
         for k, method in enumerate(METHODS):
             reject = adjusted(m, method, draws, seed=i) < 0.05
             out[k] += (np.any(reject[edge == 0]), reject[edge > 0].mean(), reject[weakest].mean())
+    if len(fam.sharpes) == fam.n_groups:
+        out[:, 0] = np.nan
     return out / paths
 
 
@@ -104,7 +109,8 @@ def main() -> None:
         start = time.perf_counter()
         rates = run(fam, args.paths, args.obs, args.draws, args.seed)
         for method, (fwer, power, weakest) in zip(METHODS, rates, strict=True):
-            print(f"| {fam.name} | {method} | {fwer:.1%} | {power:.1%} | {weakest:.1%} |")
+            cell = "-" if np.isnan(fwer) else f"{fwer:.1%}"
+            print(f"| {fam.name} | {method} | {cell} | {power:.1%} | {weakest:.1%} |")
         print(f"{fam.name}: {time.perf_counter() - start:.0f} s", file=sys.stderr, flush=True)
 
 
