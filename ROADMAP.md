@@ -6,10 +6,12 @@
 Status legend: `[x]` done, `[ ]` planned.
 
 **Released:** 0.1.0 completes the MVP (stages A-D); 0.2.0 adds the compiled
-CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence.
+CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence; 0.3.0
+handles correlated configurations (effective number of trials, max-T haircut,
+shared-edge PBO grade).
 
-**Next up:** release 0.3.0 (effective number of trials, max-T haircut, PBO
-shared-edge grade, Sharpe interval in the report card).
+**Next up:** step-down max-T for the runner-up configurations, then inline
+charts in the HTML report (see Ideas).
 
 ## Stage A - Overfitting auditor (done)
 
@@ -101,7 +103,7 @@ Given the returns of every strategy variant that was tried:
       (`--standard-error hac`)
 - [x] Release 0.2.0 (compiled kernel, serial dependence)
 
-## After 0.2.0
+## 0.3.0 (done)
 
 - [x] Grade PBO together with the OOS loss probability of the IS winner: a failing
       PBO is `warn` when the winner loses money in at most 5% of OOS halves, so a
@@ -117,6 +119,7 @@ Given the returns of every strategy variant that was tried:
       (`haircut_method="maxt"`, `--haircut-method maxt`), importance sampling in the
       tail; holds 5% family-wise error where Bonferroni falls to 0-1% on correlated
       families (docs/design.md, section 4)
+- [x] Release 0.3.0 (correlated configurations)
 
 ## Ideas (post-MVP)
 
