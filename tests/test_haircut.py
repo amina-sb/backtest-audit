@@ -235,6 +235,80 @@ def test_maxt_single_test_and_huge_statistics():
     assert 0 < adj[1] < 1
 
 
+def _holm_sidak(p):
+    order = np.argsort(p, kind="stable")
+    out = np.empty(p.size)
+    out[order] = np.maximum.accumulate(1 - (1 - p[order]) ** (p.size - np.arange(p.size)))
+    return out
+
+
+def test_stepdown_maxt_with_independent_tests_is_holm_sidak():
+    t = np.linspace(0.0, 5.0, 30)
+    adj = maxt_adjusted_pvalues(t, np.eye(30), step_down=True)
+    np.testing.assert_allclose(adj, _holm_sidak(2 * norm.sf(t)), rtol=0.03)
+
+
+def test_stepdown_maxt_one_sided_independent():
+    t = np.array([-1.0, 0.5, 2.0, 3.0, 4.0])
+    adj = maxt_adjusted_pvalues(t, np.eye(5), two_sided=False, step_down=True, n_draws=40_000)
+    expected = np.maximum.accumulate(1 - (1 - norm.sf(t[::-1])) ** np.arange(5, 0, -1))[::-1]
+    np.testing.assert_allclose(adj, expected, rtol=0.03)
+
+
+def test_stepdown_maxt_drops_a_group_once_it_is_rejected():
+    # Two unrelated signals, 25 exact copies each. Once the strong one is
+    # rejected, the weak one competes only with its own copies: raw p-value.
+    corr = np.zeros((50, 50))
+    corr[:25, :25] = corr[25:, 25:] = 1.0
+    t = np.r_[np.full(25, 5.0), np.full(25, 2.2)]
+    p = 2 * norm.sf(2.2)
+    single = maxt_adjusted_pvalues(t, corr)
+    step = maxt_adjusted_pvalues(t, corr, step_down=True)
+    np.testing.assert_allclose(single[25:], 1 - (1 - p) ** 2, rtol=0.03)
+    np.testing.assert_allclose(step[25:], p, rtol=1e-12)
+    np.testing.assert_allclose(step[:25], single[:25], rtol=0.03)
+    assert np.all(step[25:] < 0.05) and np.all(single[25:] > 0.05)
+
+
+@pytest.mark.parametrize("c2", [2.0, 3.0, 4.5])
+def test_stepdown_maxt_matches_the_one_factor_closed_form_on_the_subset(c2):
+    n, rho = 50, 0.9
+    t = np.zeros(n)
+    t[0], t[1] = 6.0, c2
+    adj = maxt_adjusted_pvalues(t, _equicorrelated(n, rho), step_down=True, n_draws=20_000)
+    assert adj[1] == pytest.approx(_one_factor_maxt(c2, n - 1, rho), rel=0.03)
+
+
+def test_stepdown_maxt_bounds_and_ordering():
+    rng = np.random.default_rng(3)
+    x = rng.standard_normal((500, 40)) @ rng.standard_normal((40, 40))
+    corr = np.corrcoef(x, rowvar=False)
+    t = rng.normal(0.0, 2.0, size=40)
+    p = 2 * norm.sf(np.abs(t))
+    single = maxt_adjusted_pvalues(t, corr)
+    step = maxt_adjusted_pvalues(t, corr, step_down=True)
+    assert np.all(step >= p)
+    assert np.all(step <= _holm_sidak(p) + 1e-15)
+    order = np.argsort(np.abs(t))
+    assert np.all(np.diff(step[order]) <= 0)
+    best = int(np.argmax(np.abs(t)))
+    assert step[best] == pytest.approx(single[best], rel=0.03)
+    # Never stricter than single-step, up to the Monte Carlo error of both.
+    assert np.all(step <= single * 1.03)
+
+
+def test_stepdown_maxt_ties_share_one_adjusted_pvalue():
+    t = np.array([3.0, 1.0, 3.0, 2.0, 2.0])
+    adj = maxt_adjusted_pvalues(t, _equicorrelated(5, 0.3), step_down=True)
+    assert adj[0] == adj[2] and adj[3] == adj[4]
+    assert adj[0] < adj[3] < adj[1]
+
+
+def test_stepdown_maxt_single_test():
+    adj = maxt_adjusted_pvalues([2.0], [[1.0]], step_down=True)
+    np.testing.assert_allclose(adj, [2 * norm.sf(2.0)])
+
+
 @pytest.mark.parametrize(
     "corr,match",
     [
@@ -266,6 +340,26 @@ def test_maxt_haircut_is_milder_than_bonferroni_for_correlated_variants():
     assert maxt.method == "maxt" and maxt.n_tests == 60
 
 
+def test_stepdown_haircut_keeps_the_best_and_relaxes_the_runner_ups():
+    rng = np.random.default_rng(5)
+    t_obs = 1_260
+    a = rng.normal(0, 0.01, size=(t_obs, 1))
+    b = rng.normal(0, 0.01, size=(t_obs, 1))
+    own = rng.normal(0, 0.01, size=(t_obs, 40))
+    trials = np.hstack([0.95 * a + 0.31 * own[:, :20], 0.95 * b + 0.31 * own[:, 20:]])
+    trials[:, :20] += 0.0015  # signal a is real, signal b is weaker
+    trials[:, 20:] += 0.0007
+    sharpes = trials.mean(0) / trials.std(0, ddof=1)
+    corr = np.corrcoef(trials, rowvar=False)
+    single = haircut_sharpe_ratios(sharpes, t_obs, method="maxt", correlation=corr)
+    step = haircut_sharpe_ratios(sharpes, t_obs, method="maxt_stepdown", correlation=corr)
+    best = int(np.argmax(sharpes))
+    assert step.adjusted_p_value[best] == pytest.approx(single.adjusted_p_value[best], rel=0.03)
+    assert np.all(step.adjusted_p_value[20:] < single.adjusted_p_value[20:])
+    assert np.all(np.abs(step.haircut_sharpe) <= np.abs(sharpes))
+    assert step.method == "maxt_stepdown" and step.n_tests == 40
+
+
 def test_maxt_haircut_validation():
     with pytest.raises(ValueError, match="needs the correlation"):
         haircut_sharpe_ratios([0.1, 0.2], 500, method="maxt")
@@ -273,5 +367,8 @@ def test_maxt_haircut_validation():
         haircut_sharpe_ratios([0.1, 0.2], 500, method="maxt", correlation=np.eye(2), n_tests=5)
     with pytest.raises(ValueError, match="only used by"):
         haircut_sharpe_ratios([0.1, 0.2], 500, method="holm", correlation=np.eye(2))
-    with pytest.raises(ValueError, match="maxt_adjusted_pvalues"):
-        adjust_pvalues([0.1, 0.2], "maxt")
+    with pytest.raises(ValueError, match="needs the correlation"):
+        haircut_sharpe_ratios([0.1, 0.2], 500, method="maxt_stepdown")
+    for method in ("maxt", "maxt_stepdown"):
+        with pytest.raises(ValueError, match="maxt_adjusted_pvalues"):
+            adjust_pvalues([0.1, 0.2], method)

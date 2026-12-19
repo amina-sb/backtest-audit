@@ -20,6 +20,9 @@ Supported adjustments:
   max-T adjustment (Westfall & Young 1993), ``P(max_j |Z_j| >= |t_i|)`` with
   ``Z ~ N(0, C)`` and ``C`` the correlation matrix of the strategies' returns,
   simulated by :func:`maxt_adjusted_pvalues`
+* ``"maxt_stepdown"`` - the step-down version of ``"maxt"`` (Westfall & Young
+  1993, algorithm 2.8): same family-wise guarantee and the same adjustment for
+  the best strategy, smaller adjusted p-values for the others
 
 References
 ----------
@@ -35,6 +38,7 @@ Wiley.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -53,9 +57,9 @@ __all__ = [
     "sharpe_pvalues",
 ]
 
-HaircutMethod = Literal["bonferroni", "sidak", "holm", "bh", "bhy", "maxt"]
+HaircutMethod = Literal["bonferroni", "sidak", "holm", "bh", "bhy", "maxt", "maxt_stepdown"]
 _METHODS = ("bonferroni", "sidak", "holm", "bh", "bhy")
-_CORRELATED_METHODS = ("maxt",)
+_CORRELATED_METHODS = ("maxt", "maxt_stepdown")
 
 # Tail probabilities whose plain Monte Carlo estimate is below this are
 # re-estimated with the importance sampler, which has the smaller error there
@@ -173,22 +177,64 @@ def _validated_correlation(corr: ArrayLike, n: int) -> NDArray[np.float64]:
     return c
 
 
+def _tail_by_importance(
+    c: float,
+    subset: NDArray[np.intp],
+    w: NDArray[np.float64],
+    cov: NDArray[np.float64],
+    rng: np.random.Generator,
+    *,
+    two_sided: bool,
+) -> float:
+    """Importance-sampling estimate of ``P(max_{j in subset} |Z_j| >= c)``.
+
+    ``w`` holds ``(D, N)`` draws from ``N(0, cov)``; only the columns in
+    ``subset`` enter the maximum (docs/design.md, section 4).
+    """
+    p_c = 2.0 * norm.sf(c) if two_sided else norm.sf(c)
+    if p_c == 0.0:
+        return 0.0
+    n_draws = w.shape[0]
+    # Draw Z | Z_i in the tail for i chosen uniformly from the subset: Z_i from
+    # the truncated normal, the rest from N(0, C) conditioned on Z_i.
+    i = subset[rng.integers(subset.size, size=n_draws)]
+    u = rng.uniform(size=n_draws)
+    if two_sided:
+        zi = norm.isf(0.5 * u * p_c) * rng.choice((-1.0, 1.0), size=n_draws)
+    else:
+        zi = norm.isf(u * p_c)
+    rows = np.arange(n_draws)
+    cond = w[:, subset] + cov[i[:, None], subset] * (zi - w[rows, i])[:, None]
+    exceed = np.abs(cond) >= c if two_sided else cond >= c
+    count = np.maximum(exceed.sum(axis=1), 1)
+    return float(subset.size * p_c * np.mean(1.0 / count))
+
+
 def maxt_adjusted_pvalues(
     statistics: ArrayLike,
     correlation: ArrayLike,
     *,
     two_sided: bool = True,
+    step_down: bool = False,
     n_draws: int = 10_000,
     seed: int | None = 0,
 ) -> NDArray[np.float64]:
-    """Single-step max-T adjusted p-values for jointly normal test statistics.
+    """Max-T adjusted p-values for jointly normal test statistics.
 
-    The adjusted p-value of statistic ``t_i`` is the probability that the
-    largest of ``N`` null statistics reaches it,
+    Single-step (default): the adjusted p-value of statistic ``t_i`` is the
+    probability that the largest of ``N`` null statistics reaches it,
     ``P(max_j |Z_j| >= |t_i|)`` with ``Z ~ N(0, C)`` (``max_j Z_j >= t_i``
     one-sided). It controls the family-wise error rate like Bonferroni and
     Sidak but uses the correlation between the tests: copies of one test need
     no adjustment, independent tests get Sidak's.
+
+    Step-down (``step_down=True``, Westfall & Young 1993, algorithm 2.8): with
+    the tests ranked by decreasing ``|t|``, the test ranked ``r`` is compared
+    with the maximum over itself and the tests ranked below it only, and the
+    adjusted p-values are made non-decreasing in rank. The largest statistic
+    gets the single-step value; the others get smaller ones, so more of them
+    are rejected at the same family-wise error rate. Independent tests get
+    Holm's step-down Sidak.
 
     Each tail probability is estimated from simulated null statistics. Below
     0.25, an importance sampler takes over that draws from the mixture of the
@@ -196,7 +242,7 @@ def maxt_adjusted_pvalues(
     ``Z | |Z_i| >= c``; its estimate ``N p / #{j : |Z_j| >= c}`` always lies in
     ``[p, N p]`` (docs/design.md, section 4). Results are clipped to the exact
     bounds: the raw p-value below, Sidak (two-sided, valid for any correlation)
-    or Bonferroni (one-sided) above.
+    or Bonferroni (one-sided) above, each over the tests in the maximum.
 
     Parameters
     ----------
@@ -208,10 +254,13 @@ def maxt_adjusted_pvalues(
         Sharpe ratios, that of the strategies' returns.
     two_sided:
         Two-sided (default) or one-sided (large positive statistics) tests.
+    step_down:
+        Use the step-down adjustment instead of the single-step one.
     n_draws:
         Simulated null vectors for the plain estimate and again for each
         threshold that needs the importance sampler. The cost is
-        ``O(n_draws * N^2)`` plus ``O(n_draws * N)`` per such threshold.
+        ``O(n_draws * N^2)`` plus ``O(n_draws * N)`` per such threshold; the
+        step-down adjustment can need one per test.
     seed:
         Seed for the simulation; ``None`` draws fresh entropy.
 
@@ -230,13 +279,7 @@ def maxt_adjusted_pvalues(
     n = t.size
     factor = correlation_factor(_validated_correlation(correlation, n))
 
-    if two_sided:
-        p = 2.0 * norm.sf(np.abs(t))
-        with np.errstate(divide="ignore"):  # p = 1 gives log(0) and the right bound, 1
-            upper = -np.expm1(n * np.log1p(-p))  # Sidak, 1 - (1 - p)^n
-    else:
-        p = norm.sf(t)
-        upper = np.minimum(n * p, 1.0)
+    p = 2.0 * norm.sf(np.abs(t)) if two_sided else norm.sf(t)
     if n == 1:
         return p
 
@@ -247,9 +290,14 @@ def maxt_adjusted_pvalues(
         return z
 
     z = draw(plain_rng)
-    maxima = np.sort(np.abs(z).max(axis=1) if two_sided else z.max(axis=1))
-
+    if two_sided:
+        z = np.abs(z)
     stat = np.abs(t) if two_sided else t
+
+    if step_down:
+        return _step_down_maxt(stat, p, z, draw, tail_rng, factor, two_sided=two_sided)
+
+    maxima = np.sort(z.max(axis=1))
     thresholds, inverse = np.unique(stat, return_inverse=True)
     hits = n_draws - np.searchsorted(maxima, thresholds, side="left")
     estimate = hits / n_draws
@@ -258,27 +306,65 @@ def maxt_adjusted_pvalues(
     if rare.size:
         w = draw(tail_rng)
         cov = factor @ factor.T  # covariance of the simulated vectors
-        rows = np.arange(n_draws)
+        everyone = np.arange(n)
         for k in rare:
-            c = thresholds[k]
-            p_c = 2.0 * norm.sf(c) if two_sided else norm.sf(c)
-            if p_c == 0.0:
-                estimate[k] = 0.0
-                continue
-            # Draw Z | Z_i in the tail for a uniformly chosen i: Z_i from the
-            # truncated normal, the rest from N(0, C) conditioned on Z_i.
-            i = tail_rng.integers(n, size=n_draws)
-            u = tail_rng.uniform(size=n_draws)
-            if two_sided:
-                zi = norm.isf(0.5 * u * p_c) * tail_rng.choice((-1.0, 1.0), size=n_draws)
-            else:
-                zi = norm.isf(u * p_c)
-            cond = w + cov[i] * (zi - w[rows, i])[:, None]
-            exceed = np.abs(cond) >= c if two_sided else cond >= c
-            count = np.maximum(exceed.sum(axis=1), 1)
-            estimate[k] = n * p_c * np.mean(1.0 / count)
+            estimate[k] = _tail_by_importance(
+                thresholds[k], everyone, w, cov, tail_rng, two_sided=two_sided
+            )
 
-    return np.clip(estimate[inverse], p, upper)
+    return np.clip(estimate[inverse], p, _family_bound(p, n, two_sided=two_sided))
+
+
+def _family_bound(
+    p: NDArray[np.float64], size: int | NDArray[np.intp], *, two_sided: bool
+) -> NDArray[np.float64]:
+    """Exact upper bound on the max-T p-value over ``size`` tests."""
+    if two_sided:
+        with np.errstate(divide="ignore"):  # p = 1 gives log(0) and the right bound, 1
+            bound: NDArray[np.float64] = -np.expm1(size * np.log1p(-p))  # Sidak
+        return bound
+    return np.minimum(size * p, 1.0)  # Bonferroni
+
+
+def _step_down_maxt(
+    stat: NDArray[np.float64],
+    p: NDArray[np.float64],
+    z: NDArray[np.float64],
+    draw: Callable[[np.random.Generator], NDArray[np.float64]],
+    tail_rng: np.random.Generator,
+    factor: NDArray[np.float64],
+    *,
+    two_sided: bool,
+) -> NDArray[np.float64]:
+    n = stat.size
+    order = np.argsort(-stat, kind="stable")
+    # Column r: the largest null statistic among the tests ranked r and below.
+    trailing = np.maximum.accumulate(z[:, order[::-1]], axis=1)[:, ::-1]
+    estimate = np.mean(trailing >= stat[order], axis=0)
+    del trailing
+    p_ranked = p[order]
+    upper = _family_bound(p_ranked, n - np.arange(n), two_sided=two_sided)
+
+    w: NDArray[np.float64] | None = None
+    cov = factor @ factor.T
+    adjusted = np.empty(n)
+    running = 0.0
+    for r in range(n):
+        # Once the running maximum reaches this test's upper bound, its own
+        # estimate cannot change the result.
+        if upper[r] > running:
+            est = float(estimate[r])
+            if est < _IMPORTANCE_BELOW:
+                if w is None:
+                    w = draw(tail_rng)
+                est = _tail_by_importance(
+                    float(stat[order[r]]), order[r:], w, cov, tail_rng, two_sided=two_sided
+                )
+            running = max(running, min(max(est, float(p_ranked[r])), float(upper[r])))
+        adjusted[r] = running
+    out = np.empty(n)
+    out[order] = adjusted
+    return out
 
 
 @dataclass(frozen=True)
@@ -335,8 +421,9 @@ def haircut_sharpe_ratios(
         Number of return observations ``T`` behind each Sharpe ratio.
     method:
         p-value adjustment, see :func:`adjust_pvalues`. ``"bhy"`` is the
-        default, as recommended by Harvey & Liu. ``"maxt"`` uses
-        :func:`maxt_adjusted_pvalues` and needs ``correlation``.
+        default, as recommended by Harvey & Liu. ``"maxt"`` and
+        ``"maxt_stepdown"`` use :func:`maxt_adjusted_pvalues` (single-step and
+        step-down) and need ``correlation``.
     n_tests:
         Total number of strategies tested if more than ``len(sharpes)``.
     two_sided:
@@ -348,10 +435,10 @@ def haircut_sharpe_ratios(
         p-value back to a Sharpe ratio, as in :func:`sharpe_pvalues`.
     correlation:
         ``(N, N)`` correlation matrix of the strategies' returns, for
-        ``method="maxt"`` (``np.corrcoef(returns, rowvar=False)``). Every
+        the max-T methods (``np.corrcoef(returns, rowvar=False)``). Every
         tested strategy must be included, so ``n_tests`` cannot exceed ``N``.
     seed:
-        Seed for the ``"maxt"`` simulation.
+        Seed for the max-T simulation.
 
     Returns
     -------
@@ -370,7 +457,13 @@ def haircut_sharpe_ratios(
                 f"method {method!r} needs every tested strategy; got {sr.size} Sharpe "
                 f"ratios and n_tests={n_tests}"
             )
-        p_adj = maxt_adjusted_pvalues(sr / se, correlation, two_sided=two_sided, seed=seed)
+        p_adj = maxt_adjusted_pvalues(
+            sr / se,
+            correlation,
+            two_sided=two_sided,
+            step_down=method == "maxt_stepdown",
+            seed=seed,
+        )
     else:
         if correlation is not None:
             raise ValueError(f"correlation is only used by {_CORRELATED_METHODS}")

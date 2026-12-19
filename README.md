@@ -268,6 +268,37 @@ and needs no adjustment at all for exact copies. `--haircut-method maxt` does
 the same on the command line. Measured error rates are in
 [docs/design.md](docs/design.md), section 4, "Correlated tests: max-T".
 
+`method="maxt_stepdown"` is the step-down version (Westfall & Young 1993): once
+the strongest configurations are rejected, the rest are compared only with each
+other. The best configuration gets the same adjusted p-value; the runner-ups
+get smaller ones, with the same family-wise guarantee:
+
+```python
+import numpy as np
+from backtest_audit import haircut_sharpe_ratios
+
+rng = np.random.default_rng(8)
+idea = np.repeat(rng.standard_normal((1_000, 4)), 25, axis=1)
+trials = 0.01 * (np.sqrt(0.95) * idea + np.sqrt(0.05) * rng.standard_normal((1_000, 100)))
+trials[:, :25] += 0.0010  # idea 0: a strong edge
+trials[:, 25:50] += 0.0005  # idea 1: a weaker one
+
+sharpes = trials.mean(0) / trials.std(0, ddof=1)
+corr = np.corrcoef(trials, rowvar=False)
+for method in ("maxt", "maxt_stepdown"):
+    res = haircut_sharpe_ratios(sharpes, n_obs=1_000, method=method, correlation=corr)
+    rejected = (res.adjusted_p_value < 0.05).reshape(4, 25).sum(axis=1)
+    print(f"{method:<13}: rejected per idea {rejected.tolist()}")
+```
+
+```text
+maxt         : rejected per idea [23, 12, 0, 0]
+maxt_stepdown: rejected per idea [24, 17, 0, 0]
+```
+
+In the audit this matters when `selected` (`--selected`) is not the best
+configuration.
+
 ### Serial dependence
 
 PSR, MinTRL and DSR assume i.i.d. returns. When positions overlap, returns are
@@ -710,9 +741,9 @@ this exact command and checks that the output above is current.
 | `sharpe_hac_standard_error(returns, prewhiten=False)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio |
 | `optimal_block_length(returns, kind="stationary")` / `stationary_bootstrap_indices(T, b, n_boot)` / `circular_block_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |
 | `long_run_variance(series, prewhiten=False, bandwidth=None)` | Building block: kernel long-run variance with Andrews' bandwidth |
-| `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None, standard_errors=None, correlation=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY, max-T), optionally with HAC errors |
+| `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None, standard_errors=None, correlation=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY, single-step and step-down max-T), optionally with HAC errors |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
-| `maxt_adjusted_pvalues(t, correlation, two_sided=True, n_draws=10_000, seed=0)` | Family-wise max-T adjustment for correlated, jointly normal statistics |
+| `maxt_adjusted_pvalues(t, correlation, two_sided=True, step_down=False, n_draws=10_000, seed=0)` | Family-wise max-T adjustment (single-step or step-down) for correlated, jointly normal statistics |
 
 ## References
 
