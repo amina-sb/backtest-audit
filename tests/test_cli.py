@@ -231,6 +231,20 @@ def test_effective_trials_in_json(files, capsys):
     assert eff["n_trials"] == 20 and 15 < eff["n_effective"] < 21
 
 
+def test_maxt_haircut_matches_python_api(files, data, capsys):
+    argv = ["--trials", files["trials"], "--haircut-method", "maxt", "--seed", "5"]
+    _, out, _ = run(argv, capsys)
+    expected = audit_backtest(trials=data["trials"], haircut_method="maxt", seed=5)
+    assert out == expected.summary() + "\n"
+    assert "max-T-adjusted p-value" in out
+
+
+def test_maxt_haircut_rejects_missing_trials(files, capsys):
+    argv = ["--trials", files["trials"], "--haircut-method", "maxt", "--n-trials", "50"]
+    code, _, err = run(argv, capsys)
+    assert code == 2 and "returns of every trial" in err
+
+
 def test_no_interval_without_the_option(files, capsys):
     _, out, _ = run(["--trials", files["trials"], "-f", "json"], capsys)
     assert json.loads(out)["overfitting"]["sharpe_interval"] is None

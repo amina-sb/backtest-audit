@@ -81,9 +81,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     g.add_argument(
         "--haircut-method",
-        choices=("bonferroni", "sidak", "holm", "bh", "bhy"),
+        choices=("bonferroni", "sidak", "holm", "bh", "bhy", "maxt"),
         default="bhy",
-        help="p-value adjustment for the Sharpe-ratio haircut (default: %(default)s)",
+        help="p-value adjustment for the Sharpe-ratio haircut; maxt is a family-wise "
+        "adjustment simulated from the correlation of the configurations "
+        "(default: %(default)s)",
     )
     g.add_argument(
         "--standard-error",
@@ -102,8 +104,8 @@ def _parser() -> argparse.ArgumentParser:
         "--seed",
         type=int,
         default=0,
-        help="seed for the interval's resamples and the effective-trials simulation "
-        "(default: %(default)s)",
+        help="seed for the interval's resamples and the effective-trials and maxt "
+        "simulations (default: %(default)s)",
     )
     g.add_argument(
         "-j",
