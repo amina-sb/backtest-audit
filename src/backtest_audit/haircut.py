@@ -126,6 +126,11 @@ def adjust_pvalues(
         raise ValueError("pvalues must be a non-empty 1-D array")
     if np.any((p < 0) | (p > 1)) or not np.all(np.isfinite(p)):
         raise ValueError("p-values must lie in [0, 1]")
+    if method in _CORRELATED_METHODS:
+        raise ValueError(
+            f"{method!r} needs the test statistics and their correlation; "
+            "use maxt_adjusted_pvalues or haircut_sharpe_ratios(..., correlation=...)"
+        )
     if method not in _METHODS:
         raise ValueError(f"unknown method {method!r}; choose from {_METHODS}")
     k = p.size
@@ -316,6 +321,8 @@ def haircut_sharpe_ratios(
     n_tests: int | None = None,
     two_sided: bool = True,
     standard_errors: ArrayLike | None = None,
+    correlation: ArrayLike | None = None,
+    seed: int | None = 0,
 ) -> HaircutResult:
     """Haircut Sharpe ratios for multiple testing (Harvey & Liu 2015).
 
@@ -328,7 +335,8 @@ def haircut_sharpe_ratios(
         Number of return observations ``T`` behind each Sharpe ratio.
     method:
         p-value adjustment, see :func:`adjust_pvalues`. ``"bhy"`` is the
-        default, as recommended by Harvey & Liu.
+        default, as recommended by Harvey & Liu. ``"maxt"`` uses
+        :func:`maxt_adjusted_pvalues` and needs ``correlation``.
     n_tests:
         Total number of strategies tested if more than ``len(sharpes)``.
     two_sided:
@@ -338,6 +346,12 @@ def haircut_sharpe_ratios(
         Standard error of each Sharpe ratio (or one for all), replacing
         ``1 / sqrt(T)`` both in the t-statistic and when mapping the adjusted
         p-value back to a Sharpe ratio, as in :func:`sharpe_pvalues`.
+    correlation:
+        ``(N, N)`` correlation matrix of the strategies' returns, for
+        ``method="maxt"`` (``np.corrcoef(returns, rowvar=False)``). Every
+        tested strategy must be included, so ``n_tests`` cannot exceed ``N``.
+    seed:
+        Seed for the ``"maxt"`` simulation.
 
     Returns
     -------
@@ -348,7 +362,19 @@ def haircut_sharpe_ratios(
     sr = np.atleast_1d(np.asarray(sharpes, dtype=np.float64))
     se = _standard_errors(sr, n_obs, standard_errors)
     p = sharpe_pvalues(sr, n_obs, two_sided=two_sided, standard_errors=se)
-    p_adj = adjust_pvalues(p, method, n_tests=n_tests)
+    if method in _CORRELATED_METHODS:
+        if correlation is None:
+            raise ValueError(f"method {method!r} needs the correlation of the strategies")
+        if n_tests is not None and int(n_tests) != sr.size:
+            raise ValueError(
+                f"method {method!r} needs every tested strategy; got {sr.size} Sharpe "
+                f"ratios and n_tests={n_tests}"
+            )
+        p_adj = maxt_adjusted_pvalues(sr / se, correlation, two_sided=two_sided, seed=seed)
+    else:
+        if correlation is not None:
+            raise ValueError(f"correlation is only used by {_CORRELATED_METHODS}")
+        p_adj = adjust_pvalues(p, method, n_tests=n_tests)
     if two_sided:
         t_adj = norm.isf(p_adj / 2.0)
         hsr = np.sign(sr) * t_adj * se

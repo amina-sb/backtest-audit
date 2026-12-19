@@ -248,3 +248,30 @@ def test_maxt_single_test_and_huge_statistics():
 def test_maxt_correlation_validation(corr, match):
     with pytest.raises(ValueError, match=match):
         maxt_adjusted_pvalues([1.0, 2.0, 3.0], corr)
+
+
+def test_maxt_haircut_is_milder_than_bonferroni_for_correlated_variants():
+    rng = np.random.default_rng(11)
+    common = rng.normal(0, 0.01, size=(1_260, 1))
+    trials = 0.95 * common + math.sqrt(1 - 0.95**2) * rng.normal(0, 0.01, size=(1_260, 60))
+    trials += 0.0012  # every variant carries the same edge
+    sharpes = trials.mean(0) / trials.std(0, ddof=1)
+    corr = np.corrcoef(trials, rowvar=False)
+    maxt = haircut_sharpe_ratios(sharpes, 1_260, method="maxt", correlation=corr)
+    bonf = haircut_sharpe_ratios(sharpes, 1_260, method="bonferroni")
+    best = int(np.argmax(sharpes))
+    assert maxt.adjusted_p_value[best] < bonf.adjusted_p_value[best]
+    assert maxt.haircut[best] < bonf.haircut[best]
+    assert np.all(maxt.adjusted_p_value >= maxt.p_value)
+    assert maxt.method == "maxt" and maxt.n_tests == 60
+
+
+def test_maxt_haircut_validation():
+    with pytest.raises(ValueError, match="needs the correlation"):
+        haircut_sharpe_ratios([0.1, 0.2], 500, method="maxt")
+    with pytest.raises(ValueError, match="every tested strategy"):
+        haircut_sharpe_ratios([0.1, 0.2], 500, method="maxt", correlation=np.eye(2), n_tests=5)
+    with pytest.raises(ValueError, match="only used by"):
+        haircut_sharpe_ratios([0.1, 0.2], 500, method="holm", correlation=np.eye(2))
+    with pytest.raises(ValueError, match="maxt_adjusted_pvalues"):
+        adjust_pvalues([0.1, 0.2], "maxt")

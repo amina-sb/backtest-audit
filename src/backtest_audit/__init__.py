@@ -41,6 +41,7 @@ from backtest_audit.haircut import (
     HaircutResult,
     adjust_pvalues,
     haircut_sharpe_ratios,
+    maxt_adjusted_pvalues,
     sharpe_pvalues,
 )
 from backtest_audit.leakage import (
@@ -128,6 +129,7 @@ __all__ = [
     "future_perturbation_test",
     "haircut_sharpe_ratios",
     "long_run_variance",
+    "maxt_adjusted_pvalues",
     "min_track_record_length",
     "optimal_block_length",
     "probabilistic_sharpe_ratio",
