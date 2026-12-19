@@ -213,9 +213,10 @@ which lowers the effective count slightly (99.1 of 100 at 1,000 observations,
 and less at shorter `T`). Pearson correlation is sensitive to outliers. The
 benchmark answers the null question only: unlike the cross-sectional `V`, it
 does not grow with skill dispersion among the configurations, which is why it
-has more power. The haircut counts all `N` tests unless `haircut_method="maxt"`, which
-simulates the family-wise adjustment from the same correlation matrix
-(section 4, "Correlated tests: max-T"); BHY controls the false discovery rate
+has more power. The haircut counts all `N` tests unless `haircut_method` is
+`"maxt"` or `"maxt_stepdown"`, which simulate the family-wise adjustment from the
+same correlation matrix (section 4, "Correlated tests: max-T" and "Step-down
+max-T"); BHY controls the false discovery rate
 under any dependence.
 
 ### Serial dependence: stationary bootstrap (`bootstrap.py`)
