@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 from scipy.integrate import quad
 from scipy.optimize import brentq
 from scipy.special import log_ndtr
@@ -41,6 +41,18 @@ _MAX_N = 1e15
 _MAX_EXPECTED = 8.0
 # Simulated maxima are produced in chunks of about this many matrix entries.
 _CHUNK_ENTRIES = 4_000_000
+
+
+def correlation_factor(corr: NDArray[np.float64]) -> NDArray[np.float64]:
+    """``F`` with ``F @ F.T`` equal to ``corr`` up to the dropped eigenvalues.
+
+    ``standard_normal((k, F.shape[1])) @ F.T`` draws ``k`` rows from ``N(0, corr)``.
+    Eigenvalues below ``1e-10`` of the largest are dropped, so singular matrices
+    (exact copies, more trials than observations) need no special case.
+    """
+    eigval, eigvec = np.linalg.eigh(corr)
+    keep = eigval > _EIGEN_RTOL * eigval[-1]
+    return np.asarray(eigvec[:, keep] * np.sqrt(eigval[keep]))
 
 
 def expected_max_normal(n: float) -> float:
@@ -164,10 +176,8 @@ def effective_number_of_trials(
         raise ValueError(f"n_draws must be at least 2, got {n_draws}")
 
     n = m.shape[1]
-    corr = np.corrcoef(m, rowvar=False)
-    eigval, eigvec = np.linalg.eigh(corr)
-    keep = eigval > _EIGEN_RTOL * eigval[-1]
-    factor = eigvec[:, keep] * np.sqrt(eigval[keep])  # corr ~ factor @ factor.T
+    corr = np.atleast_2d(np.corrcoef(m, rowvar=False))
+    factor = correlation_factor(corr)
 
     # Antithetic pairs: z and -z are equally likely, and max(z) + max(-z) is the
     # range of z, so the pair average has a smaller variance than two

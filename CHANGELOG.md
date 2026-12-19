@@ -38,6 +38,15 @@ All notable changes to this project are documented here. The format follows
   effective count. `benchmarks/effective_trials.py` measures null and power rejection
   rates (docs/design.md, section 2, "Correlated trials").
 - `deflated_sharpe_ratio_effective` and `expected_max_normal` as building blocks.
+- `maxt_adjusted_pvalues` (`backtest_audit.haircut`): single-step max-T adjusted
+  p-values (Westfall & Young 1993) for jointly normal statistics with a known
+  correlation, simulated with an importance sampler in the tail.
+  `haircut_sharpe_ratios(..., method="maxt", correlation=C)`,
+  `audit_overfitting(haircut_method="maxt")` and `--haircut-method maxt` use it, so
+  correlated configurations are no longer haircut as independent tests.
+  `benchmarks/maxt_fwer.py` measures family-wise error and power against Bonferroni,
+  Holm and BHY (docs/design.md, section 4, "Correlated tests: max-T").
+- `OverfittingAudit.to_dict()` includes `haircut_method`.
 
 ### Fixed
 

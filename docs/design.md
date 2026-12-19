@@ -213,9 +213,10 @@ which lowers the effective count slightly (99.1 of 100 at 1,000 observations,
 and less at shorter `T`). Pearson correlation is sensitive to outliers. The
 benchmark answers the null question only: unlike the cross-sectional `V`, it
 does not grow with skill dispersion among the configurations, which is why it
-has more power. The haircut still counts all `N` tests; BHY controls the false
-discovery rate under any dependence, and an effective count for Bonferroni or
-Sidak is not implemented.
+has more power. The haircut counts all `N` tests unless `haircut_method="maxt"`, which
+simulates the family-wise adjustment from the same correlation matrix
+(section 4, "Correlated tests: max-T"); BHY controls the false discovery rate
+under any dependence.
 
 ### Serial dependence: stationary bootstrap (`bootstrap.py`)
 
@@ -1057,6 +1058,144 @@ at a per-period Sharpe ratio of 0.1, 5% with skew -1 and kurtosis 6.
 Limitations: with the default error the test ignores autocorrelation and
 non-normality.
 
+### Correlated tests: max-T
+
+Bonferroni, Sidak and Holm treat the `N` configurations as unrelated tests.
+Variants of one signal are not: 100 look-backs of one idea get a Bonferroni
+multiplier of 100, while their expected maximum is that of far fewer
+independent trials (section 2, "Correlated trials"). `method="maxt"` uses the correlation instead.
+
+Under the null the t-statistics are approximately `N(0, C)`, with `C` the
+correlation matrix of the configurations' returns (the argument of section 2:
+at `SR = 0` the influence function of each Sharpe ratio is `r_t / sigma`). The
+single-step max-T adjustment (Westfall & Young 1993, section 2.6) is
+
+```
+p~_i = P(max_j |Z_j| >= |t_i|),   Z ~ N(0, C)
+```
+
+Rejecting when `p~_i < alpha` controls the family-wise error rate in the strong
+sense: whatever the false nulls, the true nulls' statistics are `N(0, C_sub)`
+and their maximum is no larger than the maximum over all `N`. Exact bounds,
+used to clip the estimate:
+
+```
+p_i  <=  p~_i  <=  1 - (1 - p_i)^N  <=  N p_i
+```
+
+The middle one is Sidak's (1967) inequality, which holds for two-sided tests
+under *any* correlation of a centred normal vector, so the max-T adjustment is
+never stricter than Sidak. For one-sided tests it needs non-negative
+correlations (Slepian), so the one-sided estimate is capped at Bonferroni.
+
+**Estimating the tail.** Plain Monte Carlo, `p~ ~ #{draws with max >= c} / D`,
+has relative error `sqrt((1 - p~) / (p~ D))`: 7% at `p~ = 0.02` with
+`D = 10,000`, exactly where the grade at `alpha = 0.05` is decided. Below 0.25
+the estimate is replaced by importance sampling from the mixture
+
+```
+q(z) = (1/N) sum_i phi_C(z) 1{|z_i| >= c} / p,   p = P(|Z_1| >= c)
+```
+
+whose likelihood ratio is `phi_C(z) / q(z) = N p / K(z)` with
+`K(z) = #{j : |z_j| >= c}`. Every draw from `q` has `K >= 1` and
+`{K >= 1} = {max_j |z_j| >= c}`, so
+
+```
+P(max_j |Z_j| >= c) = E_q[ N p / K(Z) ]
+```
+
+and each term lies in `[p, N p]`: the estimator is unbiased, and its relative
+error is bounded however small the tail. A draw from `q` picks `i` uniformly,
+draws `Z_i` from the normal tail beyond `c` (with a random sign), and the rest
+from the conditional law given `Z_i` by Gaussian conditioning,
+`Z = W + C_{:,i} (Z_i - W_i)` with an independent `W ~ N(0, C)`. One matrix of
+`W` draws is shared by all thresholds, so each extra threshold costs
+`O(D N)`; generating `W` costs `O(D N^2)`.
+
+Relative standard error with `D = 10,000`, 50 tests (measured, one run per
+cell):
+
+| correlation | `p~` | plain MC | importance sampling |
+|---|---:|---:|---:|
+| independent | 0.46 | 1.1% | 0.4% |
+| independent | 0.023 | 6.5% | 0.08% |
+| 0.5 | 0.24 | 1.8% | 0.9% |
+| 0.5 | 0.016 | 7.8% | 0.5% |
+| 0.9 | 0.42 | 1.2% | 2.0% |
+| 0.9 | 0.18 | 2.1% | 1.9% |
+| 0.9 | 0.017 | 7.6% | 1.7% |
+
+With strong correlation `K` varies between 1 and `N` and the sampler loses its
+edge at large `p~`; the 0.25 switch is where the two errors cross for 0.9 and
+is well inside the region where importance sampling wins for weaker
+correlation. The tests compare both against the one-factor closed form
+
+```
+P(max_j |Z_j| >= c) = 1 - int phi(x) [Phi((c - sqrt(rho) x) / sqrt(1 - rho))
+                                      - Phi((-c - sqrt(rho) x) / sqrt(1 - rho))]^N dx
+```
+
+to 3% for `c` up to 5.5 (`p~` down to about `10^-6`), and check that the
+identity matrix gives Sidak and copies give the raw p-value. Cost: 0.08 s for
+`N = 100` and 3.1 s for `N = 1,000` with every statistic adjusted, on one 2.3 GHz
+core.
+
+**Measured.** `benchmarks/maxt_fwer.py --paths 1000`: 100 configurations of
+1,000 daily normal returns in independent groups (correlation `rho` within a
+group, copies scaled to different volatilities). Null rows: share of paths on
+which any configuration has an adjusted p-value below 0.05 (the family-wise
+error rate). Power rows: every configuration of group 0 (or one configuration)
+has an annual Sharpe ratio of 1.5; share of paths on which the best one is
+rejected.
+
+| family | Bonferroni | Holm | BHY | max-T |
+|---|---:|---:|---:|---:|
+| 100 independent | 5.3% | 5.3% | 1.1% | 5.4% |
+| 1 group, rho = 0.5 | 3.8% | 3.8% | 1.0% | 5.4% |
+| 1 group, rho = 0.9 | 1.0% | 1.0% | 0.7% | 5.2% |
+| 5 groups of 20, rho = 0.9 | 1.0% | 1.0% | 0.3% | 4.6% |
+| 4 groups of 25 copies | 0.0% | 0.0% | 1.0% | 5.5% |
+| 1 of 100 independent, SR 1.5 | 33.0% | 33.0% | 19.3% | 33.1% |
+| 5 groups of 20, rho = 0.9, SR 1.5 | 56.7% | 56.7% | 45.4% | 73.1% |
+| 1 group, rho = 0.9, SR 1.5 | 63.5% | 63.5% | 60.4% | 88.4% |
+
+The Monte Carlo error of each null cell is about 0.7 points. Max-T holds the
+nominal 5% on every family, where Bonferroni and Holm fall to 0-1% once the
+configurations are correlated; with independent configurations it is
+Bonferroni. The extra power comes from that slack: 16-25 points on the
+correlated families. The cells slightly above 5% are within two Monte Carlo
+errors, and drawing the statistics directly from `N(0, C)` (3,000 paths each,
+20 independent tests and 4 groups of 5 copies) gave 5.0% and 5.4% with an
+error of 0.4 points. The t-statistic of 1,000 normal returns has Student
+tails, a few percent heavier than normal at `|t| = 3.5`. BHY controls a
+different error rate (false discoveries) and is shown for reference.
+
+Alternatives considered:
+
+- *Effective number of tests* (Nyholt 2004; Li & Ji 2005): plug an
+  eigenvalue-based count into Bonferroni or Sidak. Cheap, but a heuristic with
+  no error guarantee, and section 2 already showed how a reduced count can
+  undercover; max-T targets the family-wise error directly.
+- *Numerical integration* of the rectangle probability
+  `P(max |Z_j| < c)` (Genz's algorithm, `scipy.stats.multivariate_normal.cdf`
+  with `lower_limit`): its error is absolute, about `1e-5` by default, which is
+  useless for tail probabilities of that size, and its cost grows quickly with
+  `N`.
+- *Bootstrap max-T* (Romano & Wolf 2005): resample the return matrix instead
+  of assuming normality, which also covers serial dependence and fat tails.
+  Each draw then recomputes `N` Sharpe ratios from `T` resampled rows,
+  `O(D T N)` instead of `O(D N^2)`, and the tail beyond `1 / D` is not
+  reachable without a tail model. A candidate for a later option.
+
+Limitations: the normal approximation of the null statistics (section 2). `C`
+is the correlation of per-bar returns; under serial dependence the Sharpe
+ratios' correlation is that of the long-run covariance, which is not
+estimated (with `standard_error="hac"` the statistics use HAC errors but `C`
+does not change). Every configuration's returns are needed, so `n_tests`
+larger than `N` is rejected. The single-step adjustment is less powerful than
+a step-down version for the second-best and later configurations.
+
 ## 5. One-call audit (`overfitting.py`)
 
 `audit_overfitting` combines DSR, PBO, the haircut and MinTRL because each
@@ -1670,7 +1809,14 @@ inventing delisting returns.
   of the American Statistical Association* 89(428).
 - Politis, D. N. and White, H. (2004). Automatic Block-Length Selection for the
   Dependent Bootstrap. *Econometric Reviews* 23(1).
+- Romano, J. P. and Wolf, M. (2005). Stepwise Multiple Testing as Formalized
+  Data Snooping. *Econometrica* 73(4).
 - Shumway, T. (1997). The Delisting Bias in CRSP Data. *Journal of Finance* 52(1).
+- Sidak, Z. (1967). Rectangular Confidence Regions for the Means of
+  Multivariate Normal Distributions. *Journal of the American Statistical
+  Association* 62(318).
 - Toth, B., Lemperiere, Y., Deremble, C., de Lataillade, J., Kockelkoren, J.
   and Bouchaud, J.-P. (2011). Anomalous Price Impact and the Critical Nature of
   Liquidity in Financial Markets. *Physical Review X* 1(2).
+- Westfall, P. H. and Young, S. S. (1993). *Resampling-Based Multiple Testing:
+  Examples and Methods for p-Value Adjustment*. Wiley.

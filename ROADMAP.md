@@ -8,8 +8,8 @@ Status legend: `[x]` done, `[ ]` planned.
 **Released:** 0.1.0 completes the MVP (stages A-D); 0.2.0 adds the compiled
 CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence.
 
-**Next up:** release 0.3.0 (effective number of trials, PBO shared-edge grade,
-Sharpe interval in the report card).
+**Next up:** release 0.3.0 (effective number of trials, max-T haircut, PBO
+shared-edge grade, Sharpe interval in the report card).
 
 ## Stage A - Overfitting auditor (done)
 
@@ -113,13 +113,18 @@ Given the returns of every strategy variant that was tried:
       simulated from the trials' correlation matrix (`effective_number_of_trials`,
       `--effective-trials`); clustering was prototyped and rejected because even the
       exact number of groups is anti-conservative (docs/design.md, section 2)
+- [x] Family-wise haircut for correlated configurations: simulated single-step max-T
+      (`haircut_method="maxt"`, `--haircut-method maxt`), importance sampling in the
+      tail; holds 5% family-wise error where Bonferroni falls to 0-1% on correlated
+      families (docs/design.md, section 4)
 
 ## Ideas (post-MVP)
 
 - Combinatorial purged cross-validation (CPCV) helper
 - pandas accessor (`df.audit.pbo()`)
-- Effective number of tests for Bonferroni / Sidak haircuts of correlated
-  configurations (BHY already holds under any dependence)
+- Step-down max-T (Westfall & Young 1993) for more power on the second-best and
+  later configurations
+- Bootstrap max-T (Romano & Wolf 2005) for fat tails and serial dependence
 - Correlation of the trials' Sharpe ratios from the long-run covariance, for the
   effective number of trials under serial dependence
 - Transient-impact (propagator) model for strategies that trade the same names
