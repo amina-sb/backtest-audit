@@ -4,7 +4,12 @@ import math
 import numpy as np
 import pytest
 
-from backtest_audit import audit_overfitting, sharpe_confidence_interval, sharpe_hac_standard_error
+from backtest_audit import (
+    audit_overfitting,
+    haircut_sharpe_ratios,
+    sharpe_confidence_interval,
+    sharpe_hac_standard_error,
+)
 from backtest_audit.overfitting import Thresholds
 from backtest_audit.sharpe import (
     deflated_sharpe_ratio_from_trials,
@@ -304,6 +309,32 @@ def test_effective_trials_must_match_the_audited_matrix(edge_trials):
     eff = effective_number_of_trials(edge_trials[:, :10])
     with pytest.raises(ValueError, match="estimated from 10 trials"):
         audit_overfitting(edge_trials, n_trials=eff)
+
+
+def test_maxt_haircut_in_the_audit(shared_edge_trials):
+    bonf = audit_overfitting(shared_edge_trials, haircut_method="bonferroni")
+    res = audit_overfitting(shared_edge_trials, haircut_method="maxt")
+    sharpes = shared_edge_trials.mean(0) / shared_edge_trials.std(0, ddof=1)
+    expected = haircut_sharpe_ratios(
+        sharpes,
+        shared_edge_trials.shape[0],
+        method="maxt",
+        correlation=np.corrcoef(shared_edge_trials, rowvar=False),
+    )
+    assert res.haircut_adjusted_p_value == expected.adjusted_p_value[res.selected]
+    assert res.haircut_adjusted_p_value < bonf.haircut_adjusted_p_value
+    assert res.haircut_sharpe > bonf.haircut_sharpe
+    (check,) = [c for c in res.checks() if c.name == "multiple_testing_haircut"]
+    assert check.detail.startswith("max-T-adjusted p-value")
+    assert res.to_dict()["haircut_method"] == "maxt"
+
+
+def test_maxt_haircut_cannot_count_missing_trials(edge_trials):
+    with pytest.raises(ValueError, match="returns of every trial"):
+        audit_overfitting(edge_trials, haircut_method="maxt", n_trials=500)
+    eff = effective_number_of_trials(edge_trials)
+    res = audit_overfitting(edge_trials, haircut_method="maxt", n_trials=eff)
+    assert 0 <= res.haircut_adjusted_p_value <= 1
 
 
 def test_no_interval_by_default(edge_trials):

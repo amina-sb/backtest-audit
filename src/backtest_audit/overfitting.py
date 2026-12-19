@@ -58,6 +58,8 @@ __all__ = [
 Grade = Literal["pass", "warn", "fail"]
 StandardError = Literal["iid", "hac"]
 IntervalMethod = Literal["percentile", "studentized"]
+
+_METHOD_LABELS = {"maxt": "max-T"}
 _SEVERITY = {"pass": 0, "warn": 1, "fail": 2}
 
 
@@ -210,7 +212,8 @@ class OverfittingAudit:
                 "multiple_testing_haircut",
                 q,
                 grade,
-                f"{self.haircut_method.upper()}-adjusted p-value {q:.4f}; haircut SR "
+                f"{_METHOD_LABELS.get(self.haircut_method, self.haircut_method.upper())}"
+                f"-adjusted p-value {q:.4f}; haircut SR "
                 f"{annualize_sharpe(self.haircut_sharpe, self.periods_per_year):.2f} "
                 f"vs {self.sharpe_annualized:.2f} annualised",
             )
@@ -289,6 +292,7 @@ class OverfittingAudit:
             "haircut_sharpe": self.haircut_sharpe,
             "haircut": self.haircut,
             "haircut_adjusted_p_value": self.haircut_adjusted_p_value,
+            "haircut_method": self.haircut_method,
             "min_track_record_length": self.min_track_record_length,
             "sharpe_se_iid": self.sharpe_se_iid,
             "sharpe_se_hac": self.sharpe_se_hac,
@@ -353,7 +357,10 @@ def audit_overfitting(
         is too short. PBO is skipped if fewer than 2 blocks are possible.
     haircut_method:
         p-value adjustment for the haircut (see
-        :func:`backtest_audit.haircut.adjust_pvalues`).
+        :func:`backtest_audit.haircut.adjust_pvalues`). ``"maxt"`` simulates the
+        family-wise adjustment from the correlation of the trial returns
+        (:func:`backtest_audit.haircut.maxt_adjusted_pvalues`); it cannot count
+        trials missing from ``trial_returns``.
     thresholds:
         Grading thresholds; defaults to :class:`Thresholds`.
     n_jobs:
@@ -373,8 +380,8 @@ def audit_overfitting(
         Wolf 2008, better coverage on short or persistent series). Needs at least
         10 observations. ``None`` (default) skips it.
     seed:
-        Seed for the interval's resamples, so that the same inputs give the same
-        report. ``None`` draws fresh entropy.
+        Seed for the interval's resamples and the ``"maxt"`` haircut, so that the
+        same inputs give the same report. ``None`` draws fresh entropy.
     """
     m = np.asarray(trial_returns, dtype=np.float64)
     if m.ndim != 2 or m.shape[1] < 2:
@@ -465,9 +472,24 @@ def audit_overfitting(
         if standard_error == "hac"
         else None
     )
-    hc = haircut_sharpe_ratios(
-        sharpes, t, method=haircut_method, n_tests=max(eff_trials, n), standard_errors=trial_se
-    )
+    if haircut_method == "maxt":
+        if eff_trials > n:
+            raise ValueError(
+                f"haircut_method='maxt' needs the returns of every trial; n_trials={eff_trials} "
+                f"but trial_returns has {n} columns"
+            )
+        hc = haircut_sharpe_ratios(
+            sharpes,
+            t,
+            method="maxt",
+            standard_errors=trial_se,
+            correlation=np.corrcoef(m, rowvar=False),
+            seed=seed,
+        )
+    else:
+        hc = haircut_sharpe_ratios(
+            sharpes, t, method=haircut_method, n_tests=max(eff_trials, n), standard_errors=trial_se
+        )
 
     ci = (
         None
