@@ -59,7 +59,7 @@ Grade = Literal["pass", "warn", "fail"]
 StandardError = Literal["iid", "hac"]
 IntervalMethod = Literal["percentile", "studentized"]
 
-_METHOD_LABELS = {"maxt": "max-T"}
+_METHOD_LABELS = {"maxt": "max-T", "maxt_stepdown": "step-down max-T"}
 _SEVERITY = {"pass": 0, "warn": 1, "fail": 2}
 
 
@@ -360,7 +360,9 @@ def audit_overfitting(
         :func:`backtest_audit.haircut.adjust_pvalues`). ``"maxt"`` simulates the
         family-wise adjustment from the correlation of the trial returns
         (:func:`backtest_audit.haircut.maxt_adjusted_pvalues`); it cannot count
-        trials missing from ``trial_returns``.
+        trials missing from ``trial_returns``. ``"maxt_stepdown"`` is its
+        step-down version: the same for the best configuration, milder when
+        ``selected`` is a runner-up.
     thresholds:
         Grading thresholds; defaults to :class:`Thresholds`.
     n_jobs:
@@ -380,7 +382,7 @@ def audit_overfitting(
         Wolf 2008, better coverage on short or persistent series). Needs at least
         10 observations. ``None`` (default) skips it.
     seed:
-        Seed for the interval's resamples and the ``"maxt"`` haircut, so that the
+        Seed for the interval's resamples and the max-T haircuts, so that the
         same inputs give the same report. ``None`` draws fresh entropy.
     """
     m = np.asarray(trial_returns, dtype=np.float64)
@@ -472,16 +474,16 @@ def audit_overfitting(
         if standard_error == "hac"
         else None
     )
-    if haircut_method == "maxt":
+    if haircut_method in ("maxt", "maxt_stepdown"):
         if eff_trials > n:
             raise ValueError(
-                f"haircut_method='maxt' needs the returns of every trial; n_trials={eff_trials} "
-                f"but trial_returns has {n} columns"
+                f"haircut_method={haircut_method!r} needs the returns of every trial; "
+                f"n_trials={eff_trials} but trial_returns has {n} columns"
             )
         hc = haircut_sharpe_ratios(
             sharpes,
             t,
-            method="maxt",
+            method=haircut_method,
             standard_errors=trial_se,
             correlation=np.corrcoef(m, rowvar=False),
             seed=seed,

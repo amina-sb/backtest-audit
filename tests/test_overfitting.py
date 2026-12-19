@@ -337,6 +337,24 @@ def test_maxt_haircut_cannot_count_missing_trials(edge_trials):
     assert 0 <= res.haircut_adjusted_p_value <= 1
 
 
+def test_stepdown_haircut_relaxes_a_selected_runner_up(shared_edge_trials):
+    # One strong, independent configuration next to the correlated family: once
+    # it is rejected, the family's runner-ups no longer compete with it.
+    rng = np.random.default_rng(4)
+    strong = 0.01 * (rng.standard_normal((shared_edge_trials.shape[0], 1)) + 4.0 / np.sqrt(252))
+    m = np.hstack([strong, shared_edge_trials])
+    sharpes = m.mean(0) / m.std(0, ddof=1)
+    runner_up = int(np.argsort(-sharpes)[1])
+    single = audit_overfitting(m, selected=runner_up, haircut_method="maxt")
+    step = audit_overfitting(m, selected=runner_up, haircut_method="maxt_stepdown")
+    assert step.haircut_adjusted_p_value < single.haircut_adjusted_p_value
+    assert step.haircut_sharpe > single.haircut_sharpe
+    (check,) = [c for c in step.checks() if c.name == "multiple_testing_haircut"]
+    assert check.detail.startswith("step-down max-T-adjusted p-value")
+    with pytest.raises(ValueError, match="'maxt_stepdown' needs the returns of every trial"):
+        audit_overfitting(m, haircut_method="maxt_stepdown", n_trials=100)
+
+
 def test_no_interval_by_default(edge_trials):
     audit = audit_overfitting(edge_trials)
     assert audit.sharpe_interval is None
