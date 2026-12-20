@@ -1753,8 +1753,47 @@ columns) and differ only in markup, so Markdown and HTML cannot drift apart.
   embeds the overfitting audit's own `to_dict()` (PBO, OOS loss probability,
   standard errors, the interval) so that the JSON carries the numbers, not
   only the grades.
-- *No charts yet.* An inline SVG of Sharpe ratio against cost or capital would
-  help; it is deferred until the table layout has settled.
+
+### Charts
+
+The HTML report draws three curves: annualised Sharpe ratio against extra
+execution delay, against one-way cost, and against capital (log axis). Each
+sits between the section's checks and its table; the table keeps the exact
+numbers and the chart shows the shape: where the edge dies, how far the
+assumed cost or the deployed capital is from break-even. Markdown has no
+charts, because GitHub strips inline SVG from Markdown.
+
+- *Hand-written SVG (`_svg.py`), not matplotlib or a JS library.* matplotlib
+  would be a heavy optional dependency for three line plots, and its SVG
+  embeds fonts and absolute colours. A JS library breaks the no-scripts rule.
+  About 200 lines cover what the report needs: linear and log axes, 1-2-5
+  ticks, dashed reference lines and gaps at non-finite values. The output is
+  plain text, so tests parse it as XML and check coordinates.
+- *Colours from CSS classes.* Strokes and fills come from the page's custom
+  properties, so the charts follow `prefers-color-scheme` like the tables. The
+  SVG has no ids (several charts share a page) and its `<title>` is the
+  accessible name.
+- *Exact curves, not joined table rows.* `CostSensitivity.at` and
+  `CapacityCurve.at` give the Sharpe ratio at any cost or capital (sections 7
+  and 8), so the curve is sampled at 97 points and the table's grid is marked
+  as dots. Joining the rows would be fine for cost, which is close to linear
+  (at most 0.003 off in Sharpe on the bundled example), but not for capacity:
+  the square-root impact bends the curve between the five capitals, and
+  straight segments on the log axis are up to 0.14 off and put the zero
+  crossing at 24.3M instead of the true break-even of 25.5M.
+- *Break-even shown when it is near.* The axis is widened to include a
+  break-even cost or capital up to 3x the end of the grid. Further out, the
+  zero crossing would squeeze the region around the assumed cost or deployed
+  capital, which is the part a reviewer reads; the number is in the table
+  and the check detail either way.
+- *No overfitting chart yet.* The natural one is a histogram of the CSCV
+  logits, with PBO as the mass left of zero; it needs a bar primitive rather
+  than a line and is planned separately.
+
+Limitations: no hover values (no scripts), so exact numbers stay in the
+tables; text is sized in view-box units and shrinks with the chart on narrow
+screens; more than two reference lines within 120 px could still crowd their
+labels (the report never draws more than two per chart).
 
 ### Alternatives considered
 
