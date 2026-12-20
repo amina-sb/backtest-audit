@@ -17,10 +17,12 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
-from backtest_audit._svg import Series, VLine, line_chart
+from backtest_audit._svg import Series, VLine, bar_chart, line_chart
 from backtest_audit.stats import annualize_sharpe
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
     from backtest_audit.report import AuditReport, Section
 
 __all__ = ["to_html", "to_markdown"]
@@ -230,6 +232,63 @@ def _money(v: float) -> str:
     return f"{v:.3g}"
 
 
+_RANK_BARS_PER_SIDE = 12
+
+
+def _rank_bins(
+    logits: NDArray[np.float64], n_trials: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_]]:
+    """Distribution of the IS winner's OOS rank, in bars of whole ranks.
+
+    CSCV gives the winner rank ``r`` of ``N`` OOS, ``omega = r / (N + 1)``.
+    Ranks ``1 .. L`` with ``L = ceil(N / 2)`` are at or below the median (the
+    PBO's ``lambda <= 0``), the rest above. Each side is cut into groups of
+    ``g`` ranks starting at the median, so the median is always a bar edge for
+    even ``N``; for odd ``N`` the median rank is the last bar of the lower
+    side and straddles ``omega = 1/2``. Grouping whole ranks avoids the empty
+    and doubled bars that uniform bins over a few discrete values produce.
+
+    Returns the bar edges on the ``omega`` axis, the share of splits per rank
+    in each bar (so a bar's area is its share of splits) and which bars are
+    at or below the median; the share of splits in those bars is the PBO.
+    """
+    n = n_trials
+    pos = (n + 1) / (1.0 + np.exp(-logits))
+    # Ties give half ranks; send each to the side of the median the PBO puts
+    # it on: down for even N, where the median itself is a half rank, else up.
+    rank = np.ceil(pos - 0.5 - 1e-9) if n % 2 == 0 else np.floor(pos + 0.5 + 1e-9)
+    counts = np.bincount(np.clip(rank, 1, n).astype(np.int64) - 1, minlength=n)
+
+    lower = (n + 1) // 2
+    g = max(1, math.ceil(lower / _RANK_BARS_PER_SIDE))
+    groups = [(max(1, hi - g + 1), hi) for hi in range(lower, 0, -g)][::-1]
+    groups += [(lo, min(n, lo + g - 1)) for lo in range(lower + 1, n + 1, g)]
+
+    total = max(int(counts.sum()), 1)
+    edges = np.array([(lo - 0.5) / (n + 1) for lo, _ in groups] + [(n + 0.5) / (n + 1)])
+    heights = np.array([counts[lo - 1 : hi].sum() / total / (hi - lo + 1) for lo, hi in groups])
+    below = np.array([hi <= lower for _, hi in groups])
+    return edges, heights, below
+
+
+def _overfitting_chart(report: AuditReport) -> str | None:
+    a = report.overfitting
+    if a is None or a.pbo is None or a.pbo.logits.size == 0:
+        return None
+    p = a.pbo
+    edges, heights, below = _rank_bins(p.logits, p.n_trials)
+    return bar_chart(
+        edges.tolist(),
+        heights.tolist(),
+        highlight=below.tolist(),
+        title="OOS rank of the in-sample winner over the CSCV splits",
+        x_label="Relative OOS rank of the IS winner (0.5 = OOS median)",
+        y_label="Share of splits per rank",
+        vlines=[VLine(0.5, f"PBO {p.pbo:.1%} at or below the median")],
+        y_format=lambda v: f"{100 * v:g}%",
+    )
+
+
 def _timing_chart(report: AuditReport) -> str | None:
     p = report.timing
     if p is None or not np.isfinite(p.sharpe_annualized).any():
@@ -302,7 +361,12 @@ def _capacity_chart(report: AuditReport) -> str | None:
     )
 
 
-_CHARTS = {"timing": _timing_chart, "costs": _cost_chart, "capacity": _capacity_chart}
+_CHARTS = {
+    "overfitting": _overfitting_chart,
+    "timing": _timing_chart,
+    "costs": _cost_chart,
+    "capacity": _capacity_chart,
+}
 
 
 # --- HTML ---------------------------------------------------------------------
@@ -334,7 +398,8 @@ svg.chart { display: block; width: 100%; height: auto; }
 .chart .zero { stroke: var(--muted); stroke-width: 1; }
 .chart .ref { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
 .chart .series { fill: none; stroke: var(--accent); stroke-width: 2; }
-.chart .point { fill: var(--accent); }
+.chart .point, .chart .bar { fill: var(--accent); }
+.chart .bar.alt { fill: var(--warn); }
 """
 
 _GRADES = {"PASS", "WARN", "FAIL"}
