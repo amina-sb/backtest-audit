@@ -1,10 +1,11 @@
 """Inline SVG line charts for the HTML report.
 
-Just enough plotting for the report's curves (Sharpe ratio against delay,
-cost or capital): linear or log x axis, 1-2-5 ticks, dashed reference lines
-and gaps at non-finite values. The SVG has no ids, scripts or fonts and takes
-its colours from the page's CSS classes, so it follows the report's light and
-dark themes and several charts can share a page.
+Just enough plotting for the report: line charts of the Sharpe ratio against
+delay, cost or capital (linear or log x axis, gaps at non-finite values) and
+a histogram of the CSCV logits, with 1-2-5 ticks and dashed reference lines.
+The SVG has no ids, scripts or fonts and takes its colours from the page's
+CSS classes, so it follows the report's light and dark themes and several
+charts can share a page.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-__all__ = ["Series", "VLine", "line_chart", "linear_ticks", "log_ticks"]
+__all__ = ["Series", "VLine", "bar_chart", "line_chart", "linear_ticks", "log_ticks"]
 
 WIDTH, HEIGHT = 640, 260
 _LEFT, _RIGHT, _TOP, _BOTTOM = 56, 16, 28, 44
@@ -238,5 +239,56 @@ def line_chart(
                     f'<circle class="point" cx="{_fmt(px(x))}" cy="{_fmt(py(y))}" r="3"/>'
                     for x, y in seg
                 ]
+    out += frame.tail(x_label, y_label)
+    return "\n".join(out)
+
+
+def bar_chart(
+    edges: Sequence[float],
+    heights: Sequence[float],
+    *,
+    title: str,
+    x_label: str,
+    y_label: str,
+    highlight: Sequence[bool] | None = None,
+    vlines: Sequence[VLine] = (),
+    x_format: Callable[[float], str] | None = None,
+    y_format: Callable[[float], str] | None = None,
+) -> str:
+    """Render a histogram: bar ``i`` spans ``edges[i]`` to ``edges[i + 1]``.
+
+    ``highlight`` marks bars drawn in the alternate colour (CSS class
+    ``bar alt``). Empty bars are left out; the y axis starts at zero.
+    """
+    if len(heights) == 0 or len(edges) != len(heights) + 1:
+        raise ValueError("need len(edges) == len(heights) + 1 >= 2")
+    if any(b <= a for a, b in zip(edges, edges[1:], strict=False)):
+        raise ValueError("edges must be strictly increasing")
+    if not all(math.isfinite(h) and h >= 0 for h in heights):
+        raise ValueError("heights must be finite and non-negative")
+    alt = list(highlight) if highlight is not None else [False] * len(heights)
+    if len(alt) != len(heights):
+        raise ValueError("highlight must have one flag per bar")
+
+    frame = _Frame(
+        edges[0],
+        edges[-1],
+        0.0,
+        max(heights),
+        log_x=False,
+        x_format=x_format,
+        y_format=y_format,
+    )
+    out = frame.head(title, vlines, zero_line=True)
+    y0 = frame.py(0.0)
+    for a, b, h, hl in zip(edges, edges[1:], heights, alt, strict=False):
+        if h <= 0:
+            continue
+        x0, x1, top = frame.px(a) + 0.5, frame.px(b) - 0.5, frame.py(h)
+        cls = "bar alt" if hl else "bar"
+        out.append(
+            f'<rect class="{cls}" x="{_fmt(x0)}" y="{_fmt(top)}" '
+            f'width="{_fmt(max(x1 - x0, 0.5))}" height="{_fmt(y0 - top)}"/>'
+        )
     out += frame.tail(x_label, y_label)
     return "\n".join(out)
