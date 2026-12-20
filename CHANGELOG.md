@@ -24,6 +24,16 @@ All notable changes to this project are documented here. The format follows
 - The overfitting section of the HTML report charts the out-of-sample rank of the
   in-sample winner over the CSCV splits, with the share at or below the median (the
   PBO) shaded.
+- Bootstrap max-T (Romano & Wolf 2005): `bootstrap_maxt_adjusted_pvalues` and
+  `bootstrap_haircut_sharpe_ratios` take the null distribution of the configurations'
+  HAC-studentized Sharpe ratios from circular-block resamples of the return matrix,
+  single-step or step-down, for overlapping returns, volatility clustering and fat
+  tails. `haircut_method="bootstrap_maxt"` / `"bootstrap_maxt_stepdown"` in
+  `audit_overfitting` and `audit_backtest`, and the same values for
+  `--haircut-method`.
+- `benchmarks/bootstrap_maxt_fwer.py`: family-wise error of Holm, the Gaussian max-T
+  and the bootstrap max-T on overlapping, GARCH and lead-lag families
+  (docs/design.md, section 4, "Bootstrap max-T").
 
 ## [0.3.0] - 2026-12-18
 

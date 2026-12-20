@@ -10,8 +10,9 @@ CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence; 0.3.0
 handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade).
 
-**Next up:** bootstrap max-T (Romano & Wolf 2005) for fat tails and serial
-dependence (see Ideas).
+**Next up:** the long-run correlation of the trials' Sharpe ratios, for the
+effective number of trials and the Gaussian max-T under serial dependence and
+lead-lag between configurations (see Ideas).
 
 ## Stage A - Overfitting auditor (done)
 
@@ -132,14 +133,20 @@ Given the returns of every strategy variant that was tried:
       marked (docs/design.md, section 9)
 - [x] Distribution of the IS winner's OOS rank in the overfitting section, in bars
       of whole ranks so the shaded share equals the PBO (docs/design.md, section 9)
+- [x] Bootstrap max-T (Romano & Wolf 2005), single-step and step-down, from
+      circular-block resamples of the return matrix with HAC-studentized statistics
+      (`bootstrap_haircut_sharpe_ratios`, `haircut_method="bootstrap_maxt"`); holds
+      6.4% family-wise error on overlapping returns where the i.i.d. max-T rejects on
+      92% of null paths (docs/design.md, section 4)
 
 ## Ideas (post-MVP)
 
 - Combinatorial purged cross-validation (CPCV) helper
 - pandas accessor (`df.audit.pbo()`)
-- Bootstrap max-T (Romano & Wolf 2005) for fat tails and serial dependence
 - Correlation of the trials' Sharpe ratios from the long-run covariance, for the
-  effective number of trials under serial dependence
+  effective number of trials and the Gaussian max-T under serial dependence; it
+  would also see a signal traded at several delays as one test, which neither
+  max-T version does (docs/design.md, section 4, "Bootstrap max-T", lead-lag)
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars
 - Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])
