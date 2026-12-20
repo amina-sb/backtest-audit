@@ -81,12 +81,23 @@ def _parser() -> argparse.ArgumentParser:
     )
     g.add_argument(
         "--haircut-method",
-        choices=("bonferroni", "sidak", "holm", "bh", "bhy", "maxt", "maxt_stepdown"),
+        choices=(
+            "bonferroni",
+            "sidak",
+            "holm",
+            "bh",
+            "bhy",
+            "maxt",
+            "maxt_stepdown",
+            "bootstrap_maxt",
+            "bootstrap_maxt_stepdown",
+        ),
         default="bhy",
         help="p-value adjustment for the Sharpe-ratio haircut; maxt is a family-wise "
         "adjustment simulated from the correlation of the configurations, "
-        "maxt_stepdown its step-down version for a --selected runner-up "
-        "(default: %(default)s)",
+        "maxt_stepdown its step-down version for a --selected runner-up; the "
+        "bootstrap_ versions resample the returns instead, for fat tails and "
+        "serial dependence (default: %(default)s)",
     )
     g.add_argument(
         "--standard-error",

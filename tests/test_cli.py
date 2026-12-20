@@ -253,6 +253,14 @@ def test_stepdown_maxt_haircut_matches_python_api(files, data, capsys):
     assert "step-down max-T-adjusted p-value" in out
 
 
+def test_bootstrap_maxt_haircut_matches_python_api(files, data, capsys):
+    argv = ["--trials", files["trials"], "--haircut-method", "bootstrap_maxt", "--seed", "5"]
+    _, out, _ = run(argv, capsys)
+    expected = audit_backtest(trials=data["trials"], haircut_method="bootstrap_maxt", seed=5)
+    assert out == expected.summary() + "\n"
+    assert "bootstrap max-T-adjusted p-value" in out
+
+
 def test_no_interval_without_the_option(files, capsys):
     _, out, _ = run(["--trials", files["trials"], "-f", "json"], capsys)
     assert json.loads(out)["overfitting"]["sharpe_interval"] is None
