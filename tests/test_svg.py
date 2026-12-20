@@ -102,6 +102,18 @@ def test_non_finite_values_split_the_curve():
     assert len(root.findall("svg:circle", NS)) == 4
 
 
+def test_series_can_be_drawn_as_points_only():
+    curve = Series([0, 1, 2, 3], [1.0, 0.9, 0.7, 0.4])
+    dots = Series([0, 3], [1.0, 0.4], points=True, line=False)
+    root = _parse(line_chart([curve, dots], title="t", x_label="x", y_label="y"))
+    assert len(_polylines(root)) == 1
+    (line,) = _polylines(root)
+    circles = [
+        (float(c.attrib["cx"]), float(c.attrib["cy"])) for c in root.iterfind("svg:circle", NS)
+    ]
+    assert circles == [line[0], line[-1]]
+
+
 def test_log_axis_spaces_decades_evenly():
     xs = [1e5, 1e6, 1e7]
     root = _parse(

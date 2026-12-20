@@ -22,11 +22,12 @@ _LEFT, _RIGHT, _TOP, _BOTTOM = 56, 16, 28, 44
 
 @dataclass(frozen=True)
 class Series:
-    """One curve; ``points=True`` also draws a dot at every finite point."""
+    """One curve: a line through the finite points, dots on them, or both."""
 
     x: Sequence[float]
     y: Sequence[float]
     points: bool = False
+    line: bool = True
 
 
 @dataclass(frozen=True)
@@ -183,7 +184,8 @@ def line_chart(
     for s in series:
         for seg in _segments(s.x, s.y):
             coords = " ".join(f"{_fmt(px(x))},{_fmt(py(y))}" for x, y in seg)
-            out.append(f'<polyline class="series" points="{coords}"/>')
+            if s.line:
+                out.append(f'<polyline class="series" points="{coords}"/>')
             if s.points:
                 out += [
                     f'<circle class="point" cx="{_fmt(px(x))}" cy="{_fmt(py(y))}" r="3"/>'
