@@ -1756,8 +1756,10 @@ columns) and differ only in markup, so Markdown and HTML cannot drift apart.
 
 ### Charts
 
-The HTML report draws three curves: annualised Sharpe ratio against extra
-execution delay, against one-way cost, and against capital (log axis). Each
+The HTML report draws the distribution of the in-sample winner's
+out-of-sample rank over the CSCV splits, and three curves: annualised Sharpe
+ratio against extra execution delay, against one-way cost, and against
+capital (log axis). Each
 sits between the section's checks and its table; the table keeps the exact
 numbers and the chart shows the shape: where the edge dies, how far the
 assumed cost or the deployed capital is from break-even. Markdown has no
@@ -1766,8 +1768,9 @@ charts, because GitHub strips inline SVG from Markdown.
 - *Hand-written SVG (`_svg.py`), not matplotlib or a JS library.* matplotlib
   would be a heavy optional dependency for three line plots, and its SVG
   embeds fonts and absolute colours. A JS library breaks the no-scripts rule.
-  About 200 lines cover what the report needs: linear and log axes, 1-2-5
-  ticks, dashed reference lines and gaps at non-finite values. The output is
+  About 300 lines cover what the report needs: line and bar charts, linear
+  and log axes, 1-2-5 ticks, dashed reference lines and gaps at non-finite
+  values. The output is
   plain text, so tests parse it as XML and check coordinates.
 - *Colours from CSS classes.* Strokes and fills come from the page's custom
   properties, so the charts follow `prefers-color-scheme` like the tables. The
@@ -1786,9 +1789,18 @@ charts, because GitHub strips inline SVG from Markdown.
   zero crossing would squeeze the region around the assumed cost or deployed
   capital, which is the part a reviewer reads; the number is in the table
   and the check detail either way.
-- *No overfitting chart yet.* The natural one is a histogram of the CSCV
-  logits, with PBO as the mass left of zero; it needs a bar primitive rather
-  than a line and is planned separately.
+- *Overfitting: the IS winner's OOS rank, not the logits.* Bailey et al.
+  (2017) plot the histogram of the logits `lambda`, and PBO is its mass at or
+  below zero. But `lambda` takes only `N` values, `log(r / (N + 1 - r))`, and
+  they are not evenly spaced, so uniform bins over them alias: on the bundled
+  example (`N = 24`, 24 bins) some bins held two ranks and some none, which
+  reads as structure that is not there. The chart instead uses the relative
+  rank `omega = r / (N + 1)` on the x axis, with bars of whole ranks grouped
+  outward from the median (at most 12 bars per side) and heights in share of
+  splits per rank, so a bar's area is its share. Bars at or below the median
+  are shaded, and their share is the PBO exactly: for even `N` the median is
+  a bar edge, for odd `N` the median rank is the last shaded bar, and
+  tie-averaged half ranks are sent to the side the PBO counts them on.
 
 Limitations: no hover values (no scripts), so exact numbers stay in the
 tables; text is sized in view-box units and shrinks with the chart on narrow
