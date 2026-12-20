@@ -1,6 +1,7 @@
 import html
 import math
 import re
+import xml.etree.ElementTree as ET
 from dataclasses import replace
 from html.parser import HTMLParser
 
@@ -11,6 +12,8 @@ from backtest_audit import SlippageModel
 from backtest_audit.bootstrap import SharpeInterval
 from backtest_audit.overfitting import Check
 from backtest_audit.report import Section, audit_backtest
+
+SVG = "http://www.w3.org/2000/svg"
 
 
 @pytest.fixture(scope="module")
@@ -147,3 +150,63 @@ def test_html_escapes_text(full_report):
     page = full_report.to_html(title="<b>alpha & beta</b>")
     assert "<b>" not in page
     assert "&lt;b&gt;alpha &amp; beta&lt;/b&gt;" in page
+
+
+def _figures(page: str) -> dict[str, ET.Element]:
+    """Chart SVGs keyed by the section heading that precedes them."""
+    out = {}
+    for m in re.finditer(r"<h2>([^:<]+):.*?(?=<h2>|<footer>)", page, flags=re.S):
+        svg = re.search(r"<figure>(<svg.*?</svg>)</figure>", m.group(0), flags=re.S)
+        if svg:
+            out[m.group(1)] = ET.fromstring(svg.group(1))
+    return out
+
+
+def _ref_labels(svg: ET.Element) -> list[str]:
+    return [t.text for t in svg.iterfind(f"{{{SVG}}}text[@class='ref-label']")]
+
+
+def test_html_charts_the_delay_cost_and_capacity_curves(full_report):
+    figs = _figures(full_report.to_html())
+    assert set(figs) == {"Execution timing", "Transaction costs", "Capacity"}
+    for svg in figs.values():
+        assert svg.find(f"{{{SVG}}}title").text.startswith("Annualised")
+        assert svg.find(f"{{{SVG}}}polyline") is not None
+
+
+def _cost_svg(report, break_even):
+    costs = replace(report.costs, break_even_bps=break_even)
+    return _figures(replace(report, costs=costs).to_html())["Transaction costs"]
+
+
+def test_cost_chart_marks_the_assumed_and_break_even_costs(full_report):
+    svg = _cost_svg(full_report, 26.9)
+    assert _ref_labels(svg) == ["assumed 5 bps", "break-even 26.9 bps"]
+    dots = svg.findall(f"{{{SVG}}}circle")
+    assert len(dots) == len(full_report.costs.costs_bps)
+
+
+def test_cost_chart_widens_to_a_break_even_just_past_the_grid(full_report):
+    svg = _cost_svg(full_report, 80.0)
+    assert "break-even 80.0 bps" in _ref_labels(svg)
+
+
+@pytest.mark.parametrize("break_even", [0.0, 1_000.0, math.inf])
+def test_cost_chart_leaves_out_a_zero_or_far_break_even(full_report, break_even):
+    assert _ref_labels(_cost_svg(full_report, break_even)) == ["assumed 5 bps"]
+
+
+def test_capacity_chart_marks_the_deployed_capital(full_report):
+    svg = _figures(full_report.to_html())["Capacity"]
+    assert "deployed 10M" in _ref_labels(svg)
+    assert len(svg.findall(f"{{{SVG}}}circle")) == len(full_report.capacity.capitals)
+
+
+def test_charts_are_html_only(full_report):
+    assert "<svg" not in full_report.to_markdown()
+
+
+def test_no_chart_without_curves():
+    rng = np.random.default_rng(3)
+    rep = audit_backtest(trials=rng.normal(0.0, 0.01, size=(500, 8)))
+    assert "<svg" not in rep.to_html()

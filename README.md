@@ -598,7 +598,9 @@ survivorship checks never grade worse than `warn` for this reason.
 
 `report.to_markdown()` and `report.to_html()` render the same content with the
 tables behind each section; the HTML is a single file with inline CSS and no
-scripts. `report.to_dict()` is strict JSON. Thresholds live in
+scripts, and also charts the Sharpe ratio against execution delay, cost and
+capital as inline SVG, with the assumed cost, deployed capital and break-even
+marked. `report.to_dict()` is strict JSON. Thresholds live in
 `ReportThresholds`.
 
 ### Command line

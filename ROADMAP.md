@@ -10,7 +10,7 @@ CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence; 0.3.0
 handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade).
 
-**Next up:** inline charts in the HTML report (see Ideas).
+**Next up:** histogram of the CSCV logits in the HTML report.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -126,6 +126,11 @@ Given the returns of every strategy variant that was tried:
       later configurations (`haircut_method="maxt_stepdown"`); measured gain on the
       weakest real group from 0.6 to 11 points, depending on how much of the family
       is rejected first (docs/design.md, section 4)
+- [x] Inline SVG charts in the HTML report: Sharpe ratio against delay, cost and
+      capital, exact curves with assumed cost, deployed capital and break-even
+      marked (docs/design.md, section 9)
+- [ ] Histogram of the CSCV logits in the overfitting section (PBO is the mass
+      left of zero)
 
 ## Ideas (post-MVP)
 
@@ -139,7 +144,6 @@ Given the returns of every strategy variant that was tried:
 - Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])
 - Detect halves that are constant at a non-zero value (see docs/design.md,
   section 11), e.g. from per-block min/max passed alongside the sums
-- Inline SVG charts in the HTML report (Sharpe ratio vs cost and vs capital)
 - Bandwidth that sees slowly decaying autocorrelation in squared returns (e.g.
   Newey-West 1994 nonparametric selection on the influence series): the AR(1)
   plug-in misses GARCH persistence at large per-period Sharpe ratios by about a
