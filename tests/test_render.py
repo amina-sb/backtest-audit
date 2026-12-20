@@ -11,6 +11,7 @@ import pytest
 from backtest_audit import SlippageModel
 from backtest_audit.bootstrap import SharpeInterval
 from backtest_audit.overfitting import Check
+from backtest_audit.render import _rank_bins
 from backtest_audit.report import Section, audit_backtest
 
 SVG = "http://www.w3.org/2000/svg"
@@ -168,10 +169,10 @@ def _ref_labels(svg: ET.Element) -> list[str]:
 
 def test_html_charts_the_delay_cost_and_capacity_curves(full_report):
     figs = _figures(full_report.to_html())
-    assert set(figs) == {"Execution timing", "Transaction costs", "Capacity"}
-    for svg in figs.values():
-        assert svg.find(f"{{{SVG}}}title").text.startswith("Annualised")
-        assert svg.find(f"{{{SVG}}}polyline") is not None
+    assert set(figs) == {"Overfitting", "Execution timing", "Transaction costs", "Capacity"}
+    for name in ("Execution timing", "Transaction costs", "Capacity"):
+        assert figs[name].find(f"{{{SVG}}}title").text.startswith("Annualised")
+        assert figs[name].find(f"{{{SVG}}}polyline") is not None
 
 
 def _cost_svg(report, break_even):
@@ -206,7 +207,54 @@ def test_charts_are_html_only(full_report):
     assert "<svg" not in full_report.to_markdown()
 
 
-def test_no_chart_without_curves():
+def test_trials_alone_get_only_the_rank_chart():
     rng = np.random.default_rng(3)
     rep = audit_backtest(trials=rng.normal(0.0, 0.01, size=(500, 8)))
-    assert "<svg" not in rep.to_html()
+    page = rep.to_html()
+    assert page.count("<svg") == 1 and "<polyline" not in page
+
+
+@pytest.mark.parametrize("n_trials", [2, 5, 20, 24, 25, 101, 1_000])
+def test_rank_bars_carry_the_pbo_exactly(n_trials):
+    rng = np.random.default_rng(n_trials)
+    ranks = rng.integers(1, n_trials + 1, size=5_000).astype(float)
+    omega = ranks / (n_trials + 1)
+    logits = np.log(omega / (1 - omega))
+    edges, heights, below = _rank_bins(logits, n_trials)
+    widths = np.round(np.diff(edges) * (n_trials + 1)).astype(int)  # ranks per bar
+    shares = heights * widths
+    assert math.isclose(shares.sum(), 1.0)
+    assert math.isclose(shares[below].sum(), np.mean(logits <= 0), abs_tol=1e-12)
+    assert widths.sum() == n_trials and len(heights) <= 25
+    assert np.all(below[:-1] >= below[1:])  # lower side first, then upper
+
+
+def test_rank_bars_are_single_ranks_for_small_families():
+    edges, heights, _ = _rank_bins(np.log(np.array([1 / 4, 1 / 4, 1.0])), 4)  # ranks 1, 1, 2
+    assert np.allclose(edges * 5, [0.5, 1.5, 2.5, 3.5, 4.5])
+    assert np.allclose(heights, [2 / 3, 1 / 3, 0, 0])
+
+
+def test_median_is_a_bar_edge_for_an_even_family():
+    edges, _, below = _rank_bins(np.zeros(1), 100)
+    assert 0.5 in edges.round(12) and below.sum() == len(below) // 2
+
+
+@pytest.mark.parametrize("n_trials", [4, 5])
+def test_tied_half_ranks_fall_on_the_pbo_side(n_trials):
+    # average ranks from ties: the median itself (even N) and one either side of it
+    mid = (n_trials + 1) / 2
+    ranks = np.array([mid - 0.5, mid, mid + 0.5]) if n_trials % 2 else np.array([mid])
+    omega = ranks / (n_trials + 1)
+    logits = np.log(omega / (1 - omega))
+    edges, heights, below = _rank_bins(logits, n_trials)
+    shares = heights * np.round(np.diff(edges) * (n_trials + 1))
+    assert math.isclose(shares[below].sum(), np.mean(logits <= 1e-12))
+
+
+def test_overfitting_chart_shades_the_pbo(full_report):
+    svg = _figures(full_report.to_html())["Overfitting"]
+    pbo = full_report.overfitting.pbo.pbo
+    assert _ref_labels(svg) == [f"PBO {pbo:.1%} at or below the median"]
+    classes = [r.attrib["class"] for r in svg.iterfind(f"{{{SVG}}}rect")]
+    assert "bar alt" in classes and "bar" in classes

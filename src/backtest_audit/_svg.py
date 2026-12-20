@@ -1,10 +1,11 @@
 """Inline SVG line charts for the HTML report.
 
-Just enough plotting for the report's curves (Sharpe ratio against delay,
-cost or capital): linear or log x axis, 1-2-5 ticks, dashed reference lines
-and gaps at non-finite values. The SVG has no ids, scripts or fonts and takes
-its colours from the page's CSS classes, so it follows the report's light and
-dark themes and several charts can share a page.
+Just enough plotting for the report: line charts of the Sharpe ratio against
+delay, cost or capital (linear or log x axis, gaps at non-finite values) and
+a histogram of the CSCV logits, with 1-2-5 ticks and dashed reference lines.
+The SVG has no ids, scripts or fonts and takes its colours from the page's
+CSS classes, so it follows the report's light and dark themes and several
+charts can share a page.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-__all__ = ["Series", "VLine", "line_chart", "linear_ticks", "log_ticks"]
+__all__ = ["Series", "VLine", "bar_chart", "line_chart", "linear_ticks", "log_ticks"]
 
 WIDTH, HEIGHT = 640, 260
 _LEFT, _RIGHT, _TOP, _BOTTOM = 56, 16, 28, 44
@@ -84,6 +85,128 @@ def _segments(xs: Sequence[float], ys: Sequence[float]) -> list[list[tuple[float
     return [s for s in out if s]
 
 
+class _Frame:
+    """Axes of one chart: maps data to pixels and draws the grid, tick labels,
+    zero line, reference lines and axis titles around the plotted marks."""
+
+    def __init__(
+        self,
+        x_lo: float,
+        x_hi: float,
+        y_lo: float,
+        y_hi: float,
+        *,
+        log_x: bool,
+        x_format: Callable[[float], str] | None,
+        y_format: Callable[[float], str] | None,
+    ) -> None:
+        if y_hi - y_lo < 1e-12:
+            pad = max(abs(y_hi), 1.0) * 0.5
+            y_lo, y_hi = y_lo - pad, y_hi + pad
+        if x_hi - x_lo < 1e-12 * max(abs(x_hi), 1.0):
+            x_lo, x_hi = (x_lo / 2, x_hi * 2) if log_x else (x_lo - 1.0, x_hi + 1.0)
+        self.y_ticks = linear_ticks(y_lo, y_hi)
+        self.y_lo, self.y_hi = min(self.y_ticks[0], y_lo), max(self.y_ticks[-1], y_hi)
+        self.x_lo, self.x_hi, self.log_x = x_lo, x_hi, log_x
+        x_ticks: list[float] = []
+        if log_x:
+            x_ticks = log_ticks(x_lo, x_hi)
+        else:
+            # The x axis is not widened to round values, so a coarse step can
+            # leave a single tick inside (0.02 to 0.98 with step 0.5); refine.
+            for target in (5, 9, 15):
+                x_ticks = [
+                    t for t in linear_ticks(x_lo, x_hi, target) if x_lo - 1e-9 <= t <= x_hi + 1e-9
+                ]
+                if len(x_ticks) >= 2:
+                    break
+        if len(x_ticks) >= 2:
+            x_dec = 0 if log_x else _decimals(x_ticks)
+            default_x: Callable[[float], str] = (
+                (lambda v: f"{v:g}") if log_x else (lambda v: f"{v:.{x_dec}f}")
+            )
+        else:
+            x_ticks = [x_lo, x_hi]
+
+            def default_x(v: float) -> str:
+                return f"{v:.3g}"
+
+        self.x_ticks = x_ticks
+        self.x_format = x_format or default_x
+        y_dec = _decimals(self.y_ticks)
+        self.y_format = y_format or (lambda v: f"{v:.{y_dec}f}")
+        self.fx: Callable[[float], float] = math.log10 if log_x else float
+        self.plot_w = WIDTH - _LEFT - _RIGHT
+        self.plot_h = HEIGHT - _TOP - _BOTTOM
+        self.bottom = _TOP + self.plot_h
+
+    def px(self, v: float) -> float:
+        a, b = self.fx(self.x_lo), self.fx(self.x_hi)
+        return _LEFT + (self.fx(v) - a) / (b - a) * self.plot_w
+
+    def py(self, v: float) -> float:
+        return _TOP + (self.y_hi - v) / (self.y_hi - self.y_lo) * self.plot_h
+
+    def head(self, title: str, vlines: Sequence[VLine], zero_line: bool) -> list[str]:
+        out = [
+            f'<svg class="chart" viewBox="0 0 {WIDTH} {HEIGHT}" role="img" '
+            f'xmlns="http://www.w3.org/2000/svg">',
+            f"<title>{html.escape(title)}</title>",
+        ]
+        right, bottom = WIDTH - _RIGHT, _fmt(self.bottom)
+        for t in self.y_ticks:
+            ty = _fmt(self.py(t))
+            out.append(f'<line class="grid" x1="{_LEFT}" x2="{right}" y1="{ty}" y2="{ty}"/>')
+            out.append(
+                f'<text x="{_LEFT - 6}" y="{ty}" text-anchor="end" dy="0.32em">'
+                f"{html.escape(self.y_format(t))}</text>"
+            )
+        for t in self.x_ticks:
+            tx = _fmt(self.px(t))
+            out.append(f'<line class="grid" x1="{tx}" x2="{tx}" y1="{_TOP}" y2="{bottom}"/>')
+            out.append(
+                f'<text x="{tx}" y="{_fmt(self.bottom + 16)}" text-anchor="middle">'
+                f"{html.escape(self.x_format(t))}</text>"
+            )
+        if zero_line:
+            y0 = _fmt(self.py(0.0))
+            out.append(f'<line class="zero" x1="{_LEFT}" x2="{right}" y1="{y0}" y2="{y0}"/>')
+
+        shown = sorted(
+            (v for v in vlines if self.x_lo <= v.x <= self.x_hi and (not self.log_x or v.x > 0)),
+            key=lambda v: v.x,
+        )
+        ref_x = [self.px(v.x) for v in shown]
+        for i, (v, rx) in enumerate(zip(shown, ref_x, strict=True)):
+            # Labels point away from a close neighbour and otherwise towards the
+            # middle; alternating rows keep neighbouring labels from overprinting.
+            if i + 1 < len(ref_x) and ref_x[i + 1] - rx < _NEAR:
+                left = True
+            elif i > 0 and rx - ref_x[i - 1] < _NEAR:
+                left = False
+            else:
+                left = rx > _LEFT + self.plot_w / 2
+            anchor, dx = ("end", -4) if left else ("start", 4)
+            out.append(
+                f'<line class="ref" x1="{_fmt(rx)}" x2="{_fmt(rx)}" y1="{_TOP}" y2="{bottom}"/>'
+            )
+            ly = _TOP - 14 + 12 * (i % 2)
+            out.append(
+                f'<text class="ref-label" x="{_fmt(rx + dx)}" y="{ly}" text-anchor="{anchor}">'
+                f"{html.escape(v.label)}</text>"
+            )
+        return out
+
+    def tail(self, x_label: str, y_label: str) -> list[str]:
+        return [
+            f'<text x="{_LEFT + self.plot_w / 2:.1f}" y="{HEIGHT - 6}" text-anchor="middle">'
+            f"{html.escape(x_label)}</text>",
+            f'<text transform="translate(14 {_TOP + self.plot_h / 2:.1f}) rotate(-90)" '
+            f'text-anchor="middle">{html.escape(y_label)}</text>',
+            "</svg>",
+        ]
+
+
 def line_chart(
     series: Sequence[Series],
     *,
@@ -108,89 +231,20 @@ def line_chart(
     if log_x and any(x <= 0 for x, _ in pts):
         raise ValueError("log_x needs positive x values")
 
-    x_lo, x_hi = min(x for x, _ in pts), max(x for x, _ in pts)
     y_lo, y_hi = min(y for _, y in pts), max(y for _, y in pts)
     if zero_line:
         y_lo, y_hi = min(y_lo, 0.0), max(y_hi, 0.0)
-    if y_hi - y_lo < 1e-12:
-        pad = max(abs(y_hi), 1.0) * 0.5
-        y_lo, y_hi = y_lo - pad, y_hi + pad
-    if x_hi - x_lo < 1e-12 * max(abs(x_hi), 1.0):
-        x_lo, x_hi = (x_lo / 2, x_hi * 2) if log_x else (x_lo - 1.0, x_hi + 1.0)
-
-    y_ticks = linear_ticks(y_lo, y_hi)
-    y_lo, y_hi = min(y_ticks[0], y_lo), max(y_ticks[-1], y_hi)
-    fx: Callable[[float], float] = math.log10 if log_x else float
-    if log_x:
-        x_ticks = log_ticks(x_lo, x_hi)
-    else:
-        x_ticks = [t for t in linear_ticks(x_lo, x_hi) if x_lo - 1e-9 <= t <= x_hi + 1e-9]
-    if len(x_ticks) < 2:
-        x_ticks = [x_lo, x_hi]
-    if x_format is None:
-        x_dec = 0 if log_x else _decimals(x_ticks)
-
-        def x_format(v: float) -> str:
-            return f"{v:g}" if log_x else f"{v:.{x_dec}f}"
-
-    plot_w = WIDTH - _LEFT - _RIGHT
-    plot_h = HEIGHT - _TOP - _BOTTOM
-    a, b = fx(x_lo), fx(x_hi)
-
-    def px(v: float) -> float:
-        return _LEFT + (fx(v) - a) / (b - a) * plot_w
-
-    def py(v: float) -> float:
-        return _TOP + (y_hi - v) / (y_hi - y_lo) * plot_h
-
-    y_dec = _decimals(y_ticks)
-    bottom = _TOP + plot_h
-
-    out = [
-        f'<svg class="chart" viewBox="0 0 {WIDTH} {HEIGHT}" role="img" '
-        f'xmlns="http://www.w3.org/2000/svg">',
-        f"<title>{html.escape(title)}</title>",
-    ]
-    for t in y_ticks:
-        ty = _fmt(py(t))
-        out.append(f'<line class="grid" x1="{_LEFT}" x2="{WIDTH - _RIGHT}" y1="{ty}" y2="{ty}"/>')
-        out.append(
-            f'<text x="{_LEFT - 6}" y="{ty}" text-anchor="end" dy="0.32em">{t:.{y_dec}f}</text>'
-        )
-    for t in x_ticks:
-        tx = _fmt(px(t))
-        out.append(f'<line class="grid" x1="{tx}" x2="{tx}" y1="{_TOP}" y2="{_fmt(bottom)}"/>')
-        out.append(
-            f'<text x="{tx}" y="{_fmt(bottom + 16)}" text-anchor="middle">'
-            f"{html.escape(x_format(t))}</text>"
-        )
-    if zero_line:
-        y0 = _fmt(py(0.0))
-        out.append(f'<line class="zero" x1="{_LEFT}" x2="{WIDTH - _RIGHT}" y1="{y0}" y2="{y0}"/>')
-
-    shown = sorted(
-        (v for v in vlines if x_lo <= v.x <= x_hi and (not log_x or v.x > 0)), key=lambda v: v.x
+    frame = _Frame(
+        min(x for x, _ in pts),
+        max(x for x, _ in pts),
+        y_lo,
+        y_hi,
+        log_x=log_x,
+        x_format=x_format,
+        y_format=None,
     )
-    ref_x = [px(v.x) for v in shown]
-    for i, (v, rx) in enumerate(zip(shown, ref_x, strict=True)):
-        # Labels point away from a close neighbour and otherwise towards the
-        # middle; alternating rows keep neighbouring labels from overprinting.
-        if i + 1 < len(ref_x) and ref_x[i + 1] - rx < _NEAR:
-            left = True
-        elif i > 0 and rx - ref_x[i - 1] < _NEAR:
-            left = False
-        else:
-            left = rx > _LEFT + plot_w / 2
-        anchor, dx = ("end", -4) if left else ("start", 4)
-        out.append(
-            f'<line class="ref" x1="{_fmt(rx)}" x2="{_fmt(rx)}" y1="{_TOP}" y2="{_fmt(bottom)}"/>'
-        )
-        ly = _TOP - 14 + 12 * (i % 2)
-        out.append(
-            f'<text class="ref-label" x="{_fmt(rx + dx)}" y="{ly}" text-anchor="{anchor}">'
-            f"{html.escape(v.label)}</text>"
-        )
-
+    px, py = frame.px, frame.py
+    out = frame.head(title, vlines, zero_line)
     for s in series:
         for seg in _segments(s.x, s.y):
             coords = " ".join(f"{_fmt(px(x))},{_fmt(py(y))}" for x, y in seg)
@@ -201,14 +255,56 @@ def line_chart(
                     f'<circle class="point" cx="{_fmt(px(x))}" cy="{_fmt(py(y))}" r="3"/>'
                     for x, y in seg
                 ]
+    out += frame.tail(x_label, y_label)
+    return "\n".join(out)
 
-    out.append(
-        f'<text x="{_LEFT + plot_w / 2:.1f}" y="{HEIGHT - 6}" text-anchor="middle">'
-        f"{html.escape(x_label)}</text>"
+
+def bar_chart(
+    edges: Sequence[float],
+    heights: Sequence[float],
+    *,
+    title: str,
+    x_label: str,
+    y_label: str,
+    highlight: Sequence[bool] | None = None,
+    vlines: Sequence[VLine] = (),
+    x_format: Callable[[float], str] | None = None,
+    y_format: Callable[[float], str] | None = None,
+) -> str:
+    """Render a histogram: bar ``i`` spans ``edges[i]`` to ``edges[i + 1]``.
+
+    ``highlight`` marks bars drawn in the alternate colour (CSS class
+    ``bar alt``). Empty bars are left out; the y axis starts at zero.
+    """
+    if len(heights) == 0 or len(edges) != len(heights) + 1:
+        raise ValueError("need len(edges) == len(heights) + 1 >= 2")
+    if any(b <= a for a, b in zip(edges, edges[1:], strict=False)):
+        raise ValueError("edges must be strictly increasing")
+    if not all(math.isfinite(h) and h >= 0 for h in heights):
+        raise ValueError("heights must be finite and non-negative")
+    alt = list(highlight) if highlight is not None else [False] * len(heights)
+    if len(alt) != len(heights):
+        raise ValueError("highlight must have one flag per bar")
+
+    frame = _Frame(
+        edges[0],
+        edges[-1],
+        0.0,
+        max(heights),
+        log_x=False,
+        x_format=x_format,
+        y_format=y_format,
     )
-    out.append(
-        f'<text transform="translate(14 {_TOP + plot_h / 2:.1f}) rotate(-90)" '
-        f'text-anchor="middle">{html.escape(y_label)}</text>'
-    )
-    out.append("</svg>")
+    out = frame.head(title, vlines, zero_line=True)
+    y0 = frame.py(0.0)
+    for a, b, h, hl in zip(edges, edges[1:], heights, alt, strict=False):
+        if h <= 0:
+            continue
+        x0, x1, top = frame.px(a) + 0.5, frame.px(b) - 0.5, frame.py(h)
+        cls = "bar alt" if hl else "bar"
+        out.append(
+            f'<rect class="{cls}" x="{_fmt(x0)}" y="{_fmt(top)}" '
+            f'width="{_fmt(max(x1 - x0, 0.5))}" height="{_fmt(y0 - top)}"/>'
+        )
+    out += frame.tail(x_label, y_label)
     return "\n".join(out)

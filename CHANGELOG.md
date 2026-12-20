@@ -21,6 +21,9 @@ All notable changes to this project are documented here. The format follows
   scripts or external files. Cost and capacity curves are exact, not joined
   table rows; the assumed cost, deployed capital and break-even are marked.
   Markdown output is unchanged (docs/design.md, section 9, "Charts").
+- The overfitting section of the HTML report charts the out-of-sample rank of the
+  in-sample winner over the CSCV splits, with the share at or below the median (the
+  PBO) shaded.
 
 ## [0.3.0] - 2026-12-18
 

@@ -10,7 +10,8 @@ CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence; 0.3.0
 handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade).
 
-**Next up:** histogram of the CSCV logits in the HTML report.
+**Next up:** bootstrap max-T (Romano & Wolf 2005) for fat tails and serial
+dependence (see Ideas).
 
 ## Stage A - Overfitting auditor (done)
 
@@ -129,8 +130,8 @@ Given the returns of every strategy variant that was tried:
 - [x] Inline SVG charts in the HTML report: Sharpe ratio against delay, cost and
       capital, exact curves with assumed cost, deployed capital and break-even
       marked (docs/design.md, section 9)
-- [ ] Histogram of the CSCV logits in the overfitting section (PBO is the mass
-      left of zero)
+- [x] Distribution of the IS winner's OOS rank in the overfitting section, in bars
+      of whole ranks so the shaded share equals the PBO (docs/design.md, section 9)
 
 ## Ideas (post-MVP)
 
