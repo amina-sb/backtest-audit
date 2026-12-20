@@ -6,6 +6,7 @@ import pytest
 
 from backtest_audit import (
     audit_overfitting,
+    bootstrap_haircut_sharpe_ratios,
     haircut_sharpe_ratios,
     sharpe_confidence_interval,
     sharpe_hac_standard_error,
@@ -403,3 +404,32 @@ def test_pandas_input(edge_trials):
 def test_validation(data, kwargs):
     with pytest.raises(ValueError):
         audit_overfitting(data, **kwargs)
+
+
+def test_bootstrap_maxt_haircut_in_the_audit(shared_edge_trials):
+    res = audit_overfitting(shared_edge_trials, haircut_method="bootstrap_maxt", seed=2)
+    expected = bootstrap_haircut_sharpe_ratios(shared_edge_trials, seed=2)
+    assert res.haircut_adjusted_p_value == expected.adjusted_p_value[res.selected]
+    assert res.haircut_sharpe == expected.haircut_sharpe[res.selected]
+    (check,) = [c for c in res.checks() if c.name == "multiple_testing_haircut"]
+    assert check.detail.startswith("bootstrap max-T-adjusted p-value")
+    assert res.to_dict()["haircut_method"] == "bootstrap_maxt"
+    # Same family, Gaussian model: close for normal i.i.d. returns.
+    gauss = audit_overfitting(shared_edge_trials, haircut_method="maxt", standard_error="hac")
+    assert res.haircut_adjusted_p_value == pytest.approx(gauss.haircut_adjusted_p_value, abs=0.01)
+
+
+def test_bootstrap_stepdown_haircut_and_missing_trials(shared_edge_trials):
+    sharpes = shared_edge_trials.mean(0) / shared_edge_trials.std(0, ddof=1)
+    runner_up = int(np.argsort(-sharpes)[1])
+    single = audit_overfitting(
+        shared_edge_trials, selected=runner_up, haircut_method="bootstrap_maxt"
+    )
+    step = audit_overfitting(
+        shared_edge_trials, selected=runner_up, haircut_method="bootstrap_maxt_stepdown"
+    )
+    assert step.haircut_adjusted_p_value <= single.haircut_adjusted_p_value
+    (check,) = [c for c in step.checks() if c.name == "multiple_testing_haircut"]
+    assert check.detail.startswith("bootstrap step-down max-T-adjusted p-value")
+    with pytest.raises(ValueError, match="'bootstrap_maxt' needs the returns of every trial"):
+        audit_overfitting(shared_edge_trials, haircut_method="bootstrap_maxt", n_trials=500)

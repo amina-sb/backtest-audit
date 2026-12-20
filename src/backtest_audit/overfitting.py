@@ -33,6 +33,10 @@ from numpy.typing import ArrayLike
 from backtest_audit.bootstrap import SharpeInterval, sharpe_confidence_interval
 from backtest_audit.hac import sharpe_hac_standard_error
 from backtest_audit.haircut import HaircutMethod, haircut_sharpe_ratios
+from backtest_audit.haircut_bootstrap import (
+    BootstrapHaircutMethod,
+    bootstrap_haircut_sharpe_ratios,
+)
 from backtest_audit.pbo import PBOResult, probability_of_backtest_overfitting
 from backtest_audit.sharpe import (
     DeflatedSharpeResult,
@@ -59,7 +63,13 @@ Grade = Literal["pass", "warn", "fail"]
 StandardError = Literal["iid", "hac"]
 IntervalMethod = Literal["percentile", "studentized"]
 
-_METHOD_LABELS = {"maxt": "max-T", "maxt_stepdown": "step-down max-T"}
+_METHOD_LABELS = {
+    "maxt": "max-T",
+    "maxt_stepdown": "step-down max-T",
+    "bootstrap_maxt": "bootstrap max-T",
+    "bootstrap_maxt_stepdown": "bootstrap step-down max-T",
+}
+_BOOTSTRAP_METHODS = ("bootstrap_maxt", "bootstrap_maxt_stepdown")
 _SEVERITY = {"pass": 0, "warn": 1, "fail": 2}
 
 
@@ -323,7 +333,7 @@ def audit_overfitting(
     n_trials: int | EffectiveTrials | None = None,
     periods_per_year: float = 252.0,
     n_splits: int = 16,
-    haircut_method: HaircutMethod = "bhy",
+    haircut_method: HaircutMethod | BootstrapHaircutMethod = "bhy",
     thresholds: Thresholds | None = None,
     n_jobs: int = 1,
     standard_error: StandardError = "iid",
@@ -362,7 +372,13 @@ def audit_overfitting(
         (:func:`backtest_audit.haircut.maxt_adjusted_pvalues`); it cannot count
         trials missing from ``trial_returns``. ``"maxt_stepdown"`` is its
         step-down version: the same for the best configuration, milder when
-        ``selected`` is a runner-up.
+        ``selected`` is a runner-up. ``"bootstrap_maxt"`` and
+        ``"bootstrap_maxt_stepdown"`` take the null distribution from
+        block-bootstrap resamples of ``trial_returns`` instead of a normal
+        model, for fat tails and serial dependence
+        (:func:`backtest_audit.haircut_bootstrap.bootstrap_haircut_sharpe_ratios`,
+        2,000 resamples); their statistics always use the HAC standard error,
+        whatever ``standard_error`` says.
     thresholds:
         Grading thresholds; defaults to :class:`Thresholds`.
     n_jobs:
@@ -382,7 +398,8 @@ def audit_overfitting(
         Wolf 2008, better coverage on short or persistent series). Needs at least
         10 observations. ``None`` (default) skips it.
     seed:
-        Seed for the interval's resamples and the max-T haircuts, so that the
+        Seed for the interval's resamples and the max-T haircuts (simulated or
+        bootstrap), so that the
         same inputs give the same report. ``None`` draws fresh entropy.
     """
     m = np.asarray(trial_returns, dtype=np.float64)
@@ -474,12 +491,17 @@ def audit_overfitting(
         if standard_error == "hac"
         else None
     )
-    if haircut_method in ("maxt", "maxt_stepdown"):
-        if eff_trials > n:
-            raise ValueError(
-                f"haircut_method={haircut_method!r} needs the returns of every trial; "
-                f"n_trials={eff_trials} but trial_returns has {n} columns"
-            )
+    if haircut_method in ("maxt", "maxt_stepdown", *_BOOTSTRAP_METHODS) and eff_trials > n:
+        raise ValueError(
+            f"haircut_method={haircut_method!r} needs the returns of every trial; "
+            f"n_trials={eff_trials} but trial_returns has {n} columns"
+        )
+    # Literal comparisons rather than `in`, so that mypy narrows the type.
+    if haircut_method == "bootstrap_maxt" or haircut_method == "bootstrap_maxt_stepdown":
+        hc = bootstrap_haircut_sharpe_ratios(
+            m, step_down=haircut_method == "bootstrap_maxt_stepdown", seed=seed
+        )
+    elif haircut_method in ("maxt", "maxt_stepdown"):
         hc = haircut_sharpe_ratios(
             sharpes,
             t,

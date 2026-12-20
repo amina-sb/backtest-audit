@@ -29,6 +29,7 @@ from numpy.typing import ArrayLike
 
 from backtest_audit.costs import DEFAULT_COSTS_BPS, CostSensitivity, cost_sensitivity
 from backtest_audit.haircut import HaircutMethod
+from backtest_audit.haircut_bootstrap import BootstrapHaircutMethod
 from backtest_audit.leakage import DelayProfile, signal_delay_profile
 from backtest_audit.overfitting import (
     _SEVERITY,
@@ -298,7 +299,7 @@ def audit_backtest(
     slippage: SlippageModel | None = None,
     capital: float | None = None,
     periods_per_year: float = 252.0,
-    haircut_method: HaircutMethod = "bhy",
+    haircut_method: HaircutMethod | BootstrapHaircutMethod = "bhy",
     thresholds: ReportThresholds | None = None,
     n_jobs: int = 1,
     standard_error: StandardError = "iid",

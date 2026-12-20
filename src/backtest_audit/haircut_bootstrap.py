@@ -29,6 +29,7 @@ Application.* Cambridge University Press.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -38,9 +39,12 @@ from backtest_audit.hac import _sharpe_influence, sharpe_hac_standard_error
 from backtest_audit.haircut import HaircutResult
 
 __all__ = [
+    "BootstrapHaircutMethod",
     "bootstrap_haircut_sharpe_ratios",
     "bootstrap_maxt_adjusted_pvalues",
 ]
+
+BootstrapHaircutMethod = Literal["bootstrap_maxt", "bootstrap_maxt_stepdown"]
 
 # Resamples are processed in chunks of about this many elements.
 _CHUNK = 1 << 21
