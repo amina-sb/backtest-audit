@@ -1185,15 +1185,15 @@ Alternatives considered:
   `N`.
 - *Bootstrap max-T* (Romano & Wolf 2005): resample the return matrix instead
   of assuming normality, which also covers serial dependence and fat tails.
-  Each draw then recomputes `N` Sharpe ratios from `T` resampled rows,
-  `O(D T N)` instead of `O(D N^2)`, and the tail beyond `1 / D` is not
-  reachable without a tail model. A candidate for a later option.
+  Each draw then recomputes `N` Sharpe ratios from resampled rows, and the
+  tail beyond `1 / D` is not reachable without a tail model. Offered as a
+  separate method rather than a replacement; see "Bootstrap max-T" below.
 
 Limitations: the normal approximation of the null statistics (section 2). `C`
 is the correlation of per-bar returns; under serial dependence the Sharpe
 ratios' correlation is that of the long-run covariance, which is not
 estimated (with `standard_error="hac"` the statistics use HAC errors but `C`
-does not change). Every configuration's returns are needed, so `n_tests`
+does not change). The bootstrap max-T below resamples the returns instead. Every configuration's returns are needed, so `n_tests`
 larger than `N` is rejected. The single-step adjustment is less powerful than
 the step-down version below for the second-best and later configurations.
 
@@ -1305,7 +1305,163 @@ Alternatives considered:
   correlations are not covered, and the strategies' correlations can be
   negative (long/short variants).
 - *Bootstrap step-down* (Romano & Wolf 2005): same algorithm with resampled
-  statistics; listed with the bootstrap max-T under section 4's alternatives.
+  statistics; see "Bootstrap max-T" below.
+
+### Bootstrap max-T (`haircut_bootstrap.py`)
+
+The Gaussian max-T rests on two approximations: the t-statistics are normal,
+and their correlation is that of the per-bar returns. Strategy returns break
+both in common ways. Overlapping holding periods make the i.i.d. standard error
+too small and correlate the Sharpe ratios through the long-run covariance;
+volatility clustering and fat tails thicken the tails of the t-statistic.
+`bootstrap_maxt_adjusted_pvalues` takes the joint null distribution from the
+data instead (Romano & Wolf 2005).
+
+**Statistics.** The observed statistic is `t_j = SR_j / se_j` with the HAC
+standard error of section 2. Each resample draws `ceil(T / b)` circular blocks
+of `b` consecutive *rows*: all columns share the block starts, so the
+cross-sectional dependence within a block is kept along with the serial
+dependence. For every column
+
+```
+t*_j = (SR*_j - SR_j) / se*_j
+```
+
+with `se*_j` the block-sum standard error of the resample (Gotze & Kunsch 1996),
+the same pair of errors as the studentized interval of section 2. Centring at
+the observed `SR_j` gives every column the null distribution at once, whether
+or not its own null is true; nothing has to be estimated about which
+configurations are real. Studentizing makes the statistic asymptotically
+pivotal, so the maximum compares columns with different volatilities and
+dependence on one scale; without it, the noisiest Sharpe ratios dominate the
+maximum.
+
+**Adjusted p-values.** With `a = |t|` (or `t` one-sided) and `B` resamples,
+
+```
+single-step:  p~_i = (1 + #{b : max_j a*_bj >= a_i}) / (1 + B)
+step-down:    p~_(r) = max_{k <= r} (1 + #{b : max_{j in S_k} a*_bj >= a_(k)}) / (1 + B)
+```
+
+with `S_k` as in the step-down section above; one `(B, N)` matrix and a
+reversed cumulative maximum serve every rank (Romano & Wolf 2016). Counting the
+observed sample as one of the draws makes the p-value valid for any `B`
+(Davison & Hinkley 1997, chapter 4) and never 0. The price is resolution:
+nothing below `1 / (B + 1)`, and the Monte Carlo error of `p~` is
+`sqrt(p~ (1 - p~) / B)`, 0.5 points at `p~ = 0.05` with the default
+`B = 2,000`. That is enough to grade at 5%; importance sampling, which the
+Gaussian version uses for small tails, needs a density and has no counterpart
+here.
+
+**Mapping back to a Sharpe ratio.** `bootstrap_haircut_sharpe_ratios` reports
+the single-test *bootstrap* p-value `(1 + #{b : a*_bi >= a_i}) / (1 + B)` as the
+raw p-value, from the same draws. Since `max_j a*_bj >= a*_bi` in every draw,
+the adjusted p-value is never below it. The haircut Sharpe ratio is
+`sign(SR_i) c_i se_i`, with `c_i` the largest threshold whose single-test
+bootstrap p-value is at least the adjusted one (the `hits_i`-th largest
+`a*_bi`), capped at `a_i`. Mapping through the normal quantile instead, as the
+Gaussian methods do, would mix two null models: with fat tails the normal
+threshold for a bootstrap p-value can exceed `|t_i|`, and the cap would hide
+the inconsistency rather than resolve it.
+
+**Block length.** Rows are resampled jointly, so all columns need one length.
+The default is the median over columns of the Politis-White length
+(`kind="circular"`) of each Sharpe ratio's influence series, the choice the
+studentized interval makes for one series. The maximum would let a single
+persistent column force long blocks on every column, and long blocks leave few
+of them for the block-sum error (see the lead-lag result below); the mean is
+pulled by outliers. The length is capped at `T // 2`: with one block every
+resample is a rotation of the data, its Sharpe ratio is the observed one and
+the block-sum error is exactly 0.
+
+**Cost.** Every resample statistic is a function of the sums of `x` and `x^2`
+over the chosen blocks, including the block sums of the influence series
+`z_t = v^(-3/2) (m2 (x_t - m1) - m1/2 (x_t^2 - m2))`, which is linear in `x_t`
+and `x_t^2` once the resample's moments are known. The sums of all `T`
+possible blocks are computed once from cumulative sums of the centred columns
+(centred so that the variance is not a difference of large numbers), and a
+resample then costs `O((T / b) N)` instead of `O(T N)`. A test checks the result
+against the direct computation from resampled rows to `1e-9`. `B = 2,000`, one
+core:
+
+| `T` | `N` | `b` | resampled rows | block sums |
+|---:|---:|---:|---:|---:|
+| 1,000 | 20 | 1 | 0.72 s | 0.54 s |
+| 1,000 | 20 | 10 | 0.64 s | 0.05 s |
+| 2,000 | 100 | 1 | 5.6 s | 4.1 s |
+| 2,000 | 100 | 10 | 4.9 s | 0.44 s |
+| 2,520 | 500 | 5 | 24.3 s | 6.5 s |
+
+At `b = 1` the gather of `(B, T, N)` block sums remains and the gain is small.
+The Gaussian max-T costs `O(D N^2)` for the draws, so it is the cheaper of the
+two for long series and moderate `N`.
+
+**Measured.** `benchmarks/bootstrap_maxt_fwer.py --paths 1000`: 20
+configurations of 1,000 bars with correlation 0.5 (lead-lag: 50), every true
+Sharpe ratio zero; share of paths on which any configuration has an adjusted
+p-value below 0.05. "max-T" uses the default `t = SR sqrt(T)`, "max-T, HAC t"
+the HAC-studentized statistics with the per-bar correlation. Bootstrap with
+`B = 499` and the data-driven block length.
+
+| family | Holm | max-T | max-T, HAC t | bootstrap max-T |
+|---|---:|---:|---:|---:|
+| normal | 4.4% | 6.8% | 6.4% | 6.7% |
+| overlapping 5-bar returns | 87.7% | 91.7% | 8.9% | 6.4% |
+| GARCH(1, 1), t(5) innovations | 3.4% | 4.5% | 5.5% | 4.5% |
+| lead-lag, 10 signals x 5 delays | 1.0% | 1.0% | 1.2% | 1.3% |
+
+The Monte Carlo error of each cell is about 0.7 points, and all methods see
+the same paths, so their errors move together: on this seed the normal family
+came out high for every method at once. Two more seeds (`--seed 12`, `13`)
+gave 3.9% / 4.5% / 4.5% / 4.8% and 3.9% / 5.2% / 5.3% / 5.0% in the order of
+the table.
+
+- *Overlapping returns.* With the i.i.d. error every method rejects on almost
+  every path: the standard error is too small by a factor of about
+  `sqrt(5)`. HAC statistics fix most of it; the bootstrap also gets the
+  correlation of the Sharpe ratios right (that of the long-run covariance,
+  which here differs from the per-bar one) and comes closest to 5%.
+- *GARCH with t(5) innovations.* At a zero Sharpe ratio the t-statistic stays
+  close to normal even with fat tails, and every method holds 5%; the
+  bootstrap matches the Gaussian max-T.
+- *Lead-lag.* A signal traded at five delays gives five columns that are
+  uncorrelated bar by bar but have almost the same Sharpe ratio, so the family
+  is 10 tests, not 50, and an exact procedure would reach 5%. None does. The
+  Gaussian max-T sees zero correlation. The bootstrap with the default length
+  (1 bar here, since no column is autocorrelated) resamples rows one at a
+  time and breaks the lag. Longer blocks keep the lag only within a block, so
+  the resampled correlation of delays `l` apart is about `(b - l) / b` (0.59 at
+  `b = 10`, 0.91 at `b = 50`, for `l = 4`), and they leave few blocks for the
+  block-sum error, whose noise thickens the tails of `t*`: 1.4% at `b = 10`,
+  0.3% at `b = 25` and 0.0% at `b = 50` (300 paths for the last two). The test
+  stays valid, only conservative. Estimating the long-run correlation for the
+  Gaussian max-T (Ideas in ROADMAP.md) is the better fix for this case.
+
+**When to use which.** The Gaussian max-T for returns close to i.i.d.: it is
+cheaper for long series, resolves small tails, and its HAC variant already
+handles most autocorrelation. The bootstrap when returns overlap or the
+`serial_dependence` check of section 5 fires, since it also gets the
+correlation of the Sharpe ratios right.
+
+Alternatives considered:
+
+- *Stationary bootstrap* (random block lengths), as in the percentile
+  interval: the block-sum standard error needs blocks of fixed length, and the
+  circular block bootstrap estimates variances with a smaller mean squared
+  error (Lahiri 1999).
+- *Unstudentized differences* `SR*_j - SR_j`: cheaper, but the maximum is then
+  driven by the columns with the noisiest Sharpe ratios, and the bootstrap of a
+  non-pivotal statistic is only first-order accurate.
+- *White's (2000) reality check and Hansen's (2005) SPA test*: they test only
+  whether the best configuration beats the benchmark, a single hypothesis.
+  The step-down procedure of Romano & Wolf is the multiple-testing extension
+  that names every configuration that does.
+
+Limitations: p-values are bounded below by `1 / (B + 1)`; one block length for
+all columns; dependence between columns at lags longer than the blocks is lost
+(lead-lag above); the bootstrap cannot count configurations whose returns are
+not supplied, so `n_trials` larger than `N` is rejected as for the Gaussian
+max-T.
 
 ## 5. One-call audit (`overfitting.py`)
 
@@ -1930,12 +2086,16 @@ inventing delisting returns.
 - Bouchaud, J.-P., Bonart, J., Donier, J. and Gould, M. (2018). *Trades,
   Quotes and Prices: Financial Markets Under the Microscope*. Cambridge
   University Press.
+- Davison, A. C. and Hinkley, D. V. (1997). *Bootstrap Methods and their
+  Application*. Cambridge University Press.
 - Gotze, F. and Kunsch, H. R. (1996). Second-Order Correctness of the
   Blockwise Bootstrap for Stationary Observations. *Annals of Statistics* 24(5).
 - Hall, P. (1988). On Symmetric Bootstrap Confidence Intervals. *Journal of the
   Royal Statistical Society, Series B* 50(1).
 - Harter, H. L. (1961). Expected Values of Normal Order Statistics.
   *Biometrika* 48(1/2).
+- Hansen, P. R. (2005). A Test for Superior Predictive Ability. *Journal of
+  Business & Economic Statistics* 23(4).
 - Harvey, C. R. and Liu, Y. (2015). Backtesting. *Journal of Portfolio
   Management* 42(1).
 - Higham, N. J. (2002). *Accuracy and Stability of Numerical Algorithms*,
@@ -1980,6 +2140,9 @@ inventing delisting returns.
   Dependent Bootstrap. *Econometric Reviews* 23(1).
 - Romano, J. P. and Wolf, M. (2005). Stepwise Multiple Testing as Formalized
   Data Snooping. *Econometrica* 73(4).
+- Romano, J. P. and Wolf, M. (2016). Efficient Computation of Adjusted p-Values
+  for Resampling-Based Stepdown Multiple Testing. *Statistics & Probability
+  Letters* 113.
 - Sarkar, S. K. (1998). Some Probability Inequalities for Ordered MTP2 Random
   Variables: A Proof of the Simes Conjecture. *Annals of Statistics* 26(2).
 - Shumway, T. (1997). The Delisting Bias in CRSP Data. *Journal of Finance* 52(1).
@@ -1991,3 +2154,4 @@ inventing delisting returns.
   Liquidity in Financial Markets. *Physical Review X* 1(2).
 - Westfall, P. H. and Young, S. S. (1993). *Resampling-Based Multiple Testing:
   Examples and Methods for p-Value Adjustment*. Wiley.
+- White, H. (2000). A Reality Check for Data Snooping. *Econometrica* 68(5).

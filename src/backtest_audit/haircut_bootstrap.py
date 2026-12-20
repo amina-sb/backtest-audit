@@ -190,7 +190,7 @@ def _max_hits(draws: _NullDraws, *, step_down: bool) -> NDArray[np.int64]:
 
 def _pvalues(hits: NDArray[np.int64], n_boot: int) -> NDArray[np.float64]:
     # (1 + hits) / (1 + B) counts the observed sample as one of the draws: a
-    # valid p-value for any B, never 0 (Davison & Hinkley 1997, section 4.2.1).
+    # valid p-value for any B, never 0 (Davison & Hinkley 1997, chapter 4).
     result: NDArray[np.float64] = (1.0 + hits) / (1.0 + n_boot)
     return result
 
