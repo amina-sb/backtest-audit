@@ -4,7 +4,8 @@ Both renderers show the same content: the overall grade, one table of graded
 checks per section, and the supporting table behind each section (Sharpe
 ratio against delay, cost or capital). The HTML is a single self-contained
 file with inline CSS and no scripts, so it can be attached to a pull request
-or archived next to the backtest.
+or archived next to the backtest. It also draws the delay, cost and capacity
+curves as inline SVG; the charts add no numbers the tables do not have.
 """
 
 from __future__ import annotations
@@ -14,6 +15,9 @@ import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
+import numpy as np
+
+from backtest_audit._svg import Series, VLine, line_chart
 from backtest_audit.stats import annualize_sharpe
 
 if TYPE_CHECKING:
@@ -211,14 +215,104 @@ def to_markdown(report: AuditReport) -> str:
     return "\n".join(lines)
 
 
+# --- Charts (HTML only) -------------------------------------------------------
+
+_CURVE_POINTS = 97
+# Widen a chart to show a break-even point up to this factor beyond the table's
+# grid; further out the zero crossing would squeeze the part that matters.
+_BREAK_EVEN_REACH = 3.0
+
+
+def _money(v: float) -> str:
+    for scale, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
+        if abs(v) >= scale:
+            return f"{v / scale:.3g}{suffix}"
+    return f"{v:.3g}"
+
+
+def _timing_chart(report: AuditReport) -> str | None:
+    p = report.timing
+    if p is None or not np.isfinite(p.sharpe_annualized).any():
+        return None
+    return line_chart(
+        [Series(p.delays.tolist(), p.sharpe_annualized.tolist(), points=True)],
+        title="Annualised Sharpe ratio against extra execution delay",
+        x_label="Extra delay (bars)",
+        y_label="Sharpe (ann.)",
+        vlines=[VLine(0.0, "as traded")],
+        x_format=lambda v: f"{v:+.0f}" if v else "0",
+    )
+
+
+def _cost_chart(report: AuditReport) -> str | None:
+    c = report.costs
+    if c is None:
+        return None
+    hi = float(c.costs_bps.max())
+    refs = []
+    if report.cost_bps is not None:
+        refs.append(VLine(report.cost_bps, f"assumed {report.cost_bps:g} bps"))
+    be = c.break_even_bps
+    if 0 < be <= _BREAK_EVEN_REACH * hi:
+        hi = max(hi, 1.1 * be)
+        refs.append(VLine(be, f"break-even {be:.1f} bps"))
+    xs = np.linspace(0.0, hi, _CURVE_POINTS)
+    ys = [c.at(x) for x in xs]
+    if not np.isfinite(ys).any():
+        return None
+    return line_chart(
+        [
+            Series(xs.tolist(), ys),
+            Series(c.costs_bps.tolist(), c.sharpe_annualized.tolist(), points=True, line=False),
+        ],
+        title="Annualised net Sharpe ratio against one-way trading cost",
+        x_label="One-way cost (bps)",
+        y_label="Sharpe (ann.)",
+        vlines=refs,
+    )
+
+
+def _capacity_chart(report: AuditReport) -> str | None:
+    k = report.capacity
+    if k is None:
+        return None
+    lo, hi = float(k.capitals.min()), float(k.capitals.max())
+    refs = []
+    if report.capital is not None:
+        refs.append(VLine(report.capital, f"deployed {_money(report.capital)}"))
+    be = k.break_even_capital
+    if lo < be <= _BREAK_EVEN_REACH * hi:
+        hi = max(hi, 1.25 * be)
+        refs.append(VLine(be, f"break-even {_money(be)}"))
+    xs = np.geomspace(lo, hi, _CURVE_POINTS)
+    ys = [k.at(x) for x in xs]
+    if not np.isfinite(ys).any():
+        return None
+    return line_chart(
+        [
+            Series(xs.tolist(), ys),
+            Series(k.capitals.tolist(), k.sharpe_annualized.tolist(), points=True, line=False),
+        ],
+        title="Annualised net Sharpe ratio against capital deployed",
+        x_label="Capital (log scale)",
+        y_label="Sharpe (ann.)",
+        log_x=True,
+        vlines=refs,
+        x_format=_money,
+    )
+
+
+_CHARTS = {"timing": _timing_chart, "costs": _cost_chart, "capacity": _capacity_chart}
+
+
 # --- HTML ---------------------------------------------------------------------
 
 _CSS = """
 :root { --fg: #1b1f24; --bg: #ffffff; --muted: #59636e; --line: #d1d9e0;
-  --pass: #1a7f37; --warn: #9a6700; --fail: #cf222e; }
+  --pass: #1a7f37; --warn: #9a6700; --fail: #cf222e; --accent: #0969da; }
 @media (prefers-color-scheme: dark) {
   :root { --fg: #e6edf3; --bg: #0d1117; --muted: #9198a1; --line: #3d444d;
-    --pass: #3fb950; --warn: #d29922; --fail: #f85149; }
+    --pass: #3fb950; --warn: #d29922; --fail: #f85149; --accent: #4493f8; }
 }
 body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg);
   background: var(--bg); max-width: 980px; margin: 0 auto; padding: 24px 16px; }
@@ -233,6 +327,14 @@ th, td { border: 1px solid var(--line); padding: 4px 10px; text-align: left;
 td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .grade { font-weight: 700; letter-spacing: 0.03em; }
 .pass { color: var(--pass); } .warn { color: var(--warn); } .fail { color: var(--fail); }
+figure { margin: 8px 0 4px; max-width: 640px; }
+svg.chart { display: block; width: 100%; height: auto; }
+.chart text { fill: var(--muted); font-size: 12px; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .zero { stroke: var(--muted); stroke-width: 1; }
+.chart .ref { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.chart .series { fill: none; stroke: var(--accent); stroke-width: 2; }
+.chart .point { fill: var(--accent); }
 """
 
 _GRADES = {"PASS", "WARN", "FAIL"}
@@ -276,6 +378,9 @@ def to_html(report: AuditReport, *, title: str = "Backtest audit") -> str:
             f'<h2>{html.escape(s.title)}: <span class="grade {sg.lower()}">{sg}</span></h2>'
         )
         parts.append(_html_table(_check_table(s)))
+        chart = _CHARTS[s.key](report) if s.key in _CHARTS else None
+        if chart is not None:
+            parts.append(f"<figure>{chart}</figure>")
         detail = _detail_table(report, s.key)
         if detail is not None:
             parts.append(_html_table(detail))
