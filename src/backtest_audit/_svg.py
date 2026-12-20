@@ -108,16 +108,32 @@ class _Frame:
         self.y_ticks = linear_ticks(y_lo, y_hi)
         self.y_lo, self.y_hi = min(self.y_ticks[0], y_lo), max(self.y_ticks[-1], y_hi)
         self.x_lo, self.x_hi, self.log_x = x_lo, x_hi, log_x
+        x_ticks: list[float] = []
         if log_x:
             x_ticks = log_ticks(x_lo, x_hi)
         else:
-            x_ticks = [t for t in linear_ticks(x_lo, x_hi) if x_lo - 1e-9 <= t <= x_hi + 1e-9]
-        self.x_ticks = x_ticks if len(x_ticks) >= 2 else [x_lo, x_hi]
-        x_dec = 0 if log_x else _decimals(self.x_ticks)
+            # The x axis is not widened to round values, so a coarse step can
+            # leave a single tick inside (0.02 to 0.98 with step 0.5); refine.
+            for target in (5, 9, 15):
+                x_ticks = [
+                    t for t in linear_ticks(x_lo, x_hi, target) if x_lo - 1e-9 <= t <= x_hi + 1e-9
+                ]
+                if len(x_ticks) >= 2:
+                    break
+        if len(x_ticks) >= 2:
+            x_dec = 0 if log_x else _decimals(x_ticks)
+            default_x: Callable[[float], str] = (
+                (lambda v: f"{v:g}") if log_x else (lambda v: f"{v:.{x_dec}f}")
+            )
+        else:
+            x_ticks = [x_lo, x_hi]
+
+            def default_x(v: float) -> str:
+                return f"{v:.3g}"
+
+        self.x_ticks = x_ticks
+        self.x_format = x_format or default_x
         y_dec = _decimals(self.y_ticks)
-        self.x_format = x_format or (
-            (lambda v: f"{v:g}") if log_x else (lambda v: f"{v:.{x_dec}f}")
-        )
         self.y_format = y_format or (lambda v: f"{v:.{y_dec}f}")
         self.fx: Callable[[float], float] = math.log10 if log_x else float
         self.plot_w = WIDTH - _LEFT - _RIGHT

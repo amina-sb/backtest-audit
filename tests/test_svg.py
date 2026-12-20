@@ -196,6 +196,12 @@ def test_constant_series_gets_a_usable_axis():
     assert all(0 < y < HEIGHT for _, y in line)
 
 
+def test_x_ticks_are_refined_when_the_round_step_leaves_one_inside():
+    svg = line_chart([Series([0.02, 0.98], [0.0, 1.0])], title="t", x_label="x", y_label="y")
+    labels = re.findall(r'text-anchor="middle">([0-9.]+)<', svg)
+    assert labels == ["0.2", "0.4", "0.6", "0.8"]
+
+
 def test_custom_x_format_is_used_for_tick_labels():
     svg = line_chart(
         [Series([1e6, 1e7, 1e9], [1, 0.5, 0])],
