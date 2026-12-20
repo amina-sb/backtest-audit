@@ -349,6 +349,46 @@ The default percentile interval is simple and fast. The studentized interval
 closer to its nominal coverage on short or persistent series: 93% against 86.5%
 for the percentile interval on 120 bars of AR(1) returns with coefficient 0.5.
 
+The max-T haircuts above assume normal t-statistics with the per-bar correlation
+of the returns. Overlapping returns break both: the i.i.d. standard error is too
+small and the Sharpe ratios are correlated through the long-run covariance.
+`bootstrap_haircut_sharpe_ratios` resamples whole rows of the return matrix in
+blocks instead (Romano & Wolf 2005), which keeps the cross-correlation, the serial
+dependence and fat tails:
+
+```python
+import numpy as np
+from backtest_audit import bootstrap_haircut_sharpe_ratios, haircut_sharpe_ratios
+
+# 20 variants of a five-day holding-period signal, none with an edge
+rng = np.random.default_rng(3)
+trades = 0.01 * (0.7 * rng.standard_normal((1_264, 1)) + 0.7 * rng.standard_normal((1_264, 20)))
+daily = np.cumsum(trades, axis=0)
+daily = (daily[5:] - daily[:-5]) / 5  # 1,259 days of overlapping returns
+
+sharpes = daily.mean(0) / daily.std(0, ddof=1)
+best = int(np.argmax(np.abs(sharpes)))
+corr = np.corrcoef(daily, rowvar=False)
+gauss = haircut_sharpe_ratios(sharpes, n_obs=len(daily), method="maxt", correlation=corr)
+boot = bootstrap_haircut_sharpe_ratios(daily, seed=0)
+print(f"best SR={sharpes[best]:.3f}")
+for name, res in (("max-T, i.i.d. errors", gauss), ("bootstrap max-T", boot)):
+    print(f"{name:<20}: adj. p={res.adjusted_p_value[best]:.3f}, "
+          f"haircut SR={res.haircut_sharpe[best]:.3f}")
+```
+
+```text
+best SR=0.148
+max-T, i.i.d. errors: adj. p=0.000, haircut SR=0.132
+bootstrap max-T     : adj. p=0.397, haircut SR=0.064
+```
+
+`audit_overfitting(trials, haircut_method="bootstrap_maxt")` and
+`--haircut-method bootstrap_maxt` use it in the audit (`bootstrap_maxt_stepdown`
+for the step-down version). It costs `O(B T N / b)` for `B` resamples of blocks
+of `b` bars, and p-values cannot go below `1 / (B + 1)`. Measured error rates
+are in [docs/design.md](docs/design.md), section 4, "Bootstrap max-T".
+
 ### Look-ahead detection
 
 `future_perturbation_test` treats your signal pipeline as a black box. It
@@ -747,6 +787,7 @@ this exact command and checks that the output above is current.
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None, standard_errors=None, correlation=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY, single-step and step-down max-T), optionally with HAC errors |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 | `maxt_adjusted_pvalues(t, correlation, two_sided=True, step_down=False, n_draws=10_000, seed=0)` | Family-wise max-T adjustment (single-step or step-down) for correlated, jointly normal statistics |
+| `bootstrap_haircut_sharpe_ratios(returns_matrix, step_down=False, n_boot=2000, block_length=None, seed=0)` / `bootstrap_maxt_adjusted_pvalues(...)` | Max-T haircut with the null distribution from block-bootstrap resamples of the returns, for fat tails and serial dependence |
 
 ## References
 
