@@ -14,6 +14,8 @@ The package is organised by audit stage:
   configurations.
 * :mod:`backtest_audit.pbo` - probability of backtest overfitting (CSCV).
 * :mod:`backtest_audit.haircut` - multiple-testing Sharpe-ratio haircuts.
+* :mod:`backtest_audit.haircut_bootstrap` - bootstrap max-T haircuts from the
+  return matrix, for fat tails and serial dependence.
 * :mod:`backtest_audit.leakage` - look-ahead detection for signal pipelines.
 * :mod:`backtest_audit.survivorship` - survivorship-bias hints for asset universes.
 * :mod:`backtest_audit.costs` - turnover and transaction-cost sensitivity.
@@ -43,6 +45,10 @@ from backtest_audit.haircut import (
     haircut_sharpe_ratios,
     maxt_adjusted_pvalues,
     sharpe_pvalues,
+)
+from backtest_audit.haircut_bootstrap import (
+    bootstrap_haircut_sharpe_ratios,
+    bootstrap_maxt_adjusted_pvalues,
 )
 from backtest_audit.leakage import (
     DelayProfile,
@@ -116,6 +122,8 @@ __all__ = [
     "annualize_sharpe",
     "audit_backtest",
     "audit_overfitting",
+    "bootstrap_haircut_sharpe_ratios",
+    "bootstrap_maxt_adjusted_pvalues",
     "capacity_curve",
     "circular_block_bootstrap_indices",
     "cost_sensitivity",
