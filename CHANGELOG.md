@@ -16,6 +16,11 @@ All notable changes to this project are documented here. The format follows
   family-wise error rate, which changes the audit when `selected` is not the best.
 - `benchmarks/maxt_stepdown.py`: family-wise error and power of Holm, max-T and
   step-down max-T on families with several real edges (docs/design.md, section 4).
+- The HTML report charts the annualised Sharpe ratio against extra execution
+  delay, one-way cost and capital (log axis) as inline SVG, still with no
+  scripts or external files. Cost and capacity curves are exact, not joined
+  table rows; the assumed cost, deployed capital and break-even are marked.
+  Markdown output is unchanged (docs/design.md, section 9, "Charts").
 
 ## [0.3.0] - 2026-12-18
 
