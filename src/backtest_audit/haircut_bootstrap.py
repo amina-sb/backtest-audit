@@ -33,7 +33,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from backtest_audit.bootstrap import circular_block_bootstrap_indices, optimal_block_length
+from backtest_audit.bootstrap import optimal_block_length
 from backtest_audit.hac import _sharpe_influence, sharpe_hac_standard_error
 from backtest_audit.haircut import HaircutResult
 
@@ -92,6 +92,13 @@ def _block_length(m: NDArray[np.float64], block_length: int | None) -> int:
     return int(block_length)
 
 
+def _window_sums(x: NDArray[np.float64], b: int) -> NDArray[np.float64]:
+    """Sums of ``b`` consecutive rows starting at each of the first ``len(x) - b + 1`` rows."""
+    cs = np.concatenate([np.zeros((1, x.shape[1])), np.cumsum(x, axis=0)])
+    result: NDArray[np.float64] = cs[b:] - cs[:-b]
+    return result
+
+
 def _null_draws(
     returns: ArrayLike,
     *,
@@ -110,28 +117,44 @@ def _null_draws(
     sharpe = m.mean(axis=0) / m.std(axis=0, ddof=1)
     se = np.array([sharpe_hac_standard_error(m[:, j]) for j in range(n)])
 
+    # Every statistic of a resample is a function of the sums of x and x^2
+    # over its blocks, and a block is determined by its start, so the sums of
+    # all T possible blocks are computed once. Columns are centred first so
+    # that the variance is not a difference of two large numbers.
+    mu = m.mean(axis=0)
+    c = m - mu
+    wrapped = np.concatenate([c, c[: b - 1]])
+    s1 = _window_sums(wrapped, b)  # (T, N)
+    s2 = _window_sums(wrapped * wrapped, b)
+    floor = 1e-12 * (c * c).mean(axis=0)
+
     n_blocks = -(-t_obs // b)
     length = n_blocks * b
-    chunk = max(1, _CHUNK // (length * n))
-    cols = m.T  # (N, T): time on the last axis after indexing
+    chunk = max(1, _CHUNK // (n_blocks * n))
     boot = np.empty((n_boot, n))
     for start in range(0, n_boot, chunk):
         stop = min(start + chunk, n_boot)
-        k = stop - start
-        idx = circular_block_bootstrap_indices(t_obs, b, k, seed=rng)
-        sample = cols[:, idx].transpose(1, 0, 2)  # (k, N, length)
-        sd = sample.std(axis=-1, ddof=1)
-        if not np.all(sd > 0.0):
+        # Same draws as circular_block_bootstrap_indices.
+        starts = rng.integers(0, t_obs, size=(stop - start, n_blocks))
+        blk1, blk2 = s1[starts], s2[starts]  # (k, n_blocks, N)
+        a = blk1.sum(axis=1) / length  # mean of the centred resample
+        v = blk2.sum(axis=1) / length - a * a
+        if not np.all(v > floor):
             raise ValueError(
                 "a resample has zero variance; the series is too short or too flat "
                 "for this block length"
             )
-        sr = sample.mean(axis=-1) / sd
-        # Gotze & Kunsch (1996): the resample's long-run variance of the
-        # influence series is the mean square of its scaled block sums.
-        z = _sharpe_influence(sample)
-        block_sums = z.reshape(k, n, n_blocks, b).sum(axis=-1)
-        boot_se = np.sqrt((block_sums**2).mean(axis=-1) / b / length)
+        m1 = mu + a
+        sr = m1 / np.sqrt(v * length / (length - 1))
+        # Block sums of the influence series of hac._sharpe_influence,
+        # z_t = v^(-3/2) (m2 (x_t - m1) - m1 / 2 (x_t^2 - m2)), whose long-run
+        # variance in the resample is the mean square of the scaled block sums
+        # (Gotze & Kunsch 1996).
+        m2 = (v + m1 * m1)[:, None, :]
+        m1b, ab = m1[:, None, :], a[:, None, :]
+        sq = b * mu * mu + 2.0 * mu * blk1 + blk2  # block sums of x^2
+        zsum = m2 * (blk1 - b * ab) - 0.5 * m1b * (sq - b * m2)
+        boot_se = np.sqrt((zsum * zsum).mean(axis=1) / b / length) / v**1.5
         boot[start:stop] = (sr - sharpe) / boot_se
 
     stat = sharpe / se

@@ -1,9 +1,11 @@
 import numpy as np
 import pytest
 
-from backtest_audit.hac import sharpe_hac_standard_error
+from backtest_audit.bootstrap import circular_block_bootstrap_indices
+from backtest_audit.hac import _sharpe_influence, sharpe_hac_standard_error
 from backtest_audit.haircut import adjust_pvalues, maxt_adjusted_pvalues
 from backtest_audit.haircut_bootstrap import (
+    _null_draws,
     bootstrap_haircut_sharpe_ratios,
     bootstrap_maxt_adjusted_pvalues,
 )
@@ -17,6 +19,28 @@ def returns(t=1000, n=10, rho=0.0, edge=(), seed=0):
     for j, mu in enumerate(edge):
         x[:, j] += mu
     return x
+
+
+def resampled_statistics(x, b, n_boot, seed):
+    """t* computed directly from the resampled rows, as in the studentized interval."""
+    t, n = x.shape
+    idx = circular_block_bootstrap_indices(t, b, n_boot, seed=np.random.default_rng(seed))
+    sample = x.T[:, idx].transpose(1, 0, 2)  # (B, N, length)
+    sr = sample.mean(-1) / sample.std(-1, ddof=1)
+    n_blocks = idx.shape[1] // b
+    z = _sharpe_influence(sample).reshape(n_boot, n, n_blocks, b).sum(-1)
+    se = np.sqrt((z**2).mean(-1) / b / idx.shape[1])
+    return (sr - x.mean(0) / x.std(0, ddof=1)) / se
+
+
+@pytest.mark.parametrize(("t", "b"), [(300, 1), (300, 7), (301, 10), (300, 150)])
+def test_block_sums_match_the_resampled_rows(t, b):
+    # A mean far from zero checks that the centring keeps the variance exact.
+    x = returns(t=t, n=6, rho=0.4, edge=(0.003, -0.02, 0.05), seed=12)
+    draws = _null_draws(x, two_sided=False, n_boot=50, block_length=b, seed=13)
+    # atol: with two blocks some resamples are rotations of the data, t* = 0.
+    expected = resampled_statistics(x, b, 50, 13)
+    np.testing.assert_allclose(draws.boot, expected, rtol=1e-9, atol=1e-9)
 
 
 def test_pvalues_lie_on_the_bootstrap_grid():
