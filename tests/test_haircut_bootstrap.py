@@ -106,7 +106,7 @@ def test_reproducible_with_a_seed():
 
 def test_explicit_block_length():
     x = returns(n=4, edge=(0.0008,), seed=10)
-    for b in (1, 7, x.shape[0]):
+    for b in (1, 7, x.shape[0] // 2):
         p = bootstrap_maxt_adjusted_pvalues(x, n_boot=199, block_length=b)
         assert p.shape == (4,)
 
@@ -120,7 +120,7 @@ def test_explicit_block_length():
         (np.column_stack([np.arange(20.0), np.ones(20)]), {}, r"columns \[1\]"),
         (returns(t=50, n=2), {"n_boot": 0}, "n_boot"),
         (returns(t=50, n=2), {"block_length": 0}, "block_length"),
-        (returns(t=50, n=2), {"block_length": 51}, "block_length"),
+        (returns(t=50, n=2), {"block_length": 26}, "at least two blocks"),
     ],
 )
 def test_validation(x, kwargs, match):

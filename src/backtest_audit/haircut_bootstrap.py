@@ -80,11 +80,15 @@ def _block_length(m: NDArray[np.float64], block_length: int | None) -> int:
         # median of the per-column choices for the studentized interval.
         z = _sharpe_influence(m.T)
         lengths = [optimal_block_length(z[j], kind="circular") for j in range(m.shape[1])]
-        return min(max(round(float(np.median(lengths))), 1), t)
+        return min(max(round(float(np.median(lengths))), 1), t // 2)
     if isinstance(block_length, bool) or not isinstance(block_length, (int, np.integer)):
         raise TypeError(f"block_length must be an integer, got {block_length!r}")
-    if not 1 <= block_length <= t:
-        raise ValueError(f"block_length must be in [1, {t}], got {block_length}")
+    # One block would make every resample a rotation of the data, whose
+    # block-sum standard error is exactly zero.
+    if not 1 <= block_length <= t // 2:
+        raise ValueError(
+            f"block_length must be in [1, {t // 2}] (at least two blocks), got {block_length}"
+        )
     return int(block_length)
 
 
@@ -202,7 +206,8 @@ def bootstrap_maxt_adjusted_pvalues(
         Number of resamples ``B``; p-values are multiples of ``1 / (1 + B)``.
         The cost is ``O(B T N)``.
     block_length:
-        Block length in bars, shared by all columns. ``None`` takes the median
+        Block length in bars, shared by all columns, at most ``T // 2`` so that
+        every resample has at least two blocks. ``None`` takes the median
         over columns of :func:`~backtest_audit.bootstrap.optimal_block_length`
         (``kind="circular"``) on each Sharpe ratio's influence series.
     seed:
