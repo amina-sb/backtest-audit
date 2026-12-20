@@ -18,6 +18,7 @@ __all__ = ["Series", "VLine", "line_chart", "linear_ticks", "log_ticks"]
 
 WIDTH, HEIGHT = 640, 260
 _LEFT, _RIGHT, _TOP, _BOTTOM = 56, 16, 28, 44
+_NEAR = 120  # px; reference lines closer than this get labels on opposite sides
 
 
 @dataclass(frozen=True)
@@ -53,12 +54,12 @@ def linear_ticks(lo: float, hi: float, target: int = 5) -> list[float]:
 
 def log_ticks(lo: float, hi: float) -> list[float]:
     """Powers of ten inside ``[lo, hi]``; adds 2 and 5 times each power when
-    the range spans less than two decades, so a short axis still gets ticks."""
+    the range spans less than three decades, so a short axis still gets ticks."""
     if not (lo > 0 and math.isfinite(hi)) or hi <= lo:
         raise ValueError("need 0 < lo < hi < inf")
     e_lo = math.floor(math.log10(lo) + 1e-9)
     e_hi = math.ceil(math.log10(hi) - 1e-9)
-    mults = (1.0,) if math.log10(hi / lo) >= 2 else (1.0, 2.0, 5.0)
+    mults = (1.0,) if math.log10(hi / lo) >= 3 else (1.0, 2.0, 5.0)
     ticks = [m * 10.0**e for e in range(e_lo, e_hi + 1) for m in mults]
     return [t for t in ticks if lo * (1 - 1e-9) <= t <= hi * (1 + 1e-9)]
 
@@ -167,14 +168,23 @@ def line_chart(
         y0 = _fmt(py(0.0))
         out.append(f'<line class="zero" x1="{_LEFT}" x2="{WIDTH - _RIGHT}" y1="{y0}" y2="{y0}"/>')
 
-    shown = [v for v in vlines if x_lo <= v.x <= x_hi and (not log_x or v.x > 0)]
-    for i, v in enumerate(sorted(shown, key=lambda v: v.x)):
-        rx = px(v.x)
-        anchor, dx = ("end", -4) if rx > _LEFT + plot_w / 2 else ("start", 4)
+    shown = sorted(
+        (v for v in vlines if x_lo <= v.x <= x_hi and (not log_x or v.x > 0)), key=lambda v: v.x
+    )
+    ref_x = [px(v.x) for v in shown]
+    for i, (v, rx) in enumerate(zip(shown, ref_x, strict=True)):
+        # Labels point away from a close neighbour and otherwise towards the
+        # middle; alternating rows keep neighbouring labels from overprinting.
+        if i + 1 < len(ref_x) and ref_x[i + 1] - rx < _NEAR:
+            left = True
+        elif i > 0 and rx - ref_x[i - 1] < _NEAR:
+            left = False
+        else:
+            left = rx > _LEFT + plot_w / 2
+        anchor, dx = ("end", -4) if left else ("start", 4)
         out.append(
             f'<line class="ref" x1="{_fmt(rx)}" x2="{_fmt(rx)}" y1="{_TOP}" y2="{_fmt(bottom)}"/>'
         )
-        # alternate the label rows so neighbouring references do not overprint
         ly = _TOP - 14 + 12 * (i % 2)
         out.append(
             f'<text class="ref-label" x="{_fmt(rx + dx)}" y="{ly}" text-anchor="{anchor}">'

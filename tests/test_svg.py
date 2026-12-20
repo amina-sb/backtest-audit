@@ -46,11 +46,12 @@ def test_linear_ticks_reject_an_empty_range():
 
 def test_log_ticks_use_decades_on_a_wide_range():
     assert log_ticks(1e5, 1e8) == [1e5, 1e6, 1e7, 1e8]
-    assert log_ticks(3e5, 3e7) == [1e6, 1e7]
+    assert log_ticks(3e4, 3e8) == [1e5, 1e6, 1e7, 1e8]
 
 
 def test_log_ticks_add_2_and_5_on_a_short_range():
     assert log_ticks(1.5e6, 3e7) == [2e6, 5e6, 1e7, 2e7]
+    assert log_ticks(2e6, 2e8) == [2e6, 5e6, 1e7, 2e7, 5e7, 1e8, 2e8]
 
 
 def test_log_ticks_reject_non_positive_values():
@@ -142,6 +143,23 @@ def test_reference_lines_outside_the_data_are_dropped():
     assert labels == ["assumed"]
 
 
+def test_close_reference_labels_point_away_from_each_other():
+    svg = line_chart(
+        [Series([0, 100], [1.0, -1.0])],
+        title="t",
+        x_label="x",
+        y_label="y",
+        vlines=[VLine(52.0, "b"), VLine(48.0, "a"), VLine(5.0, "c")],
+    )
+    labels = {
+        t.text: (t.attrib["text-anchor"], t.attrib["y"])
+        for t in _parse(svg).iterfind("svg:text[@class='ref-label']", NS)
+    }
+    assert labels["a"][0] == "end" and labels["b"][0] == "start"
+    assert labels["c"][0] == "start"
+    assert labels["a"][1] != labels["b"][1]
+
+
 def test_labels_are_escaped():
     svg = line_chart(
         [Series([0, 1], [0.0, 1.0])],
@@ -171,7 +189,7 @@ def test_constant_series_gets_a_usable_axis():
 
 def test_custom_x_format_is_used_for_tick_labels():
     svg = line_chart(
-        [Series([1e6, 1e7, 1e8], [1, 0.5, 0])],
+        [Series([1e6, 1e7, 1e9], [1, 0.5, 0])],
         title="t",
         x_label="Capital",
         y_label="y",
@@ -179,7 +197,7 @@ def test_custom_x_format_is_used_for_tick_labels():
         x_format=lambda v: f"{v / 1e6:g}M",
     )
     texts = re.findall(r">(\d+M)<", svg)
-    assert texts == ["1M", "10M", "100M"]
+    assert texts == ["1M", "10M", "100M", "1000M"]
 
 
 def test_nothing_to_plot_raises():
