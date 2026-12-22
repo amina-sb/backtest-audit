@@ -47,7 +47,7 @@ from backtest_audit.sharpe import (
     sharpe_standard_error,
 )
 from backtest_audit.stats import annualize_sharpe, return_moments
-from backtest_audit.trials import EffectiveTrials
+from backtest_audit.trials import EffectiveTrials, TrialCorrelation, null_correlation
 
 __all__ = [
     "Check",
@@ -164,6 +164,7 @@ class OverfittingAudit:
     thresholds: Thresholds = field(default_factory=Thresholds)
     sharpe_interval: SharpeInterval | None = None
     effective_trials: EffectiveTrials | None = None
+    trial_correlation: TrialCorrelation = "returns"
 
     @property
     def haircut(self) -> float:
@@ -217,13 +218,16 @@ class OverfittingAudit:
 
         q = self.haircut_adjusted_p_value
         grade = "pass" if q < th.alpha else "fail"
+        label = _METHOD_LABELS.get(self.haircut_method, self.haircut_method.upper())
+        gaussian_maxt = self.haircut_method in ("maxt", "maxt_stepdown")
+        if gaussian_maxt and self.trial_correlation == "long_run":
+            label += " (long-run correlation)"
         out.append(
             Check(
                 "multiple_testing_haircut",
                 q,
                 grade,
-                f"{_METHOD_LABELS.get(self.haircut_method, self.haircut_method.upper())}"
-                f"-adjusted p-value {q:.4f}; haircut SR "
+                f"{label}-adjusted p-value {q:.4f}; haircut SR "
                 f"{annualize_sharpe(self.haircut_sharpe, self.periods_per_year):.2f} "
                 f"vs {self.sharpe_annualized:.2f} annualised",
             )
@@ -271,9 +275,10 @@ class OverfittingAudit:
         ]
         eff = self.effective_trials
         if eff is not None:
+            kind = "long-run correlation" if eff.correlation == "long_run" else "correlation"
             lines.append(
                 f"  effective trials       : {eff.n_effective:.1f} "
-                f"(mean correlation {eff.mean_correlation:.2f})"
+                f"(mean {kind} {eff.mean_correlation:.2f})"
             )
         ci = self.sharpe_interval
         if ci is not None:
@@ -303,6 +308,7 @@ class OverfittingAudit:
             "haircut": self.haircut,
             "haircut_adjusted_p_value": self.haircut_adjusted_p_value,
             "haircut_method": self.haircut_method,
+            "trial_correlation": self.trial_correlation,
             "min_track_record_length": self.min_track_record_length,
             "sharpe_se_iid": self.sharpe_se_iid,
             "sharpe_se_hac": self.sharpe_se_hac,
@@ -339,6 +345,7 @@ def audit_overfitting(
     standard_error: StandardError = "iid",
     interval: IntervalMethod | None = None,
     seed: int | None = 0,
+    trial_correlation: TrialCorrelation = "returns",
 ) -> OverfittingAudit:
     """Audit a strategy search for backtest overfitting.
 
@@ -401,6 +408,12 @@ def audit_overfitting(
         Seed for the interval's resamples and the max-T haircuts (simulated or
         bootstrap), so that the
         same inputs give the same report. ``None`` draws fresh entropy.
+    trial_correlation:
+        Correlation of the configurations for ``"maxt"`` and ``"maxt_stepdown"``:
+        ``"returns"`` (per-bar) or ``"long_run"``
+        (:func:`~backtest_audit.hac.long_run_correlation`), which also sees
+        autocorrelation and lead-lag between configurations. Effective trials
+        passed as ``n_trials`` carry their own choice.
     """
     m = np.asarray(trial_returns, dtype=np.float64)
     if m.ndim != 2 or m.shape[1] < 2:
@@ -429,6 +442,10 @@ def audit_overfitting(
         raise ValueError(f"standard_error must be 'iid' or 'hac', got {standard_error!r}")
     if standard_error == "hac" and t < 10:
         raise ValueError(f"standard_error='hac' needs at least 10 observations, got {t}")
+    if trial_correlation not in ("returns", "long_run"):
+        raise ValueError(
+            f"trial_correlation must be 'returns' or 'long_run', got {trial_correlation!r}"
+        )
     if interval not in (None, "percentile", "studentized"):
         raise ValueError(f"interval must be None, 'percentile' or 'studentized', got {interval!r}")
     if interval is not None and t < 10:
@@ -507,7 +524,7 @@ def audit_overfitting(
             t,
             method=haircut_method,
             standard_errors=trial_se,
-            correlation=np.corrcoef(m, rowvar=False),
+            correlation=null_correlation(m, trial_correlation),
             seed=seed,
         )
     else:
@@ -543,4 +560,5 @@ def audit_overfitting(
         thresholds=thresholds or Thresholds(),
         sharpe_interval=ci,
         effective_trials=effective,
+        trial_correlation=trial_correlation,
     )

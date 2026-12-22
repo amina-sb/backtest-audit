@@ -8,7 +8,9 @@ Monahan 1992). Ledoit & Wolf (2008) prewhiten for Sharpe ratios; here it is
 opt-in, because it overstates the error of overlapping returns.
 
 :func:`sharpe_hac_standard_error` applies it to the Sharpe ratio through the
-delta method.
+delta method. :func:`long_run_correlation` estimates the long-run correlation of
+several return series, which is the correlation of their Sharpe ratios under
+the null.
 
 References
 ----------
@@ -17,6 +19,9 @@ Covariance Matrix Estimation." Econometrica 59(3).
 
 Andrews, D. W. K. and Monahan, J. C. (1992). "An Improved Heteroskedasticity
 and Autocorrelation Consistent Covariance Matrix Estimator." Econometrica 60(4).
+
+Newey, W. K. and West, K. D. (1994). "Automatic Lag Selection in Covariance
+Matrix Estimation." Review of Economic Studies 61(4).
 
 Ledoit, O. and Wolf, M. (2008). "Robust Performance Hypothesis Testing with the
 Sharpe Ratio." Journal of Empirical Finance 15(5).
@@ -33,7 +38,9 @@ from backtest_audit.stats import as_returns
 
 __all__ = [
     "andrews_bandwidth",
+    "long_run_correlation",
     "long_run_variance",
+    "multivariate_bandwidth",
     "quadratic_spectral_kernel",
     "sharpe_hac_standard_error",
 ]
@@ -44,6 +51,9 @@ _QS_CONSTANT = 1.3221
 # absolute value, so that recoloring cannot divide by (almost) zero. The same
 # cap keeps the plug-in bandwidth finite.
 _MAX_AR1 = 0.97
+# Pilot truncation for the multivariate bandwidth: n = 4 (T / 100)^(2/25), the
+# growth rate Newey & West (1994) derive for the QS kernel; 4 lags at T = 1,000.
+_PILOT_CONSTANT = 4.0
 
 
 def quadratic_spectral_kernel(x: ArrayLike) -> NDArray[np.float64]:
@@ -155,6 +165,122 @@ def long_run_variance(
     # as for the series itself.
     resid_lrv = _kernel_long_run_variance(resid, bw) * resid.size / x.size
     return resid_lrv / (1.0 - a) ** 2
+
+
+def _validated_matrix(trial_returns: ArrayLike) -> NDArray[np.float64]:
+    m = np.asarray(trial_returns, dtype=np.float64)
+    if m.ndim != 2 or m.shape[1] < 2:
+        raise ValueError("trial_returns must be 2-D (T, N) with at least 2 columns")
+    if m.shape[0] < 3:
+        raise ValueError(f"need at least 3 observations, got {m.shape[0]}")
+    if not np.all(np.isfinite(m)):
+        raise ValueError("trial_returns contains NaN or infinite values")
+    if np.any(np.ptp(m, axis=0) == 0.0):
+        raise ValueError("at least one trial has zero variance")
+    return m
+
+
+def _kernel_long_run_covariance(x: NDArray[np.float64], bandwidth: float) -> NDArray[np.float64]:
+    """``sum_j k(j / b) Gamma(j)`` over all lags of centered columns, divisor ``T``.
+
+    Computed in the frequency domain: with the columns zero-padded to ``L = 2T``,
+    every lag up to ``T - 1`` appears once in the circular cross-correlations,
+    and the weighted sum over lags is ``Re(F^H diag(K) F) / (L T)``, with ``F``
+    the DFT of the columns and ``K`` that of the circular lag weights. One
+    ``(N, T) x (T, N)`` product instead of ``T`` of them.
+    """
+    t = x.shape[0]
+    size = 2 * t
+    f = np.fft.rfft(x, size, axis=0)
+    weights = np.zeros(size)
+    weights[0] = 1.0
+    if bandwidth > 0.0:
+        k = quadratic_spectral_kernel(np.arange(1, t) / bandwidth)
+        weights[1:t] = k
+        weights[size - t + 1 :] = k[::-1]
+    spectral = np.fft.rfft(weights).real
+    # rfft keeps frequencies 0..L/2; the others are complex conjugates and
+    # count twice in the full sum.
+    spectral[1:-1] *= 2.0
+    cov = (f.conj().T @ (f * spectral[:, None])).real / (size * t)
+    result: NDArray[np.float64] = 0.5 * (cov + cov.T)
+    return result
+
+
+def multivariate_bandwidth(trial_returns: ArrayLike) -> float:
+    """Data-driven QS bandwidth for the long-run covariance of several series.
+
+    Andrews' (1991) plug-in ``1.3221 (alpha T)^(1/5)`` with ``alpha`` weighting
+    every element of the covariance matrix of the standardised columns equally,
+
+    ``alpha = 2 sum_ab S2_ab^2 / ((tr S0)^2 + sum_ab S0_ab^2)``,
+
+    where ``S0 = sum_|j|<=n Gamma(j)`` and ``S2 = sum_|j|<=n j^2 Gamma(j)`` are
+    truncated sums of sample autocovariances (Newey & West 1994), with
+    ``n = floor(4 (T / 100)^(2/25))``. Cross-covariances enter ``S2``, so a
+    lead-lag relation between columns lengthens the bandwidth even when no
+    column is autocorrelated, which a plug-in fitted column by column would
+    miss. For one series this is Newey & West's ``(s2 / s0)^2``.
+
+    On white noise the sampling error of ``S2`` keeps the bandwidth near 5-7
+    bars instead of 0; docs/design.md, section 2, measures what that costs.
+    """
+    m = _validated_matrix(trial_returns)
+    t = m.shape[0]
+    z = (m - m.mean(axis=0)) / m.std(axis=0)
+    n_lags = min(int(_PILOT_CONSTANT * (t / 100.0) ** (2.0 / 25.0)), t - 1)
+    s0 = z.T @ z / t
+    s2 = np.zeros_like(s0)
+    for j in range(1, n_lags + 1):
+        g = z[j:].T @ z[:-j] / t
+        g += g.T
+        s0 += g
+        s2 += j * j * g
+    denominator = float(np.trace(s0) ** 2 + np.sum(s0 * s0))
+    if not denominator > 0.0:
+        return 0.0
+    alpha = 2.0 * float(np.sum(s2 * s2)) / denominator
+    return float(_QS_CONSTANT * (alpha * t) ** 0.2)
+
+
+def long_run_correlation(
+    trial_returns: ArrayLike, *, bandwidth: float | None = None
+) -> NDArray[np.float64]:
+    """Long-run correlation matrix of the columns of ``trial_returns``.
+
+    The kernel estimate of ``Omega = sum_k Gamma(k)`` for the centered columns
+    (quadratic-spectral kernel over all lags, autocovariances divided by ``T``,
+    as in :func:`long_run_variance`), scaled to a unit diagonal. Under the null
+    that no column has skill, the influence series of each Sharpe ratio is its
+    centered return divided by its volatility, so this is the asymptotic
+    correlation of the Sharpe ratios. It differs from the correlation of the
+    per-bar returns when the columns are autocorrelated or related at a lag:
+    a column and a copy shifted by one bar are uncorrelated bar by bar, but
+    their Sharpe ratios are almost the same (docs/design.md, section 2).
+
+    Parameters
+    ----------
+    trial_returns:
+        ``(T, N)`` periodic returns, one column per configuration (a pandas
+        DataFrame works), at least 3 rows and 2 columns, without NaN.
+    bandwidth:
+        Kernel bandwidth in bars. 0 gives the correlation of the per-bar returns.
+        ``None`` estimates one for all pairs with :func:`multivariate_bandwidth`.
+    """
+    m = _validated_matrix(trial_returns)
+    if bandwidth is None:
+        bandwidth = multivariate_bandwidth(m)
+    elif not (bandwidth >= 0.0 and math.isfinite(bandwidth)):
+        raise ValueError(f"bandwidth must be finite and non-negative, got {bandwidth}")
+    cov = _kernel_long_run_covariance(m - m.mean(axis=0), bandwidth)
+    variance = np.diag(cov)
+    if not np.all(variance > 0.0):
+        bad = int(np.argmin(variance))
+        raise ValueError(f"the long-run variance of column {bad} is not positive")
+    scale = 1.0 / np.sqrt(variance)
+    corr: NDArray[np.float64] = cov * np.outer(scale, scale)
+    np.fill_diagonal(corr, 1.0)
+    return corr
 
 
 def _sharpe_influence(x: NDArray[np.float64]) -> NDArray[np.float64]:

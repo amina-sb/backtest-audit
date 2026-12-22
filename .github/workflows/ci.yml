@@ -38,6 +38,9 @@ jobs:
             --capital 2e7 --volatility examples/data/volatility.csv \
             --dollar-volume examples/data/dollar_volume.csv --fee-bps 0.5 --spread-bps 4 \
             --universe examples/data/prices.csv --fail-on never -o audit.html
+          backtest-audit --trials examples/data/trials.csv --effective-trials \
+            --haircut-method maxt --trial-correlation long_run --fail-on never -f json -o lr.json
+          python -c "import json; o = json.load(open('lr.json'))['overfitting']; assert o['trial_correlation'] == 'long_run'"
 
   pure-python:
     runs-on: ubuntu-latest

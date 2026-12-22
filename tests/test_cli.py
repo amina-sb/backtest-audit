@@ -239,6 +239,28 @@ def test_maxt_haircut_matches_python_api(files, data, capsys):
     assert "max-T-adjusted p-value" in out
 
 
+def test_long_run_trial_correlation_matches_python_api(files, data, capsys):
+    argv = ["--trials", files["trials"], "--haircut-method", "maxt", "--effective-trials"]
+    _, out, _ = run([*argv, "--trial-correlation", "long_run", "-f", "json"], capsys)
+    eff = effective_number_of_trials(data["trials"], correlation="long_run")
+    expected = audit_backtest(
+        trials=data["trials"], n_trials=eff, haircut_method="maxt", trial_correlation="long_run"
+    )
+    assert json.loads(out) == json.loads(json.dumps(expected.to_dict()))
+    over = json.loads(out)["overfitting"]
+    assert over["trial_correlation"] == "long_run"
+    assert over["effective_trials"]["correlation"] == "long_run"
+    _, md, _ = run([*argv, "--trial-correlation", "long_run", "-f", "markdown"], capsys)
+    assert "Effective number of trials (mean long-run correlation" in md
+    assert "DSR benchmark from the long-run correlation of the trials" in md
+
+
+def test_trial_correlation_needs_a_method_that_uses_it(files, capsys):
+    with pytest.raises(SystemExit):
+        main(["--trials", files["trials"], "--trial-correlation", "long_run"])
+    assert "--trial-correlation is used by" in capsys.readouterr().err
+
+
 def test_maxt_haircut_rejects_missing_trials(files, capsys):
     argv = ["--trials", files["trials"], "--haircut-method", "maxt", "--n-trials", "50"]
     code, _, err = run(argv, capsys)
