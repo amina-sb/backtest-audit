@@ -382,3 +382,51 @@ def test_zero_max_lag_and_invalid_values():
         lead_lag_offsets(x, 2.5)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="integer"):
         lead_lag_offsets(x, True)
+
+
+def test_aligned_estimate_centres_each_kernel_on_the_lag_between_columns():
+    from backtest_audit.hac import _kernel_long_run_covariance
+
+    rng = np.random.default_rng(25)
+    x = rng.standard_normal((90, 3))
+    d = x - x.mean(axis=0)
+    t = d.shape[0]
+    offsets = np.array([0, 4, -2])
+    expected = np.empty((3, 3))
+    for a in range(3):
+        for b in range(3):
+            shift = offsets[a] - offsets[b]
+            total = 0.0
+            for i in range(-(t - 1), t):
+                gamma = d[i:, a] @ d[: t - i, b] / t if i >= 0 else d[: t + i, a] @ d[-i:, b] / t
+                total += quadratic_spectral_kernel(np.array([(i - shift) / 5.0]))[0] * gamma
+            expected[a, b] = total
+    actual = _kernel_long_run_covariance(d, 5.0, offsets)
+    np.testing.assert_allclose(actual, 0.5 * (expected + expected.T), atol=1e-12)
+    np.testing.assert_allclose(np.diag(actual), np.diag(_kernel_long_run_covariance(d, 5.0)))
+
+
+def test_alignment_makes_distant_copies_count_as_one():
+    rng = np.random.default_rng(26)
+    e = rng.standard_normal(1_012)
+    x = np.column_stack([_delayed(e, [0, 4, 8, 12]), rng.standard_normal(1_000)])
+    unaligned = long_run_correlation(x)
+    aligned = long_run_correlation(x, max_lag=12)
+    copies = np.triu_indices(4, 1)
+    assert unaligned[copies].min() < 0.5
+    assert aligned[copies].min() > 0.95
+    assert np.abs(aligned[:4, 4]).max() < 0.15
+    assert np.linalg.eigvalsh(aligned).min() > -1e-10
+
+
+def test_alignment_leaves_unrelated_columns_alone():
+    x = np.random.default_rng(27).standard_normal((500, 6))
+    np.testing.assert_array_equal(lead_lag_offsets(x, 5), np.zeros(6))
+    np.testing.assert_array_equal(long_run_correlation(x, max_lag=5), long_run_correlation(x))
+    np.testing.assert_array_equal(long_run_correlation(x, max_lag=0), long_run_correlation(x))
+
+
+def test_long_run_correlation_rejects_a_bad_max_lag():
+    x = np.random.default_rng(28).standard_normal((30, 2))
+    with pytest.raises(ValueError, match="max_lag"):
+        long_run_correlation(x, max_lag=15)
