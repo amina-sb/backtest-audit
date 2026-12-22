@@ -6,6 +6,7 @@ import pytest
 from backtest_audit.hac import (
     _sharpe_influence,
     andrews_bandwidth,
+    long_run_correlation,
     long_run_variance,
     quadratic_spectral_kernel,
     sharpe_hac_standard_error,
@@ -208,3 +209,80 @@ def test_standard_error_does_not_depend_on_the_return_units():
 def test_constant_returns_are_an_error():
     with pytest.raises(ValueError, match="zero variance"):
         sharpe_hac_standard_error(np.full(50, 0.01))
+
+
+# ---------------------------------------------------------------- long-run correlation
+
+
+def _direct_long_run_covariance(x: np.ndarray, bandwidth: float) -> np.ndarray:
+    d = x - x.mean(axis=0)
+    t = d.shape[0]
+    cov = d.T @ d / t
+    for j in range(1, t):
+        g = d[j:].T @ d[:-j] / t
+        cov += quadratic_spectral_kernel(np.array([j / bandwidth]))[0] * (g + g.T)
+    return cov
+
+
+def test_long_run_correlation_matches_the_sum_over_lags():
+    rng = np.random.default_rng(3)
+    x = rng.standard_normal((120, 4)) + np.array([0.1, -2.0, 0.0, 5.0])
+    x[:, 1] += 0.7 * np.roll(x[:, 0], 2)
+    cov = _direct_long_run_covariance(x, 6.0)
+    expected = cov / np.sqrt(np.outer(np.diag(cov), np.diag(cov)))
+    np.testing.assert_allclose(long_run_correlation(x, bandwidth=6.0), expected, atol=1e-12)
+
+
+def test_diagonal_is_the_long_run_variance_of_each_column():
+    from backtest_audit.hac import _kernel_long_run_covariance
+
+    x = np.column_stack([_ar1(0.4, 500, 1), _ar1(-0.2, 500, 2), _ar1(0.0, 500, 3)])
+    cov = _kernel_long_run_covariance(x - x.mean(axis=0), 4.5)
+    lrv = [long_run_variance(c, bandwidth=4.5) for c in x.T]
+    np.testing.assert_allclose(np.diag(cov), lrv, rtol=1e-12)
+
+
+def test_zero_bandwidth_is_the_correlation_of_the_returns():
+    rng = np.random.default_rng(4)
+    x = rng.standard_normal((200, 5)) @ rng.standard_normal((5, 5))
+    np.testing.assert_allclose(
+        long_run_correlation(x, bandwidth=0.0), np.corrcoef(x, rowvar=False), atol=1e-12
+    )
+
+
+def test_a_shifted_copy_is_correlated_in_the_long_run():
+    rng = np.random.default_rng(5)
+    e = rng.standard_normal(2_001)
+    x = np.column_stack([e[1:], e[:-1], rng.standard_normal(2_000)])
+    corr = long_run_correlation(x, bandwidth=8.0)
+    assert abs(np.corrcoef(x, rowvar=False)[0, 1]) < 0.05
+    # QS weight at lag 1 with bandwidth 8 is 0.98
+    assert corr[0, 1] == pytest.approx(0.98, abs=0.05)
+    assert abs(corr[0, 2]) < 0.3
+
+
+def test_long_run_correlation_ignores_location_and_scale():
+    x = np.column_stack([_ar1(0.3, 300, 6), _ar1(0.5, 300, 7)])
+    corr = long_run_correlation(x, bandwidth=3.0)
+    np.testing.assert_allclose(
+        long_run_correlation(x * [100.0, 0.01] + [5.0, -3.0], bandwidth=3.0), corr, atol=1e-12
+    )
+    assert corr[0, 0] == corr[1, 1] == 1.0
+
+
+def test_long_run_correlation_rejects_bad_input():
+    x = np.random.default_rng(8).standard_normal((50, 3))
+    with pytest.raises(ValueError, match="2-D"):
+        long_run_correlation(x[:, 0], bandwidth=1.0)
+    with pytest.raises(ValueError, match="3 observations"):
+        long_run_correlation(x[:2], bandwidth=1.0)
+    with pytest.raises(ValueError, match="bandwidth"):
+        long_run_correlation(x, bandwidth=-1.0)
+    flat = x.copy()
+    flat[:, 1] = 0.5
+    with pytest.raises(ValueError, match="zero variance"):
+        long_run_correlation(flat, bandwidth=1.0)
+    holes = x.copy()
+    holes[3, 0] = np.nan
+    with pytest.raises(ValueError, match="NaN"):
+        long_run_correlation(holes, bandwidth=1.0)

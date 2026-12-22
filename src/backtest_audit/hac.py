@@ -8,7 +8,9 @@ Monahan 1992). Ledoit & Wolf (2008) prewhiten for Sharpe ratios; here it is
 opt-in, because it overstates the error of overlapping returns.
 
 :func:`sharpe_hac_standard_error` applies it to the Sharpe ratio through the
-delta method.
+delta method. :func:`long_run_correlation` estimates the long-run correlation of
+several return series, which is the correlation of their Sharpe ratios under
+the null.
 
 References
 ----------
@@ -33,6 +35,7 @@ from backtest_audit.stats import as_returns
 
 __all__ = [
     "andrews_bandwidth",
+    "long_run_correlation",
     "long_run_variance",
     "quadratic_spectral_kernel",
     "sharpe_hac_standard_error",
@@ -155,6 +158,81 @@ def long_run_variance(
     # as for the series itself.
     resid_lrv = _kernel_long_run_variance(resid, bw) * resid.size / x.size
     return resid_lrv / (1.0 - a) ** 2
+
+
+def _validated_matrix(trial_returns: ArrayLike) -> NDArray[np.float64]:
+    m = np.asarray(trial_returns, dtype=np.float64)
+    if m.ndim != 2 or m.shape[1] < 2:
+        raise ValueError("trial_returns must be 2-D (T, N) with at least 2 columns")
+    if m.shape[0] < 3:
+        raise ValueError(f"need at least 3 observations, got {m.shape[0]}")
+    if not np.all(np.isfinite(m)):
+        raise ValueError("trial_returns contains NaN or infinite values")
+    if np.any(np.ptp(m, axis=0) == 0.0):
+        raise ValueError("at least one trial has zero variance")
+    return m
+
+
+def _kernel_long_run_covariance(x: NDArray[np.float64], bandwidth: float) -> NDArray[np.float64]:
+    """``sum_j k(j / b) Gamma(j)`` over all lags of centered columns, divisor ``T``.
+
+    Computed in the frequency domain: with the columns zero-padded to ``L = 2T``,
+    every lag up to ``T - 1`` appears once in the circular cross-correlations,
+    and the weighted sum over lags is ``Re(F^H diag(K) F) / (L T)``, with ``F``
+    the DFT of the columns and ``K`` that of the circular lag weights. One
+    ``(N, T) x (T, N)`` product instead of ``T`` of them.
+    """
+    t = x.shape[0]
+    size = 2 * t
+    f = np.fft.rfft(x, size, axis=0)
+    weights = np.zeros(size)
+    weights[0] = 1.0
+    if bandwidth > 0.0:
+        k = quadratic_spectral_kernel(np.arange(1, t) / bandwidth)
+        weights[1:t] = k
+        weights[size - t + 1 :] = k[::-1]
+    spectral = np.fft.rfft(weights).real
+    # rfft keeps frequencies 0..L/2; the others are complex conjugates and
+    # count twice in the full sum.
+    spectral[1:-1] *= 2.0
+    cov = (f.conj().T @ (f * spectral[:, None])).real / (size * t)
+    result: NDArray[np.float64] = 0.5 * (cov + cov.T)
+    return result
+
+
+def long_run_correlation(trial_returns: ArrayLike, *, bandwidth: float) -> NDArray[np.float64]:
+    """Long-run correlation matrix of the columns of ``trial_returns``.
+
+    The kernel estimate of ``Omega = sum_k Gamma(k)`` for the centered columns
+    (quadratic-spectral kernel over all lags, autocovariances divided by ``T``,
+    as in :func:`long_run_variance`), scaled to a unit diagonal. Under the null
+    that no column has skill, the influence series of each Sharpe ratio is its
+    centered return divided by its volatility, so this is the asymptotic
+    correlation of the Sharpe ratios. It differs from the correlation of the
+    per-bar returns when the columns are autocorrelated or related at a lag:
+    a column and a copy shifted by one bar are uncorrelated bar by bar, but
+    their Sharpe ratios are almost the same (docs/design.md, section 2).
+
+    Parameters
+    ----------
+    trial_returns:
+        ``(T, N)`` periodic returns, one column per configuration (a pandas
+        DataFrame works), at least 3 rows and 2 columns, without NaN.
+    bandwidth:
+        Kernel bandwidth in bars. 0 gives the correlation of the per-bar returns.
+    """
+    m = _validated_matrix(trial_returns)
+    if not (bandwidth >= 0.0 and math.isfinite(bandwidth)):
+        raise ValueError(f"bandwidth must be finite and non-negative, got {bandwidth}")
+    cov = _kernel_long_run_covariance(m - m.mean(axis=0), bandwidth)
+    variance = np.diag(cov)
+    if not np.all(variance > 0.0):
+        bad = int(np.argmin(variance))
+        raise ValueError(f"the long-run variance of column {bad} is not positive")
+    scale = 1.0 / np.sqrt(variance)
+    corr: NDArray[np.float64] = cov * np.outer(scale, scale)
+    np.fill_diagonal(corr, 1.0)
+    return corr
 
 
 def _sharpe_influence(x: NDArray[np.float64]) -> NDArray[np.float64]:
