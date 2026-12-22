@@ -38,6 +38,7 @@ from backtest_audit import (
     maxt_adjusted_pvalues,
     sharpe_hac_standard_error,
 )
+from backtest_audit.trials import TrialCorrelation
 
 
 def independent(n: int) -> Callable[[np.random.Generator, int], np.ndarray]:
@@ -92,7 +93,8 @@ def main() -> None:
             stat = m.mean(axis=0) / m.std(axis=0, ddof=1)
             stat /= np.array([sharpe_hac_standard_error(c) for c in m.T])
             corrs = (np.corrcoef(m, rowvar=False), long_run_correlation(m))
-            for k, kind in enumerate(("returns", "long_run")):
+            kinds: tuple[TrialCorrelation, ...] = ("returns", "long_run")
+            for k, kind in enumerate(kinds):
                 eff = effective_number_of_trials(m, n_draws=args.draws, seed=i, correlation=kind)
                 n_eff[i, k] = eff.n_effective
                 hits[k] += bool(np.any(maxt_adjusted_pvalues(stat, corrs[k], seed=i) < 0.05))
