@@ -9,7 +9,7 @@ The package is organised by audit stage:
 * :mod:`backtest_audit.bootstrap` - block bootstrap for serially dependent
   returns: block-length selection and Sharpe-ratio confidence intervals.
 * :mod:`backtest_audit.hac` - HAC (long-run variance) standard errors, including
-  the Sharpe ratio's.
+  the Sharpe ratio's, and the long-run correlation of several return series.
 * :mod:`backtest_audit.trials` - effective number of trials for correlated
   configurations.
 * :mod:`backtest_audit.pbo` - probability of backtest overfitting (CSCV).
@@ -38,7 +38,12 @@ from backtest_audit.bootstrap import (
     stationary_bootstrap_indices,
 )
 from backtest_audit.costs import CostSensitivity, cost_sensitivity, turnover
-from backtest_audit.hac import long_run_variance, sharpe_hac_standard_error
+from backtest_audit.hac import (
+    long_run_correlation,
+    long_run_variance,
+    multivariate_bandwidth,
+    sharpe_hac_standard_error,
+)
 from backtest_audit.haircut import (
     HaircutResult,
     adjust_pvalues,
@@ -136,9 +141,11 @@ __all__ = [
     "expected_max_sharpe",
     "future_perturbation_test",
     "haircut_sharpe_ratios",
+    "long_run_correlation",
     "long_run_variance",
     "maxt_adjusted_pvalues",
     "min_track_record_length",
+    "multivariate_bandwidth",
     "optimal_block_length",
     "probabilistic_sharpe_ratio",
     "probability_of_backtest_overfitting",

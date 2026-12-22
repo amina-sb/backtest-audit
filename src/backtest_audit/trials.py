@@ -48,7 +48,7 @@ _CHUNK_ENTRIES = 4_000_000
 TrialCorrelation = Literal["returns", "long_run"]
 
 
-def trial_correlation(m: NDArray[np.float64], kind: str) -> NDArray[np.float64]:
+def null_correlation(m: NDArray[np.float64], kind: str) -> NDArray[np.float64]:
     """Null correlation of the trials' Sharpe ratios: per-bar or long-run."""
     if kind == "returns":
         return np.atleast_2d(np.corrcoef(m, rowvar=False))
@@ -204,7 +204,7 @@ def effective_number_of_trials(
         raise ValueError(f"n_draws must be at least 2, got {n_draws}")
 
     n = m.shape[1]
-    corr = trial_correlation(m, correlation)
+    corr = null_correlation(m, correlation)
     factor = correlation_factor(corr)
 
     # Antithetic pairs: z and -z are equally likely, and max(z) + max(-z) is the

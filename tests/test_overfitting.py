@@ -8,6 +8,7 @@ from backtest_audit import (
     audit_overfitting,
     bootstrap_haircut_sharpe_ratios,
     haircut_sharpe_ratios,
+    long_run_correlation,
     sharpe_confidence_interval,
     sharpe_hac_standard_error,
 )
@@ -328,6 +329,29 @@ def test_maxt_haircut_in_the_audit(shared_edge_trials):
     (check,) = [c for c in res.checks() if c.name == "multiple_testing_haircut"]
     assert check.detail.startswith("max-T-adjusted p-value")
     assert res.to_dict()["haircut_method"] == "maxt"
+
+
+def test_maxt_haircut_with_the_long_run_correlation():
+    # 8 signals traded at 4 delays: lagged copies are uncorrelated bar by bar,
+    # so the per-bar max-T counts 32 tests where there are about 8
+    rng = np.random.default_rng(31)
+    e = rng.normal(0.0, 0.01, size=(1_503, 8))
+    e[:, 0] += 0.0012
+    m = np.hstack([e[3 - lag : e.shape[0] - lag] for lag in range(4)])
+    per_bar = audit_overfitting(m, haircut_method="maxt")
+    long_run = audit_overfitting(m, haircut_method="maxt", trial_correlation="long_run")
+    sharpes = m.mean(axis=0) / m.std(axis=0, ddof=1)
+    expected = haircut_sharpe_ratios(
+        sharpes, m.shape[0], method="maxt", correlation=long_run_correlation(m), seed=0
+    )
+    sel = long_run.selected
+    assert long_run.haircut_adjusted_p_value == expected.adjusted_p_value[sel]
+    assert long_run.haircut_adjusted_p_value < 0.7 * per_bar.haircut_adjusted_p_value
+    assert long_run.to_dict()["trial_correlation"] == "long_run"
+    check = next(c for c in long_run.checks() if c.name == "multiple_testing_haircut")
+    assert "max-T (long-run correlation)" in check.detail
+    with pytest.raises(ValueError, match="trial_correlation"):
+        audit_overfitting(m, haircut_method="maxt", trial_correlation="kendall")  # type: ignore[arg-type]
 
 
 def test_maxt_haircut_cannot_count_missing_trials(edge_trials):
