@@ -158,9 +158,10 @@ on two 2.3 GHz cores.
 **Serial dependence.** With `standard_error="hac"` the audit multiplies the null
 error `1 / sqrt(T - 1)` by the selected configuration's HAC-to-i.i.d. ratio:
 autocorrelation widens every trial's Sharpe-ratio distribution, and with it the
-expected maximum. The correlation matrix is that of the per-bar returns; for
-autocorrelated returns the correlation of the Sharpe ratios is that of the
-long-run covariance instead, which this does not estimate.
+expected maximum. By default the correlation matrix is that of the per-bar
+returns; for autocorrelated or lagged returns the correlation of the Sharpe
+ratios is that of the long-run covariance instead, which
+`correlation="long_run"` estimates (next subsection).
 
 **Measured.** `benchmarks/effective_trials.py`: 100 configurations of 1,000
 daily returns in independent groups (correlation `rho` within a group, copies
@@ -218,6 +219,138 @@ has more power. The haircut counts all `N` tests unless `haircut_method` is
 same correlation matrix (section 4, "Correlated tests: max-T" and "Step-down
 max-T"); BHY controls the false discovery rate
 under any dependence.
+
+### Long-run correlation (`hac.py`)
+
+Under the null the influence series of configuration `a`'s Sharpe ratio is
+`(r_at - mu_a) / sigma_a` (previous subsection), so the asymptotic covariance of
+the vector of Sharpe ratios is the long-run covariance of the standardised
+returns,
+
+```
+Omega = sum_{k = -inf}^{inf} Gamma(k),   Gamma(k)_ab = Cov(x_a,t+k, x_b,t)
+```
+
+scaled to a unit diagonal. It equals the per-bar correlation `Gamma(0)` only
+when the cross-autocovariances at every non-zero lag vanish relative to the
+autocovariances. Two cases where they do not, both common in a strategy search:
+
+- *Lagged copies.* A configuration whose returns are another's shifted by `l`
+  bars has per-bar correlation about 0 with it but the same Sharpe ratio up to
+  `l` observations at the ends; `Gamma(l)_ab = 1` and the long-run correlation
+  is 1. The max-T and the effective number of trials then count both as one test.
+- *Different holding periods of one signal.* The `h`-bar overlapping sum of bar
+  returns has per-bar correlation `sqrt(1 / h)` with the 1-bar returns, while
+  their Sharpe ratios estimate nearly the same quantity: the long-run
+  correlation is 1, because the `h`-bar series' long-run variance is `h^2`
+  times the bar variance and its long-run covariance with the bar series is `h`.
+
+When every configuration has the same autocorrelation (all hold for 5 bars),
+`Omega` is proportional to `Gamma(0)` and nothing changes.
+
+**Estimator.** `long_run_correlation` uses the estimator of
+`long_run_variance`, applied to all pairs: quadratic-spectral weights over all
+lags, autocovariances divided by `T`, centred columns. Its diagonal equals
+`long_run_variance` of each column at the same bandwidth (tested to `1e-12`).
+Summing `T` lag matrices costs `O(T^2 N^2)`; instead the columns are
+zero-padded to `2T`, so every lag up to `T - 1` appears once in the circular
+cross-correlations, and
+
+```
+Omega = Re(F^H diag(K) F) / (2T * T)
+```
+
+with `F` the DFT of the columns and `K` the DFT of the circular lag weights: one
+`(N, T) x (T, N)` complex product. A test checks it against the explicit lag
+sum. The truncated weights have a slightly negative DFT at some frequencies
+(down to `-0.06` for `b = 50`, `T = 1,000`), so positive semi-definiteness is not
+guaranteed by construction; for any vector `v`, `v' Omega v` is the
+`long_run_variance` of the series `X v`, which stayed positive on white noise,
+random walks and sinusoids at the worst frequency, and the smallest eigenvalues
+measured with more columns than rows were round-off (`-1e-11`). The max-T and
+the simulation drop eigenvalues below `1e-10` of the largest in any case.
+
+**Bandwidth.** One bandwidth serves all pairs. Andrews (1991) chooses it by
+minimising a weighted MSE of all elements; the plug-in is
+`1.3221 (alpha T)^(1/5)` with
+
+```
+alpha = 2 vec(S2)' W vec(S2) / tr(W (I + K_NN)(S0 kron S0))
+```
+
+for the spectral density at frequency zero `S0` and its generalised derivative
+`S2 = sum_j j^2 Gamma(j)`. Andrews fits an AR(1) to each column and weights
+only the diagonal. That misses exactly the lead-lag case: lagged copies of
+white noise have no autocorrelation, the AR(1) plug-in returns a bandwidth near
+0, and the estimate collapses to the per-bar correlation. `multivariate_bandwidth`
+instead weights every element of the standardised matrix equally (`W = I`),
+which reduces the formula to
+
+```
+alpha = 2 sum_ab S2_ab^2 / ((tr S0)^2 + sum_ab S0_ab^2)
+```
+
+and estimates `S0` and `S2` nonparametrically from autocovariances up to a
+pilot lag `n = floor(4 (T / 100)^(2/25))` (Newey & West 1994; 4 lags at
+`T = 1,000`, 5 at `T = 10,000`). The cross terms in `S2` see the lag. For copies
+of a single series it is Newey & West's univariate `(s2 / s0)^2` (tested).
+
+Measured bandwidths: 5.6 for 50 or 1,000 white-noise columns at `T = 1,000`,
+6.9 at `T = 2,520`; 8.0 for 10 signals at 5 delays. On white noise the
+bandwidth does not shrink to 0: the sampling error of `S2` is of order
+`1 / sqrt(T)` in each of `N^2` elements, so `alpha T` stays of order one. The
+cost is noise in the correlations, measured below. Cost of bandwidth plus
+estimate: 0.01 s for `T = 1,000`, `N = 100`; 0.4 s for `N = 500`, `T = 2,520`;
+0.5 s for `N = 1,000`, `T = 1,000` (two 2.1 GHz cores).
+
+**Measured.** `benchmarks/long_run_correlation.py --paths 1000`: every true
+Sharpe ratio zero; median effective number of trials, and the family-wise
+error of the Gaussian max-T on HAC-studentized statistics at 5%.
+
+| family | T | eff. N, per-bar | eff. N, long-run | FWER, per-bar | FWER, long-run |
+|---|---:|---:|---:|---:|---:|
+| 50 independent | 250 | 49.0 | 44.3 | 6.0% | 6.1% |
+| 50 independent | 1,000 | 49.7 | 48.4 | 5.1% | 5.2% |
+| 50 independent | 2,500 | 49.9 | 49.3 | 4.5% | 4.5% |
+| lead-lag, 10 signals x 5 delays | 1,000 | 49.8 | 17.4 | 1.1% | 2.5% |
+| holding periods 1-5, 10 signals | 1,000 | 28.7 | 14.3 | 2.8% | 4.9% |
+| overlapping 5-bar, 20 at rho = 0.5 | 1,000 | 6.6 | 6.5 | 8.8% | 8.8% |
+
+- *Independent.* The noise lowers the effective count by 10% at `T = 250` and
+  3% at `T = 1,000`. In the DSR benchmark that is `E[max]` of 2.20 instead of
+  2.24 standard errors at `T = 250`: slightly anti-conservative, and the reason
+  the per-bar correlation stays the default. The max-T error is unchanged.
+- *Holding periods.* Ten signals held for 1 to 5 bars are ten tests. The
+  per-bar correlation counts 28.7 and the max-T is conservative (2.8%); the
+  long-run correlation counts 14.3 and reaches the nominal 4.9%.
+- *Lead-lag.* The count falls from 49.8 to 17.4 (10 would be exact) and the
+  error rises from 1.1% to 2.5%. Still conservative: at bandwidth 8 the QS
+  weight at lag 4 is 0.69, so copies 4 bars apart keep a long-run correlation
+  of about 0.7 instead of 1.
+- *Overlapping.* Every column has the same autocorrelation, so both matrices
+  agree; the excess over 5% comes from the HAC t-statistics' tails, as in
+  section 4, "Bootstrap max-T".
+
+Alternatives considered:
+
+- *Per-column AR(1) plug-in* (Andrews 1991), as `long_run_variance`
+  uses: blind to lead-lag, see above.
+- *VAR(1) plug-in.* Captures lagged relations, but needs `N^2` coefficients
+  from `T` observations, which is not identified when configurations
+  outnumber bars.
+- *Fixed truncation lag* (Bartlett kernel up to `L` bars): simpler, but the
+  user must know the longest lag between configurations; a data-driven choice
+  degrades gracefully when there is none.
+- *Clipping the spectral weights at zero* to force positive
+  semi-definiteness: it changes the estimator away from the lag-window form
+  that `long_run_variance` uses, for a problem that did not occur.
+
+Limitations: one bandwidth for all pairs, so a single lagged pair among many
+independent columns barely moves it; lags beyond about the bandwidth are
+down-weighted (lead-lag row); noisier than the per-bar correlation on short
+series; the null influence `(r - mu) / sigma` ignores the `x^2` term of the
+full Sharpe-ratio influence, which matters only for configurations with large
+per-period Sharpe ratios.
 
 ### Serial dependence: stationary bootstrap (`bootstrap.py`)
 
@@ -1190,10 +1323,11 @@ Alternatives considered:
   separate method rather than a replacement; see "Bootstrap max-T" below.
 
 Limitations: the normal approximation of the null statistics (section 2). `C`
-is the correlation of per-bar returns; under serial dependence the Sharpe
-ratios' correlation is that of the long-run covariance, which is not
-estimated (with `standard_error="hac"` the statistics use HAC errors but `C`
-does not change). The bootstrap max-T below resamples the returns instead. Every configuration's returns are needed, so `n_tests`
+is the correlation of per-bar returns by default; under serial dependence or
+lead-lag the Sharpe ratios' correlation is that of the long-run covariance,
+which `trial_correlation="long_run"` uses (section 2, "Long-run correlation";
+`standard_error="hac"` changes the statistics, not `C`). The bootstrap max-T
+below resamples the returns instead. Every configuration's returns are needed, so `n_tests`
 larger than `N` is rejected. The single-step adjustment is less powerful than
 the step-down version below for the second-best and later configurations.
 
@@ -1434,8 +1568,9 @@ the table.
   `b = 10`, 0.91 at `b = 50`, for `l = 4`), and they leave few blocks for the
   block-sum error, whose noise thickens the tails of `t*`: 1.4% at `b = 10`,
   0.3% at `b = 25` and 0.0% at `b = 50` (300 paths for the last two). The test
-  stays valid, only conservative. Estimating the long-run correlation for the
-  Gaussian max-T (Ideas in ROADMAP.md) is the better fix for this case.
+  stays valid, only conservative. The Gaussian max-T with the long-run
+  correlation does better on this family (2.5% against 1.1% on its own
+  benchmark, section 2, "Long-run correlation"), though still not 5%.
 
 **When to use which.** The Gaussian max-T for returns close to i.i.d.: it is
 cheaper for long series, resolves small tails, and its HAC variant already
@@ -2125,6 +2260,8 @@ inventing delisting returns.
   *Biometrika* 63(3).
 - Mertens, E. (2002). Comments on Variance of the IID Estimator in Lo (2002).
   Working paper, University of Basel.
+- Newey, W. K. and West, K. D. (1994). Automatic Lag Selection in Covariance
+  Matrix Estimation. *Review of Economic Studies* 61(4).
 - Nyholt, D. R. (2004). A Simple Correction for Multiple Testing for
   Single-Nucleotide Polymorphisms in Linkage Disequilibrium with Each Other.
   *American Journal of Human Genetics* 74(4).
