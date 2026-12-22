@@ -33,11 +33,15 @@ import math
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import breadth_first_order, connected_components, minimum_spanning_tree
+from scipy.special import ndtri
 
 from backtest_audit.stats import as_returns
 
 __all__ = [
     "andrews_bandwidth",
+    "lead_lag_offsets",
     "long_run_correlation",
     "long_run_variance",
     "multivariate_bandwidth",
@@ -54,6 +58,9 @@ _MAX_AR1 = 0.97
 # Pilot truncation for the multivariate bandwidth: n = 4 (T / 100)^(2/25), the
 # growth rate Newey & West (1994) derive for the QS kernel; 4 lags at T = 1,000.
 _PILOT_CONSTANT = 4.0
+# Two-sided level at which the largest cross-correlation of a pair over lags
+# -L..L counts as a relation, Bonferroni-corrected for the 2L + 1 lags searched.
+_LAG_ALPHA = 0.01
 
 
 def quadratic_spectral_kernel(x: ArrayLike) -> NDArray[np.float64]:
@@ -241,6 +248,94 @@ def multivariate_bandwidth(trial_returns: ArrayLike) -> float:
         return 0.0
     alpha = 2.0 * float(np.sum(s2 * s2)) / denominator
     return float(_QS_CONSTANT * (alpha * t) ** 0.2)
+
+
+def _validated_max_lag(max_lag: int, n_obs: int) -> int:
+    if isinstance(max_lag, bool) or not isinstance(max_lag, (int, np.integer)):
+        raise TypeError(f"max_lag must be an integer, got {max_lag!r}")
+    if not 0 <= max_lag < n_obs / 2:
+        raise ValueError(f"max_lag must be in [0, T / 2) = [0, {n_obs / 2:g}), got {max_lag}")
+    return int(max_lag)
+
+
+def _lag_scan(
+    z: NDArray[np.float64], max_lag: int
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """Largest absolute cross-correlation of each pair over lags ``-L..L``, and its lag.
+
+    ``lag[a, b] = l`` maximises ``|Cov(z_a,t+l, z_b,t)|`` (divisor ``T``) for
+    standardised columns; ties go to the smaller ``|l|``, so lag 0 wins them.
+    """
+    t, n = z.shape
+    best = np.abs(z.T @ z) / t
+    lag = np.zeros((n, n), dtype=np.int64)
+    for j in range(1, max_lag + 1):
+        g = z[j:].T @ z[:-j] / t
+        # g[a, b] is the cross-covariance at lag +j and g.T[a, b] the one at -j.
+        for signed, gamma in ((j, np.abs(g)), (-j, np.abs(g.T))):
+            better = gamma > best
+            best[better] = gamma[better]
+            lag[better] = signed
+    return best, lag
+
+
+def lead_lag_offsets(trial_returns: ArrayLike, max_lag: int) -> NDArray[np.int64]:
+    """Per-column delays that line up configurations which are lagged copies.
+
+    For every pair of columns the lag ``l`` in ``-max_lag..max_lag`` with the
+    largest absolute cross-correlation is found; pairs whose largest value is
+    significant at 1% (normal approximation, Bonferroni over the ``2 max_lag + 1``
+    lags searched) are related. The related pairs form a graph, and in each of
+    its connected components offsets are propagated along a maximum spanning
+    tree on the absolute cross-correlations, so that the strongest relations
+    are matched exactly when several pairs disagree.
+
+    The offsets are relative delays: if column ``b`` is column ``a`` traded
+    ``k`` bars later (``r_b,t = r_a,t-k``), ``offsets[b] - offsets[a] = k``. The
+    earliest column of each component has offset 0, and columns related to no
+    other have offset 0 (docs/design.md, section 2, "Lagged configurations").
+
+    Parameters
+    ----------
+    trial_returns:
+        ``(T, N)`` periodic returns, one column per configuration (a pandas
+        DataFrame works), at least 3 rows and 2 columns, without NaN.
+    max_lag:
+        Longest delay between two configurations to look for, in bars; less than
+        ``T / 2``. 0 returns all zeros.
+    """
+    m = _validated_matrix(trial_returns)
+    t, n = m.shape
+    max_lag = _validated_max_lag(max_lag, t)
+    offsets = np.zeros(n, dtype=np.int64)
+    if max_lag == 0:
+        return offsets
+    z = (m - m.mean(axis=0)) / m.std(axis=0)
+    best, lag = _lag_scan(z, max_lag)
+    threshold = float(ndtri(1.0 - _LAG_ALPHA / (2.0 * (2 * max_lag + 1)))) / math.sqrt(t)
+    a, b = np.nonzero(np.triu(best > threshold, 1))
+    if a.size == 0:
+        return offsets
+    # |correlations| are at most 1, so 2 - |r| is a positive edge weight (zeros
+    # would read as missing edges) and its minimum spanning tree is the maximum
+    # spanning tree on |r|.
+    graph = coo_matrix((2.0 - best[a, b], (a, b)), shape=(n, n)).tocsr()
+    tree = minimum_spanning_tree(graph)
+    tree = (tree + tree.T).tocsr()
+    n_components, labels = connected_components(tree, directed=False)
+    for component in range(n_components):
+        members = np.flatnonzero(labels == component)
+        if members.size == 1:
+            continue
+        order, parent = breadth_first_order(
+            tree, int(members[0]), directed=False, return_predecessors=True
+        )
+        for v in order[1:]:
+            p = parent[v]
+            # lag[p, v] = l means r_p,t+l moves with r_v,t: v is p delayed by -l.
+            offsets[v] = offsets[p] - lag[p, v]
+        offsets[members] -= offsets[members].min()
+    return offsets
 
 
 def long_run_correlation(

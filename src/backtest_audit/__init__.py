@@ -39,6 +39,7 @@ from backtest_audit.bootstrap import (
 )
 from backtest_audit.costs import CostSensitivity, cost_sensitivity, turnover
 from backtest_audit.hac import (
+    lead_lag_offsets,
     long_run_correlation,
     long_run_variance,
     multivariate_bandwidth,
@@ -141,6 +142,7 @@ __all__ = [
     "expected_max_sharpe",
     "future_perturbation_test",
     "haircut_sharpe_ratios",
+    "lead_lag_offsets",
     "long_run_correlation",
     "long_run_variance",
     "maxt_adjusted_pvalues",
