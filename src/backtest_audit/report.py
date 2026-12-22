@@ -45,7 +45,7 @@ from backtest_audit.render import to_html, to_markdown
 from backtest_audit.slippage import CapacityCurve, SlippageModel, capacity_curve
 from backtest_audit.stats import annualize_sharpe
 from backtest_audit.survivorship import SurvivorshipReport, survivorship_hints
-from backtest_audit.trials import EffectiveTrials
+from backtest_audit.trials import EffectiveTrials, TrialCorrelation
 
 __all__ = ["AuditReport", "ReportThresholds", "Section", "audit_backtest"]
 
@@ -305,6 +305,7 @@ def audit_backtest(
     standard_error: StandardError = "iid",
     interval: IntervalMethod | None = None,
     seed: int | None = 0,
+    trial_correlation: TrialCorrelation = "returns",
 ) -> AuditReport:
     """Run every applicable check on a backtest and grade the result.
 
@@ -348,6 +349,9 @@ def audit_backtest(
         Bootstrap confidence interval of the selected Sharpe ratio for the
         overfitting section, ``"percentile"`` or ``"studentized"``, and the seed
         of its resamples (see :func:`audit_overfitting`). Not graded.
+    trial_correlation:
+        Correlation of the configurations for the Gaussian max-T haircuts,
+        ``"returns"`` or ``"long_run"`` (see :func:`audit_overfitting`).
     """
     th = thresholds or ReportThresholds()
     if (positions is None) != (returns is None):
@@ -377,6 +381,7 @@ def audit_backtest(
             standard_error=standard_error,
             interval=interval,
             seed=seed,
+            trial_correlation=trial_correlation,
         )
         sections.append(Section("overfitting", "Overfitting", tuple(overfit.checks())))
     if positions is not None:

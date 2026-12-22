@@ -275,9 +275,10 @@ class OverfittingAudit:
         ]
         eff = self.effective_trials
         if eff is not None:
+            kind = "long-run correlation" if eff.correlation == "long_run" else "correlation"
             lines.append(
                 f"  effective trials       : {eff.n_effective:.1f} "
-                f"(mean correlation {eff.mean_correlation:.2f})"
+                f"(mean {kind} {eff.mean_correlation:.2f})"
             )
         ci = self.sharpe_interval
         if ci is not None:

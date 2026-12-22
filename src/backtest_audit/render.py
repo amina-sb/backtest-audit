@@ -73,7 +73,8 @@ def _detail_table(report: AuditReport, key: str) -> Table | None:
         ]
         eff = a.effective_trials
         if eff is not None:
-            label = f"Effective number of trials (mean correlation {eff.mean_correlation:.2f})"
+            kind = "long-run correlation" if eff.correlation == "long_run" else "correlation"
+            label = f"Effective number of trials (mean {kind} {eff.mean_correlation:.2f})"
             rows.insert(5, (label, f"{eff.n_effective:.1f} of {eff.n_trials}"))
         ci = a.sharpe_interval
         if ci is not None:
@@ -176,7 +177,10 @@ def _assumptions(report: AuditReport) -> list[str]:
     if report.overfitting is not None and report.overfitting.standard_error == "hac":
         out.append("HAC Sharpe-ratio standard errors")
     if report.overfitting is not None and report.overfitting.effective_trials is not None:
-        out.append("DSR benchmark from the correlation of the trials")
+        if report.overfitting.effective_trials.correlation == "long_run":
+            out.append("DSR benchmark from the long-run correlation of the trials")
+        else:
+            out.append("DSR benchmark from the correlation of the trials")
     if report.cost_bps is not None:
         out.append(f"assumed one-way cost {report.cost_bps:g} bps")
     if report.capital is not None:

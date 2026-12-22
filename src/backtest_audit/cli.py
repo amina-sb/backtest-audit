@@ -100,6 +100,14 @@ def _parser() -> argparse.ArgumentParser:
         "serial dependence (default: %(default)s)",
     )
     g.add_argument(
+        "--trial-correlation",
+        choices=("returns", "long_run"),
+        default="returns",
+        help="correlation of the configurations for --effective-trials and the maxt "
+        "haircuts; long_run also sees autocorrelated and lagged configurations, such as "
+        "one signal traded at several delays (default: %(default)s)",
+    )
+    g.add_argument(
         "--standard-error",
         choices=("iid", "hac"),
         default="iid",
@@ -227,6 +235,12 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
     trial_options = (args.selected, args.n_trials, args.effective_trials or None)
     if args.trials is None and any(o is not None for o in trial_options):
         parser.error("--selected, --n-trials and --effective-trials need --trials")
+    uses_correlation = args.effective_trials or args.haircut_method in ("maxt", "maxt_stepdown")
+    if args.trial_correlation != "returns" and not uses_correlation:
+        parser.error(
+            "--trial-correlation is used by --effective-trials and the maxt and "
+            "maxt_stepdown haircuts only"
+        )
     market = (args.volatility, args.dollar_volume)
     if args.capital is not None:
         if args.positions is None:
@@ -242,7 +256,9 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
         n: int | EffectiveTrials | None = args.n_trials
         if args.effective_trials:
             try:
-                n = effective_number_of_trials(trials.values, seed=args.seed)
+                n = effective_number_of_trials(
+                    trials.values, seed=args.seed, correlation=args.trial_correlation
+                )
             except ValueError as e:
                 raise InputError(f"{args.trials}: {e}") from None
         kw.update(trials=trials.values, selected=_selected(trials, args.selected), n_trials=n)
@@ -290,6 +306,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             standard_error=args.standard_error,
             interval=args.interval,
             seed=args.seed,
+            trial_correlation=args.trial_correlation,
         )
     except (InputError, ValueError) as e:
         print(f"backtest-audit: error: {e}", file=sys.stderr)
