@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -25,7 +25,10 @@ from scipy.integrate import quad
 from scipy.optimize import brentq
 from scipy.special import log_ndtr
 
+from backtest_audit.hac import long_run_correlation
+
 __all__ = [
+    "TrialCorrelation",
     "EffectiveTrials",
     "effective_number_of_trials",
     "expected_max_normal",
@@ -41,6 +44,17 @@ _MAX_N = 1e15
 _MAX_EXPECTED = 8.0
 # Simulated maxima are produced in chunks of about this many matrix entries.
 _CHUNK_ENTRIES = 4_000_000
+
+TrialCorrelation = Literal["returns", "long_run"]
+
+
+def trial_correlation(m: NDArray[np.float64], kind: str) -> NDArray[np.float64]:
+    """Null correlation of the trials' Sharpe ratios: per-bar or long-run."""
+    if kind == "returns":
+        return np.atleast_2d(np.corrcoef(m, rowvar=False))
+    if kind == "long_run":
+        return long_run_correlation(m)
+    raise ValueError(f"correlation must be 'returns' or 'long_run', got {kind!r}")
 
 
 def correlation_factor(corr: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -115,9 +129,11 @@ class EffectiveTrials:
     expected_max_se:
         Monte Carlo standard error of ``expected_max``.
     mean_correlation:
-        Average off-diagonal correlation between the trials' returns.
+        Average off-diagonal entry of the correlation matrix that was used.
     n_draws:
         Number of simulated maxima (antithetic pairs, so always even).
+    correlation:
+        ``"returns"`` (per-bar correlation) or ``"long_run"``.
     """
 
     n_trials: int
@@ -126,10 +142,12 @@ class EffectiveTrials:
     expected_max_se: float
     mean_correlation: float
     n_draws: int
+    correlation: str = "returns"
 
     def summary(self) -> str:
+        kind = "long-run correlation" if self.correlation == "long_run" else "correlation"
         return (
-            f"{self.n_trials} trials (mean correlation {self.mean_correlation:.2f}) "
+            f"{self.n_trials} trials (mean {kind} {self.mean_correlation:.2f}) "
             f"behave like {self.n_effective:.1f} independent trials: "
             f"E[max] = {self.expected_max:.3f} +/- {self.expected_max_se:.3f} standard errors"
         )
@@ -139,7 +157,11 @@ class EffectiveTrials:
 
 
 def effective_number_of_trials(
-    trial_returns: ArrayLike, *, n_draws: int = 10_000, seed: int | None = 0
+    trial_returns: ArrayLike,
+    *,
+    n_draws: int = 10_000,
+    seed: int | None = 0,
+    correlation: TrialCorrelation = "returns",
 ) -> EffectiveTrials:
     """Effective number of independent trials in a matrix of trial returns.
 
@@ -162,6 +184,12 @@ def effective_number_of_trials(
     seed:
         Seed for the simulation, so that the same inputs give the same result.
         ``None`` draws fresh entropy.
+    correlation:
+        ``"returns"`` uses the correlation of the per-bar returns. ``"long_run"``
+        uses :func:`~backtest_audit.hac.long_run_correlation`, the correlation of
+        the Sharpe ratios when returns are autocorrelated or related at a lag
+        (overlapping holding periods, lagged copies of a signal). It costs
+        sampling noise on short series; see docs/design.md, section 2.
     """
     m = np.asarray(trial_returns, dtype=np.float64)
     if m.ndim != 2 or m.shape[1] < 2:
@@ -176,7 +204,7 @@ def effective_number_of_trials(
         raise ValueError(f"n_draws must be at least 2, got {n_draws}")
 
     n = m.shape[1]
-    corr = np.atleast_2d(np.corrcoef(m, rowvar=False))
+    corr = trial_correlation(m, correlation)
     factor = correlation_factor(corr)
 
     # Antithetic pairs: z and -z are equally likely, and max(z) + max(-z) is the
@@ -200,4 +228,5 @@ def effective_number_of_trials(
         expected_max_se=float(pair_means.std(ddof=1) / math.sqrt(n_pairs)),
         mean_correlation=float(off_diagonal),
         n_draws=2 * n_pairs,
+        correlation=correlation,
     )

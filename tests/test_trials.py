@@ -140,3 +140,28 @@ def test_dataframe_input_and_dict():
 def test_validation(bad, kwargs):
     with pytest.raises(ValueError):
         effective_number_of_trials(bad, **kwargs)
+
+
+def test_long_run_correlation_sees_lagged_copies_as_one_trial():
+    rng = np.random.default_rng(21)
+    e = rng.standard_normal((1_003, 10))
+    lagged = np.hstack([e[3 - lag : e.shape[0] - lag] for lag in range(4)])
+    per_bar = effective_number_of_trials(lagged)
+    long_run = effective_number_of_trials(lagged, correlation="long_run")
+    assert per_bar.n_effective > 35
+    assert long_run.n_effective < 20
+    assert long_run.correlation == "long_run"
+    assert long_run.mean_correlation > per_bar.mean_correlation
+    assert "long-run correlation" in long_run.summary()
+    assert long_run.to_dict()["correlation"] == "long_run"
+
+
+def test_long_run_correlation_keeps_independent_trials_nearly_independent():
+    m = np.random.default_rng(22).standard_normal((2_500, 50))
+    assert effective_number_of_trials(m, correlation="long_run").n_effective > 45
+
+
+def test_unknown_correlation_is_an_error():
+    m = np.random.default_rng(23).standard_normal((100, 3))
+    with pytest.raises(ValueError, match="long_run"):
+        effective_number_of_trials(m, correlation="spearman")  # type: ignore[arg-type]
