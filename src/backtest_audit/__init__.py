@@ -99,7 +99,7 @@ from backtest_audit.trials import (
     expected_max_normal,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "AuditReport",

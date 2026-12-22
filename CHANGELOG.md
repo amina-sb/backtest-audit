@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+Runner-up configurations and dependent returns in the family-wise haircut, the
+long-run correlation of the trials, and charts in the HTML report.
+
 ### Added
 
 - Step-down max-T (Westfall & Young 1993, algorithm 2.8):
@@ -258,7 +263,8 @@ First release: the MVP (stages A-D of the roadmap).
 - The PBO check and the report's overfitting table show how often the in-sample winner
   loses money out of sample, next to PBO.
 
-[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/amina-sb/backtest-audit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/amina-sb/backtest-audit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/amina-sb/backtest-audit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/amina-sb/backtest-audit/releases/tag/v0.1.0

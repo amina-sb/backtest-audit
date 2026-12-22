@@ -8,11 +8,11 @@ Status legend: `[x]` done, `[ ]` planned.
 **Released:** 0.1.0 completes the MVP (stages A-D); 0.2.0 adds the compiled
 CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence; 0.3.0
 handles correlated configurations (effective number of trials, max-T haircut,
-shared-edge PBO grade).
+shared-edge PBO grade); 0.4.0 adds the step-down and bootstrap max-T, the
+long-run correlation of the trials and charts in the HTML report.
 
-**Next up:** release 0.4.0 (max-T variants, report charts, bootstrap max-T,
-long-run correlation); then a lead-lag-aware bandwidth or lag search, since the
-long-run correlation still down-weights copies more than a few bars apart.
+**Next up:** a per-pair lag search for the long-run correlation, since it still
+down-weights copies more than a few bars apart (see Ideas).
 
 ## Stage A - Overfitting auditor (done)
 
@@ -122,7 +122,7 @@ Given the returns of every strategy variant that was tried:
       families (docs/design.md, section 4)
 - [x] Release 0.3.0 (correlated configurations)
 
-## After 0.3.0
+## 0.4.0 (done)
 
 - [x] Step-down max-T (Westfall & Young 1993) for more power on the second-best and
       later configurations (`haircut_method="maxt_stepdown"`); measured gain on the
@@ -143,6 +143,7 @@ Given the returns of every strategy variant that was tried:
       trials and the Gaussian max-T (`correlation="long_run"`,
       `--trial-correlation long_run`); a signal held for 1-5 bars counts as one test
       (FWER 2.8% -> 4.9%), lagged copies partly (1.1% -> 2.5%); docs/design.md, section 2
+- [x] Release 0.4.0 (runner-up and bootstrap max-T, long-run correlation, charts)
 
 ## Ideas (post-MVP)
 
