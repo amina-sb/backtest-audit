@@ -155,10 +155,9 @@ class EffectiveTrials:
 
     def summary(self) -> str:
         kind = "long-run correlation" if self.correlation == "long_run" else "correlation"
-        if self.max_lag > 0:
-            kind += f" aligned up to {self.max_lag} bars"
+        aligned = f", aligned up to {self.max_lag} bars" if self.max_lag > 0 else ""
         return (
-            f"{self.n_trials} trials (mean {kind} {self.mean_correlation:.2f}) "
+            f"{self.n_trials} trials (mean {kind} {self.mean_correlation:.2f}{aligned}) "
             f"behave like {self.n_effective:.1f} independent trials: "
             f"E[max] = {self.expected_max:.3f} +/- {self.expected_max_se:.3f} standard errors"
         )
