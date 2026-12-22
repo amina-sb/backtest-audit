@@ -419,6 +419,34 @@ for kind in ("returns", "long_run"):
 per-bar correlation on short series, so it is not the default; see
 [docs/design.md](docs/design.md), section 2, "Long-run correlation".
 
+The kernel still down-weights copies that are more than a few bars apart.
+`max_lag` lines such configurations up first: `lead_lag_offsets` finds each
+column's delay from the largest cross-correlations, and the kernel of every
+pair is then centred on the lag between them.
+
+```python
+import numpy as np
+from backtest_audit import effective_number_of_trials, lead_lag_offsets
+
+# 10 signals, each traded 0, 5, 10 and 15 days late: 40 columns, 10 ideas
+rng = np.random.default_rng(6)
+signal_pnl = 0.01 * rng.standard_normal((1_015, 10))
+trials = np.hstack([signal_pnl[15 - d : 1_015 - d] for d in (0, 5, 10, 15)])
+
+print(effective_number_of_trials(trials, correlation="long_run").summary())
+print(effective_number_of_trials(trials, correlation="long_run", max_lag=15).summary())
+print(lead_lag_offsets(trials, max_lag=15)[::10])  # the four copies of signal 0
+```
+
+```text
+40 trials (mean long-run correlation 0.01) behave like 38.7 independent trials: E[max] = 2.148 +/- 0.005 standard errors
+40 trials (mean long-run correlation 0.09, aligned up to 15 bars) behave like 11.7 independent trials: E[max] = 1.615 +/- 0.006 standard errors
+[ 0  5 10 15]
+```
+
+Measured family-wise error and the cost of the lag search are in
+[docs/design.md](docs/design.md), section 2, "Lagged configurations".
+
 ### Look-ahead detection
 
 `future_perturbation_test` treats your signal pipeline as a black box. It
@@ -798,7 +826,7 @@ this exact command and checks that the output above is current.
 | `expected_max_sharpe(N, var)` | Expected best Sharpe ratio of N unskilled trials |
 | `deflated_sharpe_ratio(sr, T, n_trials=N, sharpe_variance=var)` | PSR against the expected maximum - DSR |
 | `deflated_sharpe_ratio_from_trials(returns_matrix, n_trials=None)` | DSR straight from a `(T, N)` matrix of trial returns; `n_trials` may be an `EffectiveTrials` result |
-| `effective_number_of_trials(returns_matrix, n_draws=10_000, seed=0, correlation="returns")` | Expected best Sharpe ratio of correlated unskilled trials and the equivalent number of independent ones; `correlation="long_run"` for lagged or autocorrelated configurations |
+| `effective_number_of_trials(returns_matrix, n_draws=10_000, seed=0, correlation="returns", max_lag=0)` | Expected best Sharpe ratio of correlated unskilled trials and the equivalent number of independent ones; `correlation="long_run"` for lagged or autocorrelated configurations, `max_lag` to align copies several bars apart |
 | `deflated_sharpe_ratio_effective(sr, T, trials)` / `expected_max_normal(n)` | Building blocks: DSR against that benchmark; expected maximum of `n` independent normals |
 | `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None, backend="auto", tie_tolerance=1e-9, n_jobs=1)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
 | `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL, with a serial-dependence check; `standard_error="hac"` grades with HAC errors, `n_trials=effective_number_of_trials(...)` deflates against correlated trials |
@@ -814,7 +842,8 @@ this exact command and checks that the output above is current.
 | `sharpe_hac_standard_error(returns, prewhiten=False)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio |
 | `optimal_block_length(returns, kind="stationary")` / `stationary_bootstrap_indices(T, b, n_boot)` / `circular_block_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |
 | `long_run_variance(series, prewhiten=False, bandwidth=None)` | Building block: kernel long-run variance with Andrews' bandwidth |
-| `long_run_correlation(returns_matrix, bandwidth=None)` / `multivariate_bandwidth(returns_matrix)` | Long-run (HAC) correlation of several return series, the null correlation of their Sharpe ratios, and its data-driven bandwidth |
+| `long_run_correlation(returns_matrix, bandwidth=None, max_lag=0)` / `multivariate_bandwidth(returns_matrix)` | Long-run (HAC) correlation of several return series, the null correlation of their Sharpe ratios, and its data-driven bandwidth |
+| `lead_lag_offsets(returns_matrix, max_lag)` | Delay of each configuration relative to the others it copies, from the largest cross-correlations |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None, standard_errors=None, correlation=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY, single-step and step-down max-T), optionally with HAC errors |
 | `adjust_pvalues(p, method, n_tests=None)` / `sharpe_pvalues(sharpes, T)` | Building blocks for the haircut |
 | `maxt_adjusted_pvalues(t, correlation, two_sided=True, step_down=False, n_draws=10_000, seed=0)` | Family-wise max-T adjustment (single-step or step-down) for correlated, jointly normal statistics |
