@@ -11,8 +11,9 @@ handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade); 0.4.0 adds the step-down and bootstrap max-T, the
 long-run correlation of the trials and charts in the HTML report.
 
-**Next up:** a per-pair lag search for the long-run correlation, since it still
-down-weights copies more than a few bars apart (see Ideas).
+**Next up:** `max_lag` in `audit_overfitting`, `audit_backtest`, the report and
+the command line (`--trial-max-lag`), so the audit can use the aligned long-run
+correlation.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -145,14 +146,22 @@ Given the returns of every strategy variant that was tried:
       (FWER 2.8% -> 4.9%), lagged copies partly (1.1% -> 2.5%); docs/design.md, section 2
 - [x] Release 0.4.0 (runner-up and bootstrap max-T, long-run correlation, charts)
 
+## After 0.4.0
+
+- [x] Align lagged configurations before the long-run correlation
+      (`lead_lag_offsets`, `max_lag=`): one offset per column from the largest
+      cross-correlations, applied as a phase shift so the matrix stays a kernel
+      estimate; copies 0-20 bars apart count as 12.2 trials instead of 47.1 (10
+      exact), max-T FWER 1.4% -> 4.1% (docs/design.md, section 2)
+- [ ] `max_lag` in the audit, report and CLI (`--trial-max-lag`)
+
 ## Ideas (post-MVP)
+
+- Configurations related at several lags at once (holding periods): one offset
+  per column cannot line them up; measure whether a per-component bandwidth helps
 
 - Combinatorial purged cross-validation (CPCV) helper
 - pandas accessor (`df.audit.pbo()`)
-- Lagged copies more than a few bars apart: a per-pair lag search (largest
-  cross-correlation over lags 0..L) or a longer bandwidth when the pilot sees
-  lead-lag, measured against the lead-lag family (docs/design.md, section 2,
-  "Long-run correlation")
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars
 - Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])
