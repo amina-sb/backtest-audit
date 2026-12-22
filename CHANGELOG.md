@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `lead_lag_offsets`: the delay of each configuration relative to the others it
+  copies, from each pair's largest cross-correlation over lags `-L..L` (tested at 1%,
+  Bonferroni over the lags) and a maximum spanning tree over the related pairs.
+- `long_run_correlation(..., max_lag=L)` and
+  `effective_number_of_trials(..., correlation="long_run", max_lag=L)`: shift the
+  columns by those offsets before the kernel estimate, so copies up to `L` bars apart
+  have a long-run correlation near 1. Ten signals traded at delays 0, 5, ..., 20 count
+  as 12.2 trials instead of 47.1 and the max-T family-wise error rises from 1.4% to
+  4.1% at a 5% target; independent and overlapping families are unchanged
+  (docs/design.md, section 2, "Lagged configurations").
+- `EffectiveTrials.max_lag`, also in `to_dict()` and the summary.
+
 ## [0.4.0] - 2026-12-22
 
 Runner-up configurations and dependent returns in the family-wise haircut, the

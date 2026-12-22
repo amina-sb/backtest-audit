@@ -48,12 +48,17 @@ _CHUNK_ENTRIES = 4_000_000
 TrialCorrelation = Literal["returns", "long_run"]
 
 
-def null_correlation(m: NDArray[np.float64], kind: str) -> NDArray[np.float64]:
-    """Null correlation of the trials' Sharpe ratios: per-bar or long-run."""
+def null_correlation(m: NDArray[np.float64], kind: str, max_lag: int = 0) -> NDArray[np.float64]:
+    """Null correlation of the trials' Sharpe ratios: per-bar or long-run.
+
+    ``max_lag`` aligns lagged configurations first and needs ``kind="long_run"``.
+    """
     if kind == "returns":
+        if max_lag != 0:
+            raise ValueError("max_lag needs the long-run correlation (correlation='long_run')")
         return np.atleast_2d(np.corrcoef(m, rowvar=False))
     if kind == "long_run":
-        return long_run_correlation(m)
+        return long_run_correlation(m, max_lag=max_lag)
     raise ValueError(f"correlation must be 'returns' or 'long_run', got {kind!r}")
 
 
@@ -134,6 +139,9 @@ class EffectiveTrials:
         Number of simulated maxima (antithetic pairs, so always even).
     correlation:
         ``"returns"`` (per-bar correlation) or ``"long_run"``.
+    max_lag:
+        Longest delay between configurations that was aligned before the
+        long-run correlation; 0 when none was.
     """
 
     n_trials: int
@@ -143,11 +151,13 @@ class EffectiveTrials:
     mean_correlation: float
     n_draws: int
     correlation: str = "returns"
+    max_lag: int = 0
 
     def summary(self) -> str:
         kind = "long-run correlation" if self.correlation == "long_run" else "correlation"
+        aligned = f", aligned up to {self.max_lag} bars" if self.max_lag > 0 else ""
         return (
-            f"{self.n_trials} trials (mean {kind} {self.mean_correlation:.2f}) "
+            f"{self.n_trials} trials (mean {kind} {self.mean_correlation:.2f}{aligned}) "
             f"behave like {self.n_effective:.1f} independent trials: "
             f"E[max] = {self.expected_max:.3f} +/- {self.expected_max_se:.3f} standard errors"
         )
@@ -162,6 +172,7 @@ def effective_number_of_trials(
     n_draws: int = 10_000,
     seed: int | None = 0,
     correlation: TrialCorrelation = "returns",
+    max_lag: int = 0,
 ) -> EffectiveTrials:
     """Effective number of independent trials in a matrix of trial returns.
 
@@ -190,6 +201,11 @@ def effective_number_of_trials(
         the Sharpe ratios when returns are autocorrelated or related at a lag
         (overlapping holding periods, lagged copies of a signal). It costs
         sampling noise on short series; see docs/design.md, section 2.
+    max_lag:
+        With ``correlation="long_run"``, align configurations that are copies of
+        each other up to this many bars apart before estimating the correlation
+        (:func:`~backtest_audit.hac.lead_lag_offsets`), so that one signal traded
+        at several delays counts as about one trial. 0 (default) aligns nothing.
     """
     m = np.asarray(trial_returns, dtype=np.float64)
     if m.ndim != 2 or m.shape[1] < 2:
@@ -204,7 +220,7 @@ def effective_number_of_trials(
         raise ValueError(f"n_draws must be at least 2, got {n_draws}")
 
     n = m.shape[1]
-    corr = null_correlation(m, correlation)
+    corr = null_correlation(m, correlation, max_lag)
     factor = correlation_factor(corr)
 
     # Antithetic pairs: z and -z are equally likely, and max(z) + max(-z) is the
@@ -229,4 +245,5 @@ def effective_number_of_trials(
         mean_correlation=float(off_diagonal),
         n_draws=2 * n_pairs,
         correlation=correlation,
+        max_lag=int(max_lag),
     )

@@ -347,10 +347,131 @@ Alternatives considered:
 
 Limitations: one bandwidth for all pairs, so a single lagged pair among many
 independent columns barely moves it; lags beyond about the bandwidth are
-down-weighted (lead-lag row); noisier than the per-bar correlation on short
-series; the null influence `(r - mu) / sigma` ignores the `x^2` term of the
-full Sharpe-ratio influence, which matters only for configurations with large
-per-period Sharpe ratios.
+down-weighted (lead-lag row) unless the columns are aligned first (next
+subsection); noisier than the per-bar correlation on short series; the null
+influence `(r - mu) / sigma` ignores the `x^2` term of the full Sharpe-ratio
+influence, which matters only for configurations with large per-period Sharpe
+ratios.
+
+### Lagged configurations (`hac.py`)
+
+A kernel centred on lag 0 gives a copy `k` bars later the weight `k(k / b)`:
+0.69 at `k = 4`, `b = 8`, and between -0.09 and 0 for `k` of 10 or more at
+the bandwidths measured above. Copies 5-20 bars apart (a signal traded at several
+execution delays, a rebalancing day searched over a week) are then counted as
+separate tests almost in full: 47 effective trials for 10 signals at 5 delays
+(table below). A longer bandwidth would reach them, but adds noise to every
+pair.
+
+**Shifted kernel.** For a pair whose relation sits at lag `s`, the estimate
+`sum_i k((i - s) / b) Gamma(i)_ab` is consistent for the same `Omega_ab` (for
+any fixed `s` the weights still tend to 1 at every lag as `b` grows) and puts
+the full weight on the lag that carries the relation. Choosing `s` per pair and
+filling the matrix element by element was prototyped first and rejected: the
+result is not a kernel estimate of any one set of series, and it was indefinite
+on every lagged family (smallest eigenvalue -0.2 to -0.75 for 50 columns). If `a`
+and `b` are copies, their rows must be equal for the matrix to be positive
+semi-definite, but their entries with a third column `c` were estimated at
+different lags of `c` and differ by noise. Projecting onto the PSD cone then
+pulled the copies' correlation from 0.99 to about 0.85, and the effective
+number of trials for copies 0-20 bars apart was 22.6 instead of 10 (100 paths).
+
+**Column alignment.** Instead every column gets one offset `d_a`, and the
+kernel estimator is applied to the shifted series `y_a,t = x_a,t+d_a`. Since
+`Cov(y_a,t+j, y_b,t) = Gamma(j + d_a - d_b)_ab`,
+
+```
+Omega^y_ab = sum_j k(j / b) Gamma^y(j)_ab = sum_i k((i - (d_a - d_b)) / b) Gamma(i)_ab
+```
+
+which is the shifted kernel with `s = d_a - d_b` for every pair at once. In the
+frequency domain the shift is a phase factor, `F_a -> F_a exp(i omega d_a)`, so
+`Omega^y = Re(G^H diag(K) G)` with the same kernel weights `K` as before: the
+matrix has exactly the positive semi-definiteness of the unaligned estimator.
+The zero padding grows by the spread of the offsets, so no lag wraps around,
+and a test checks every element against the explicit shifted sum to `1e-12`.
+The diagonal is unchanged.
+
+**Offsets.** `lead_lag_offsets` scans the cross-correlations of the
+standardised columns at lags `-L..L` (`L` matrix products, `O(L N^2 T)`), and
+keeps for each pair the lag with the largest absolute value, as in the
+lead-lag estimator of Hoffmann, Rosenbaum & Yoshida (2013). A pair counts as
+related when that value exceeds
+
+```
+c = z_{1 - alpha / (2 (2L + 1))} / sqrt(T),   alpha = 1%
+```
+
+the two-sided normal threshold for white noise, Bonferroni-corrected for the
+`2L + 1` lags searched. Related pairs form a graph; within each connected
+component the offsets follow a maximum spanning tree on the absolute
+cross-correlations (Kruskal 1956), walked breadth-first from any member with
+`d_v = d_parent - lag(parent, v)`, then shifted so the earliest member has
+offset 0. When pairs disagree (`a` leads `b` by 4, `b` and `c` move together,
+`a` and `c` are weakly related at lag 1), the tree keeps the strongest
+relations. Lag 0 wins ties, so columns that move together bar by bar keep
+their relative offset 0. Columns related to nothing keep offset 0.
+
+About 1% of unrelated pairs are linked by chance, more when columns are
+autocorrelated, because the variance of a cross-correlation is then
+`(1 + 2 sum_k rho_a(k) rho_b(k)) / T` (Bartlett), not `1 / T`. A chance link
+moves one column by up to `L` bars relative to another unrelated one, which
+changes their (near-zero) entry by noise of the same size as before: the
+independent and independent-overlapping rows below are unchanged by the
+alignment.
+
+**Bandwidth.** Still `multivariate_bandwidth` of the unaligned columns. Choosing
+it on the aligned columns (trimmed to their common rows) was tried: it shortens
+the bandwidth on the delays-0-4 family from 8.0 to 5.6 bars, and gave the same
+effective number of trials and family-wise error on every family to the first
+decimal (200 paths), so the simpler choice stays.
+
+**Measured.** `benchmarks/long_run_correlation.py --paths 1000`, the families of
+the previous subsection plus copies 5-20 bars apart and independent overlapping
+returns; `L` is the `max_lag` of the aligned column.
+
+| family | T | L | eff. N, per-bar | long-run | aligned | FWER, per-bar | long-run | aligned |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 50 independent | 250 | 5 | 49.0 | 44.3 | 44.3 | 6.0% | 6.1% | 6.1% |
+| 50 independent | 1,000 | 5 | 49.7 | 48.4 | 48.5 | 5.1% | 5.2% | 5.2% |
+| 50 independent | 1,000 | 20 | 49.7 | 48.4 | 48.4 | 5.1% | 5.2% | 5.2% |
+| 50 independent | 2,500 | 5 | 49.9 | 49.3 | 49.3 | 4.5% | 4.5% | 4.5% |
+| lead-lag, 10 signals x delays 0-4 | 1,000 | 5 | 49.8 | 17.4 | 10.8 | 1.1% | 2.5% | 4.4% |
+| lead-lag, 10 signals x delays 0-20 by 5 | 1,000 | 20 | 49.7 | 47.1 | 12.2 | 1.4% | 1.4% | 4.1% |
+| holding periods 1-5, 10 signals | 1,000 | 5 | 28.7 | 14.3 | 13.7 | 2.8% | 4.9% | 5.4% |
+| overlapping 5-bar, 20 at rho = 0.5 | 1,000 | 5 | 6.6 | 6.5 | 6.5 | 8.8% | 8.8% | 8.8% |
+| overlapping 5-bar, 20 independent | 1,000 | 5 | 19.8 | 19.7 | 19.6 | 9.7% | 9.7% | 9.9% |
+
+- *Lead-lag.* Aligned, ten signals at five delays count as 10.8 and 12.2 trials
+  (10 is exact) and the max-T error is 4.4% and 4.1% instead of 2.5% and 1.4%.
+  The remaining excess over 10 is the noise of the kernel estimate: the
+  copies' correlations are 0.99, not 1.
+- *Holding periods.* The 1- to 5-bar sums of one signal are related at several
+  lags at once, so no single offset lines them up; the alignment barely changes
+  the count (14.3 to 13.7) and the error stays at the nominal level.
+- *Independent, overlapping.* Unchanged to the Monte Carlo error: chance links
+  cost nothing measurable, including on autocorrelated columns. The 9-10% error
+  of the overlapping rows is the HAC t-statistics' tails, as before.
+
+Cost: offsets plus estimate 0.02 s for `T = 1,000`, `N = 100`, `L = 10`; 1.3 s
+for `N = 1,000`, `L = 10` and 1.8 s for `L = 20` (0.5 s and 0.4 s without
+alignment); 1.1 s for `T = 2,520`, `N = 500`, `L = 20` (two 2.1 GHz cores).
+
+Alternatives considered:
+
+- *Per-pair shifted windows* with a PSD projection: indefinite, see above.
+- *Longer bandwidth when the pilot sees lead-lag*: reaches distant lags only by
+  widening every pair's window, which is the noise the plug-in balances away,
+  and still needs to know how far to look.
+- *Cross-correlation at the best lag as the correlation*: a per-bar quantity;
+  it misses the autocorrelation that the long-run estimate is for (holding
+  periods) and has the same PSD problem as per-pair windows.
+
+Limitations: one offset per column, so a configuration related to two others
+at inconsistent lags is aligned with the stronger relation only; the user
+chooses `max_lag` (opt-in, default 0), and lags beyond it are treated as
+before; the threshold assumes white-noise cross-correlations; `max_lag` must be
+below `T / 2`.
 
 ### Serial dependence: stationary bootstrap (`bootstrap.py`)
 
@@ -2235,12 +2356,17 @@ inventing delisting returns.
   Management* 42(1).
 - Higham, N. J. (2002). *Accuracy and Stability of Numerical Algorithms*,
   2nd ed. SIAM.
+- Hoffmann, M., Rosenbaum, M. and Yoshida, N. (2013). Estimation of the
+  Lead-Lag Parameter from Non-Synchronous Data. *Bernoulli* 19(2).
 - Hochberg, Y. (1988). A Sharper Bonferroni Procedure for Multiple Tests of
   Significance. *Biometrika* 75(4).
 - Holm, S. (1979). A Simple Sequentially Rejective Multiple Test Procedure.
   *Scandinavian Journal of Statistics* 6(2).
 - Knuth, D. E. (2011). *The Art of Computer Programming, Volume 4A:
   Combinatorial Algorithms, Part 1*. Addison-Wesley. Section 7.2.1.3.
+- Kruskal, J. B. (1956). On the Shortest Spanning Subtree of a Graph and the
+  Traveling Salesman Problem. *Proceedings of the American Mathematical
+  Society* 7(1).
 - Kyle, A. S. (1985). Continuous Auctions and Insider Trading.
   *Econometrica* 53(6).
 - Lahiri, S. N. (1999). Theoretical Comparisons of Block Bootstrap Methods.

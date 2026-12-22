@@ -6,6 +6,7 @@ import pytest
 from backtest_audit.hac import (
     _sharpe_influence,
     andrews_bandwidth,
+    lead_lag_offsets,
     long_run_correlation,
     long_run_variance,
     multivariate_bandwidth,
@@ -322,3 +323,110 @@ def test_default_correlation_uses_the_multivariate_bandwidth():
     np.testing.assert_array_equal(
         long_run_correlation(x), long_run_correlation(x, bandwidth=multivariate_bandwidth(x))
     )
+
+
+# ---------------------------------------------------------------- lead-lag offsets
+
+
+def _delayed(e: np.ndarray, delays: list[int]) -> np.ndarray:
+    """Columns ``r_t = e_t-d`` for each delay ``d``, all of length ``len(e) - max(delays)``."""
+    top = max(delays)
+    return np.column_stack([e[top - d : e.size - d] for d in delays])
+
+
+def test_offsets_recover_the_delays_of_lagged_copies():
+    rng = np.random.default_rng(20)
+    a, b = rng.standard_normal(1_010), rng.standard_normal(1_010)
+    noise = rng.standard_normal((1_000, 1))
+    x = np.hstack([_delayed(a, [0, 3, 7])[:1_000], _delayed(b, [2, 0])[:1_000], noise])
+    np.testing.assert_array_equal(lead_lag_offsets(x, 8), [0, 3, 7, 2, 0, 0])
+
+
+def test_offsets_see_a_copy_with_the_opposite_sign():
+    e = np.random.default_rng(21).standard_normal(805)
+    x = _delayed(e, [0, 5]) * [1.0, -2.0] + [0.0, 3.0]
+    np.testing.assert_array_equal(lead_lag_offsets(x, 5), [0, 5])
+
+
+def test_unrelated_and_contemporaneous_columns_keep_offset_zero():
+    rng = np.random.default_rng(22)
+    # By design about 1% of unrelated pairs are linked by chance; this seed has
+    # one such link among 45 pairs, which moves a single column.
+    independent = rng.standard_normal((1_000, 10))
+    assert np.count_nonzero(lead_lag_offsets(independent, 10)) <= 1
+    common = rng.standard_normal((1_000, 1))
+    correlated = common + rng.standard_normal((1_000, 6))
+    np.testing.assert_array_equal(lead_lag_offsets(correlated, 10), np.zeros(6))
+    copies = np.column_stack([common[:, 0], common[:, 0]])
+    np.testing.assert_array_equal(lead_lag_offsets(copies, 3), [0, 0])
+
+
+def test_strongest_relations_decide_conflicting_lags():
+    # c is mostly b, which is a delayed by 4; a weak direct link from a to c at
+    # lag 1 must not override the chain through b.
+    rng = np.random.default_rng(23)
+    a = rng.standard_normal(2_010)
+    x = _delayed(a, [0, 4, 1])
+    x[:, 2] = 0.3 * x[:, 2] + x[:, 1] + 0.3 * rng.standard_normal(x.shape[0])
+    np.testing.assert_array_equal(lead_lag_offsets(x, 6), [0, 4, 4])
+
+
+def test_zero_max_lag_and_invalid_values():
+    x = np.random.default_rng(24).standard_normal((40, 3))
+    np.testing.assert_array_equal(lead_lag_offsets(x, 0), np.zeros(3))
+    with pytest.raises(ValueError, match="max_lag"):
+        lead_lag_offsets(x, -1)
+    with pytest.raises(ValueError, match="max_lag"):
+        lead_lag_offsets(x, 20)
+    with pytest.raises(TypeError, match="integer"):
+        lead_lag_offsets(x, 2.5)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="integer"):
+        lead_lag_offsets(x, True)
+
+
+def test_aligned_estimate_centres_each_kernel_on_the_lag_between_columns():
+    from backtest_audit.hac import _kernel_long_run_covariance
+
+    rng = np.random.default_rng(25)
+    x = rng.standard_normal((90, 3))
+    d = x - x.mean(axis=0)
+    t = d.shape[0]
+    offsets = np.array([0, 4, -2])
+    expected = np.empty((3, 3))
+    for a in range(3):
+        for b in range(3):
+            shift = offsets[a] - offsets[b]
+            total = 0.0
+            for i in range(-(t - 1), t):
+                gamma = d[i:, a] @ d[: t - i, b] / t if i >= 0 else d[: t + i, a] @ d[-i:, b] / t
+                total += quadratic_spectral_kernel(np.array([(i - shift) / 5.0]))[0] * gamma
+            expected[a, b] = total
+    actual = _kernel_long_run_covariance(d, 5.0, offsets)
+    np.testing.assert_allclose(actual, 0.5 * (expected + expected.T), atol=1e-12)
+    np.testing.assert_allclose(np.diag(actual), np.diag(_kernel_long_run_covariance(d, 5.0)))
+
+
+def test_alignment_makes_distant_copies_count_as_one():
+    rng = np.random.default_rng(26)
+    e = rng.standard_normal(1_012)
+    x = np.column_stack([_delayed(e, [0, 4, 8, 12]), rng.standard_normal(1_000)])
+    unaligned = long_run_correlation(x)
+    aligned = long_run_correlation(x, max_lag=12)
+    copies = np.triu_indices(4, 1)
+    assert unaligned[copies].min() < 0.5
+    assert aligned[copies].min() > 0.95
+    assert np.abs(aligned[:4, 4]).max() < 0.15
+    assert np.linalg.eigvalsh(aligned).min() > -1e-10
+
+
+def test_alignment_leaves_unrelated_columns_alone():
+    x = np.random.default_rng(27).standard_normal((500, 6))
+    np.testing.assert_array_equal(lead_lag_offsets(x, 5), np.zeros(6))
+    np.testing.assert_array_equal(long_run_correlation(x, max_lag=5), long_run_correlation(x))
+    np.testing.assert_array_equal(long_run_correlation(x, max_lag=0), long_run_correlation(x))
+
+
+def test_long_run_correlation_rejects_a_bad_max_lag():
+    x = np.random.default_rng(28).standard_normal((30, 2))
+    with pytest.raises(ValueError, match="max_lag"):
+        long_run_correlation(x, max_lag=15)

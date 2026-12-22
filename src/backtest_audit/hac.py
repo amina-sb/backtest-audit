@@ -10,7 +10,8 @@ opt-in, because it overstates the error of overlapping returns.
 :func:`sharpe_hac_standard_error` applies it to the Sharpe ratio through the
 delta method. :func:`long_run_correlation` estimates the long-run correlation of
 several return series, which is the correlation of their Sharpe ratios under
-the null.
+the null; with ``max_lag`` it first aligns configurations that are lagged
+copies of each other (:func:`lead_lag_offsets`).
 
 References
 ----------
@@ -33,11 +34,15 @@ import math
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import breadth_first_order, connected_components, minimum_spanning_tree
+from scipy.special import ndtri
 
 from backtest_audit.stats import as_returns
 
 __all__ = [
     "andrews_bandwidth",
+    "lead_lag_offsets",
     "long_run_correlation",
     "long_run_variance",
     "multivariate_bandwidth",
@@ -54,6 +59,9 @@ _MAX_AR1 = 0.97
 # Pilot truncation for the multivariate bandwidth: n = 4 (T / 100)^(2/25), the
 # growth rate Newey & West (1994) derive for the QS kernel; 4 lags at T = 1,000.
 _PILOT_CONSTANT = 4.0
+# Two-sided level at which the largest cross-correlation of a pair over lags
+# -L..L counts as a relation, Bonferroni-corrected for the 2L + 1 lags searched.
+_LAG_ALPHA = 0.01
 
 
 def quadratic_spectral_kernel(x: ArrayLike) -> NDArray[np.float64]:
@@ -180,7 +188,9 @@ def _validated_matrix(trial_returns: ArrayLike) -> NDArray[np.float64]:
     return m
 
 
-def _kernel_long_run_covariance(x: NDArray[np.float64], bandwidth: float) -> NDArray[np.float64]:
+def _kernel_long_run_covariance(
+    x: NDArray[np.float64], bandwidth: float, offsets: NDArray[np.int64] | None = None
+) -> NDArray[np.float64]:
     """``sum_j k(j / b) Gamma(j)`` over all lags of centered columns, divisor ``T``.
 
     Computed in the frequency domain: with the columns zero-padded to ``L = 2T``,
@@ -188,16 +198,27 @@ def _kernel_long_run_covariance(x: NDArray[np.float64], bandwidth: float) -> NDA
     and the weighted sum over lags is ``Re(F^H diag(K) F) / (L T)``, with ``F``
     the DFT of the columns and ``K`` that of the circular lag weights. One
     ``(N, T) x (T, N)`` product instead of ``T`` of them.
+
+    With ``offsets`` each column ``a`` is first advanced by ``offsets[a]`` bars
+    (a phase factor on its DFT), so the ``(a, b)`` element becomes
+    ``sum_i k((i - d_a + d_b) / b) Gamma(i)_ab``: the kernel is centred on the
+    lag between the two columns instead of on 0. The padding grows by the
+    spread of the offsets so that no lag wraps around.
     """
     t = x.shape[0]
-    size = 2 * t
+    spread = 0 if offsets is None else int(offsets.max() - offsets.min())
+    half = t + spread
+    size = 2 * half
     f = np.fft.rfft(x, size, axis=0)
+    if offsets is not None and spread > 0:
+        frequency = 2.0 * np.pi * np.arange(f.shape[0]) / size
+        f = f * np.exp(1j * np.outer(frequency, offsets))
     weights = np.zeros(size)
     weights[0] = 1.0
     if bandwidth > 0.0:
-        k = quadratic_spectral_kernel(np.arange(1, t) / bandwidth)
-        weights[1:t] = k
-        weights[size - t + 1 :] = k[::-1]
+        k = quadratic_spectral_kernel(np.arange(1, half) / bandwidth)
+        weights[1:half] = k
+        weights[size - half + 1 :] = k[::-1]
     spectral = np.fft.rfft(weights).real
     # rfft keeps frequencies 0..L/2; the others are complex conjugates and
     # count twice in the full sum.
@@ -243,8 +264,96 @@ def multivariate_bandwidth(trial_returns: ArrayLike) -> float:
     return float(_QS_CONSTANT * (alpha * t) ** 0.2)
 
 
+def _validated_max_lag(max_lag: int, n_obs: int) -> int:
+    if isinstance(max_lag, bool) or not isinstance(max_lag, (int, np.integer)):
+        raise TypeError(f"max_lag must be an integer, got {max_lag!r}")
+    if not 0 <= max_lag < n_obs / 2:
+        raise ValueError(f"max_lag must be in [0, T / 2) = [0, {n_obs / 2:g}), got {max_lag}")
+    return int(max_lag)
+
+
+def _lag_scan(
+    z: NDArray[np.float64], max_lag: int
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """Largest absolute cross-correlation of each pair over lags ``-L..L``, and its lag.
+
+    ``lag[a, b] = l`` maximises ``|Cov(z_a,t+l, z_b,t)|`` (divisor ``T``) for
+    standardised columns; ties go to the smaller ``|l|``, so lag 0 wins them.
+    """
+    t, n = z.shape
+    best = np.abs(z.T @ z) / t
+    lag = np.zeros((n, n), dtype=np.int64)
+    for j in range(1, max_lag + 1):
+        g = z[j:].T @ z[:-j] / t
+        # g[a, b] is the cross-covariance at lag +j and g.T[a, b] the one at -j.
+        for signed, gamma in ((j, np.abs(g)), (-j, np.abs(g.T))):
+            better = gamma > best
+            best[better] = gamma[better]
+            lag[better] = signed
+    return best, lag
+
+
+def lead_lag_offsets(trial_returns: ArrayLike, max_lag: int) -> NDArray[np.int64]:
+    """Per-column delays that line up configurations which are lagged copies.
+
+    For every pair of columns the lag ``l`` in ``-max_lag..max_lag`` with the
+    largest absolute cross-correlation is found; pairs whose largest value is
+    significant at 1% (normal approximation, Bonferroni over the ``2 max_lag + 1``
+    lags searched) are related. The related pairs form a graph, and in each of
+    its connected components offsets are propagated along a maximum spanning
+    tree on the absolute cross-correlations, so that the strongest relations
+    are matched exactly when several pairs disagree.
+
+    The offsets are relative delays: if column ``b`` is column ``a`` traded
+    ``k`` bars later (``r_b,t = r_a,t-k``), ``offsets[b] - offsets[a] = k``. The
+    earliest column of each component has offset 0, and columns related to no
+    other have offset 0 (docs/design.md, section 2, "Lagged configurations").
+
+    Parameters
+    ----------
+    trial_returns:
+        ``(T, N)`` periodic returns, one column per configuration (a pandas
+        DataFrame works), at least 3 rows and 2 columns, without NaN.
+    max_lag:
+        Longest delay between two configurations to look for, in bars; less than
+        ``T / 2``. 0 returns all zeros.
+    """
+    m = _validated_matrix(trial_returns)
+    t, n = m.shape
+    max_lag = _validated_max_lag(max_lag, t)
+    offsets = np.zeros(n, dtype=np.int64)
+    if max_lag == 0:
+        return offsets
+    z = (m - m.mean(axis=0)) / m.std(axis=0)
+    best, lag = _lag_scan(z, max_lag)
+    threshold = float(ndtri(1.0 - _LAG_ALPHA / (2.0 * (2 * max_lag + 1)))) / math.sqrt(t)
+    a, b = np.nonzero(np.triu(best > threshold, 1))
+    if a.size == 0:
+        return offsets
+    # |correlations| are at most 1, so 2 - |r| is a positive edge weight (zeros
+    # would read as missing edges) and its minimum spanning tree is the maximum
+    # spanning tree on |r|.
+    graph = coo_matrix((2.0 - best[a, b], (a, b)), shape=(n, n)).tocsr()
+    tree = minimum_spanning_tree(graph)
+    tree = (tree + tree.T).tocsr()
+    n_components, labels = connected_components(tree, directed=False)
+    for component in range(n_components):
+        members = np.flatnonzero(labels == component)
+        if members.size == 1:
+            continue
+        order, parent = breadth_first_order(
+            tree, int(members[0]), directed=False, return_predecessors=True
+        )
+        for v in order[1:]:
+            p = parent[v]
+            # lag[p, v] = l means r_p,t+l moves with r_v,t: v is p delayed by -l.
+            offsets[v] = offsets[p] - lag[p, v]
+        offsets[members] -= offsets[members].min()
+    return offsets
+
+
 def long_run_correlation(
-    trial_returns: ArrayLike, *, bandwidth: float | None = None
+    trial_returns: ArrayLike, *, bandwidth: float | None = None, max_lag: int = 0
 ) -> NDArray[np.float64]:
     """Long-run correlation matrix of the columns of ``trial_returns``.
 
@@ -266,13 +375,24 @@ def long_run_correlation(
     bandwidth:
         Kernel bandwidth in bars. 0 gives the correlation of the per-bar returns.
         ``None`` estimates one for all pairs with :func:`multivariate_bandwidth`.
+    max_lag:
+        Longest delay between configurations to align, in bars (less than
+        ``T / 2``). With a positive value the columns are first shifted by
+        :func:`lead_lag_offsets`, so that the kernel of each pair is centred on
+        the lag between them; a copy traded ``k`` bars later then has a
+        long-run correlation near 1 for any ``k <= max_lag``, where the
+        unaligned estimate down-weights it by the kernel at ``k / bandwidth``.
+        Positive semi-definiteness is the same as without alignment
+        (docs/design.md, section 2, "Lagged configurations").
     """
     m = _validated_matrix(trial_returns)
+    max_lag = _validated_max_lag(max_lag, m.shape[0])
     if bandwidth is None:
         bandwidth = multivariate_bandwidth(m)
     elif not (bandwidth >= 0.0 and math.isfinite(bandwidth)):
         raise ValueError(f"bandwidth must be finite and non-negative, got {bandwidth}")
-    cov = _kernel_long_run_covariance(m - m.mean(axis=0), bandwidth)
+    offsets = lead_lag_offsets(m, max_lag) if max_lag > 0 else None
+    cov = _kernel_long_run_covariance(m - m.mean(axis=0), bandwidth, offsets)
     variance = np.diag(cov)
     if not np.all(variance > 0.0):
         bad = int(np.argmin(variance))
