@@ -8,6 +8,7 @@ from backtest_audit.hac import (
     andrews_bandwidth,
     long_run_correlation,
     long_run_variance,
+    multivariate_bandwidth,
     quadratic_spectral_kernel,
     sharpe_hac_standard_error,
 )
@@ -286,3 +287,38 @@ def test_long_run_correlation_rejects_bad_input():
     holes[3, 0] = np.nan
     with pytest.raises(ValueError, match="NaN"):
         long_run_correlation(holes, bandwidth=1.0)
+
+
+def test_bandwidth_of_copies_is_the_univariate_plug_in():
+    x = _ar1(0.5, 1_000, 9)
+    z = (x - x.mean()) / x.std()
+    n_lags = 4  # floor(4 * 10^0.08)
+    gamma = np.array([z[j:] @ z[: z.size - j] / z.size for j in range(n_lags + 1)])
+    s0 = gamma[0] + 2.0 * gamma[1:].sum()
+    s2 = 2.0 * (np.arange(1, n_lags + 1) ** 2 * gamma[1:]).sum()
+    expected = 1.3221 * ((s2 / s0) ** 2 * x.size) ** 0.2
+    copies = np.column_stack([x, 2.0 * x, x - 1.0])
+    assert multivariate_bandwidth(copies) == pytest.approx(expected, rel=1e-12)
+
+
+def test_lead_lag_lengthens_the_bandwidth():
+    rng = np.random.default_rng(10)
+    e = rng.standard_normal((1_003, 5))
+    independent = e[3:]
+    lagged = np.hstack([e[3 - lag : e.shape[0] - lag] for lag in range(4)])
+    assert multivariate_bandwidth(lagged) > 1.3 * multivariate_bandwidth(independent)
+
+
+def test_bandwidth_grows_with_autocorrelation():
+    bws = [
+        multivariate_bandwidth(np.column_stack([_ar1(phi, 1_000, 11), _ar1(phi, 1_000, 12)]))
+        for phi in (0.2, 0.5, 0.8)
+    ]
+    assert bws[0] < bws[1] < bws[2]
+
+
+def test_default_correlation_uses_the_multivariate_bandwidth():
+    x = np.column_stack([_ar1(0.3, 400, 13), _ar1(0.3, 400, 14), _ar1(0.6, 400, 15)])
+    np.testing.assert_array_equal(
+        long_run_correlation(x), long_run_correlation(x, bandwidth=multivariate_bandwidth(x))
+    )
