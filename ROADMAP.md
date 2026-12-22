@@ -10,9 +10,9 @@ CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence; 0.3.0
 handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade).
 
-**Next up:** the long-run correlation of the trials' Sharpe ratios, for the
-effective number of trials and the Gaussian max-T under serial dependence and
-lead-lag between configurations (see Ideas).
+**Next up:** release 0.4.0 (max-T variants, report charts, bootstrap max-T,
+long-run correlation); then a lead-lag-aware bandwidth or lag search, since the
+long-run correlation still down-weights copies more than a few bars apart.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -138,15 +138,20 @@ Given the returns of every strategy variant that was tried:
       (`bootstrap_haircut_sharpe_ratios`, `haircut_method="bootstrap_maxt"`); holds
       6.4% family-wise error on overlapping returns where the i.i.d. max-T rejects on
       92% of null paths (docs/design.md, section 4)
+- [x] Long-run correlation of the trials (`long_run_correlation`, QS kernel with one
+      bandwidth chosen from every element of the matrix) for the effective number of
+      trials and the Gaussian max-T (`correlation="long_run"`,
+      `--trial-correlation long_run`); a signal held for 1-5 bars counts as one test
+      (FWER 2.8% -> 4.9%), lagged copies partly (1.1% -> 2.5%); docs/design.md, section 2
 
 ## Ideas (post-MVP)
 
 - Combinatorial purged cross-validation (CPCV) helper
 - pandas accessor (`df.audit.pbo()`)
-- Correlation of the trials' Sharpe ratios from the long-run covariance, for the
-  effective number of trials and the Gaussian max-T under serial dependence; it
-  would also see a signal traded at several delays as one test, which neither
-  max-T version does (docs/design.md, section 4, "Bootstrap max-T", lead-lag)
+- Lagged copies more than a few bars apart: a per-pair lag search (largest
+  cross-correlation over lags 0..L) or a longer bandwidth when the pilot sees
+  lead-lag, measured against the lead-lag family (docs/design.md, section 2,
+  "Long-run correlation")
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars
 - Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])

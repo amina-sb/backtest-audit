@@ -34,6 +34,20 @@ All notable changes to this project are documented here. The format follows
 - `benchmarks/bootstrap_maxt_fwer.py`: family-wise error of Holm, the Gaussian max-T
   and the bootstrap max-T on overlapping, GARCH and lead-lag families
   (docs/design.md, section 4, "Bootstrap max-T").
+- `long_run_correlation`: the long-run (HAC) correlation of several return series,
+  which is the null correlation of their Sharpe ratios when configurations are
+  autocorrelated or related at a lag (one signal held for different periods or traded
+  at several delays). Same QS estimator as `long_run_variance`, evaluated for all pairs
+  in the frequency domain; `multivariate_bandwidth` chooses one bandwidth from every
+  element of the matrix (Andrews 1991; Newey & West 1994), so lagged copies of white
+  noise are seen.
+- `effective_number_of_trials(..., correlation="long_run")`,
+  `audit_overfitting(..., trial_correlation="long_run")` for the Gaussian max-T
+  haircuts, the same in `audit_backtest`, and `--trial-correlation long_run`. The
+  per-bar correlation stays the default.
+- `benchmarks/long_run_correlation.py`: effective number of trials and max-T
+  family-wise error with both correlations (docs/design.md, section 2, "Long-run
+  correlation").
 
 ## [0.3.0] - 2026-12-18
 
