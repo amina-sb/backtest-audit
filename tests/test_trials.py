@@ -161,6 +161,26 @@ def test_long_run_correlation_keeps_independent_trials_nearly_independent():
     assert effective_number_of_trials(m, correlation="long_run").n_effective > 45
 
 
+def test_aligned_long_run_correlation_counts_distant_copies_once():
+    # 10 signals, each traded 0, 5, 10 and 15 bars late: 10 trials, not 40.
+    rng = np.random.default_rng(24)
+    e = rng.standard_normal((1_015, 10))
+    lagged = np.hstack([e[15 - lag : e.shape[0] - lag] for lag in (0, 5, 10, 15)])
+    unaligned = effective_number_of_trials(lagged, correlation="long_run")
+    aligned = effective_number_of_trials(lagged, correlation="long_run", max_lag=15)
+    assert unaligned.n_effective > 30
+    assert aligned.n_effective < 13
+    assert aligned.max_lag == 15 and unaligned.max_lag == 0
+    assert "aligned up to 15 bars" in aligned.summary()
+    assert aligned.to_dict()["max_lag"] == 15
+
+
+def test_max_lag_needs_the_long_run_correlation():
+    m = np.random.default_rng(25).standard_normal((100, 3))
+    with pytest.raises(ValueError, match="long_run"):
+        effective_number_of_trials(m, max_lag=3)
+
+
 def test_unknown_correlation_is_an_error():
     m = np.random.default_rng(23).standard_normal((100, 3))
     with pytest.raises(ValueError, match="long_run"):
