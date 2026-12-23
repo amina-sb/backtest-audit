@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from backtest_audit import SlippageModel, audit_overfitting
+from backtest_audit import SlippageModel, audit_overfitting, effective_number_of_trials
 from backtest_audit.report import ReportThresholds, audit_backtest
 
 
@@ -78,6 +78,22 @@ def test_interval_reaches_the_overfitting_audit(edge_trials):
     assert line.startswith("    annualised Sharpe 2.47, 95% studentized bootstrap interval")
     assert line.endswith(f"{ci.upper * math.sqrt(252):.2f}")
     assert "bootstrap interval" not in audit_backtest(trials=edge_trials).summary()
+
+
+def test_trial_max_lag_reaches_the_overfitting_audit():
+    rng = np.random.default_rng(5)
+    e = rng.normal(0.0, 0.01, size=(1_010, 6))
+    trials = np.hstack([e[10 - lag : e.shape[0] - lag] for lag in (0, 10)])
+    eff = effective_number_of_trials(trials, correlation="long_run", max_lag=10)
+    kw = dict(haircut_method="maxt", trial_correlation="long_run", trial_max_lag=10)
+    rep = audit_backtest(trials=trials, n_trials=eff, **kw)  # type: ignore[arg-type]
+    direct = audit_overfitting(trials, n_trials=eff, **kw)  # type: ignore[arg-type]
+    assert rep.overfitting is not None
+    assert rep.overfitting.haircut_adjusted_p_value == direct.haircut_adjusted_p_value
+    assert rep.to_dict()["overfitting"]["trial_max_lag"] == 10
+    md = rep.to_markdown()
+    assert "mean long-run correlation" in md and "aligned up to 10 bars" in md
+    assert "long-run correlation of the trials, lagged trials aligned up to 10 bars" in md
 
 
 def test_cost_grade_against_assumed_cost(momentum):

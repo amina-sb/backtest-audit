@@ -19,6 +19,17 @@ All notable changes to this project are documented here. The format follows
   4.1% at a 5% target; independent and overlapping families are unchanged
   (docs/design.md, section 2, "Lagged configurations").
 - `EffectiveTrials.max_lag`, also in `to_dict()` and the summary.
+- `trial_max_lag` in `audit_overfitting` and `audit_backtest`, and `--trial-max-lag`
+  on the command line: the max-T haircuts (and, on the command line,
+  `--effective-trials`) use the aligned long-run correlation. Needs
+  `trial_correlation="long_run"`; recorded as `OverfittingAudit.trial_max_lag`, in the
+  JSON report and in the haircut check's label. The report's effective-trials row and
+  assumptions say when trials were aligned.
+
+### Fixed
+
+- `mypy` failed on `pbo.py` with the NumPy 2.5 stubs (float64 vs float in the
+  degradation fit).
 
 ## [0.4.0] - 2026-12-22
 

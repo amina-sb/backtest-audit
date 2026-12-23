@@ -11,9 +11,8 @@ handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade); 0.4.0 adds the step-down and bootstrap max-T, the
 long-run correlation of the trials and charts in the HTML report.
 
-**Next up:** `max_lag` in `audit_overfitting`, `audit_backtest`, the report and
-the command line (`--trial-max-lag`), so the audit can use the aligned long-run
-correlation.
+**Next up:** release 0.5.0 (lead-lag alignment, also in the audit and the
+command line); then a combinatorial purged cross-validation (CPCV) helper.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -153,7 +152,9 @@ Given the returns of every strategy variant that was tried:
       cross-correlations, applied as a phase shift so the matrix stays a kernel
       estimate; copies 0-20 bars apart count as 12.2 trials instead of 47.1 (10
       exact), max-T FWER 1.4% -> 4.1% (docs/design.md, section 2)
-- [ ] `max_lag` in the audit, report and CLI (`--trial-max-lag`)
+- [x] `max_lag` in the audit, report and CLI (`trial_max_lag=`, `--trial-max-lag`);
+      a lagged family's real edge fails the max-T haircut unaligned (p = 0.088) and
+      passes aligned (p = 0.029); docs/design.md, section 5
 
 ## Ideas (post-MVP)
 

@@ -444,6 +444,11 @@ print(lead_lag_offsets(trials, max_lag=15)[::10])  # the four copies of signal 0
 [ 0  5 10 15]
 ```
 
+In the audit, `trial_max_lag` does the same for the max-T haircut:
+`audit_overfitting(trials, haircut_method="maxt", trial_correlation="long_run",
+trial_max_lag=15)`, or `--trial-correlation long_run --trial-max-lag 15` on the
+command line, where it also reaches `--effective-trials`.
+
 Measured family-wise error and the cost of the lag search are in
 [docs/design.md](docs/design.md), section 2, "Lagged configurations".
 

@@ -1734,6 +1734,32 @@ The overall grade is the worst individual grade, so one failing check is
 enough to flag the strategy. An average was considered and rejected: a
 strategy that fails PBO badly should not pass because its DSR is high.
 
+### Trial correlation in the audit
+
+`trial_correlation` and `trial_max_lag` choose the correlation matrix that the
+Gaussian max-T haircuts (`"maxt"`, `"maxt_stepdown"`) simulate from: per-bar,
+long-run, or long-run after aligning lagged copies (section 2). Decisions:
+
+- *`trial_max_lag` needs `trial_correlation="long_run"`.* The alignment is a
+  phase shift inside the kernel estimate; the per-bar correlation has no kernel
+  to shift, so the combination is an error rather than silently ignored.
+- *Validated even when unused.* The range check (`0 <= L < T / 2`) runs before
+  any estimate, also when the haircut method does not read the matrix, so a bad
+  value fails at once instead of on the next change of method.
+- *Effective trials keep their own settings.* An `EffectiveTrials` passed as
+  `n_trials` was estimated by the caller with its own `correlation` and
+  `max_lag`; the audit does not re-estimate it or check that it matches, since
+  the DSR benchmark and the haircut are separate choices. The command line sets
+  both from one pair of options (`--trial-correlation`, `--trial-max-lag`), so
+  they agree there.
+
+On the lagged family of `tests/test_overfitting.py` (8 signals at delays 0, 5,
+10 and 15 bars, one with a real edge, `T = 1,500`), the selected signal's max-T
+adjusted p-value is 0.088 with the plain long-run correlation and 0.029 aligned:
+the haircut fails without the alignment and passes with it, where 8 tests is the
+right count. The per-bar correlation gives 0.089, as the kernel's few-bar
+bandwidth cannot see copies 5 or more bars apart.
+
 ### Serial-dependence check
 
 PSR, DSR and MinTRL standardise the Sharpe ratio with the i.i.d. error of

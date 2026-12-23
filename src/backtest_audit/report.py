@@ -306,6 +306,7 @@ def audit_backtest(
     interval: IntervalMethod | None = None,
     seed: int | None = 0,
     trial_correlation: TrialCorrelation = "returns",
+    trial_max_lag: int = 0,
 ) -> AuditReport:
     """Run every applicable check on a backtest and grade the result.
 
@@ -349,9 +350,11 @@ def audit_backtest(
         Bootstrap confidence interval of the selected Sharpe ratio for the
         overfitting section, ``"percentile"`` or ``"studentized"``, and the seed
         of its resamples (see :func:`audit_overfitting`). Not graded.
-    trial_correlation:
+    trial_correlation, trial_max_lag:
         Correlation of the configurations for the Gaussian max-T haircuts,
-        ``"returns"`` or ``"long_run"`` (see :func:`audit_overfitting`).
+        ``"returns"`` or ``"long_run"``, and the longest delay between
+        configurations to align before the long-run one (see
+        :func:`audit_overfitting`).
     """
     th = thresholds or ReportThresholds()
     if (positions is None) != (returns is None):
@@ -382,6 +385,7 @@ def audit_backtest(
             interval=interval,
             seed=seed,
             trial_correlation=trial_correlation,
+            trial_max_lag=trial_max_lag,
         )
         sections.append(Section("overfitting", "Overfitting", tuple(overfit.checks())))
     if positions is not None:
