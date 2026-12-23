@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `CombinatorialPurgedCV`: combinatorial purged cross-validation (Lopez de Prado
+  2018, ch. 7 and 12). `splits(T, label_end=None)` gives the `C(N, k)` train/test
+  splits with training rows purged where their label spans (`horizon=` or
+  `label_end=`) overlap a test block and an `embargo=` after each block;
+  `paths(T, test_returns)` recombines the test returns into `C(N - 1, k - 1)`
+  backtest paths (`CPCVPaths`: path returns, Sharpe ratios, spread, share of
+  losing paths). Also a scikit-learn splitter (`split`, `get_n_splits`).
+- `benchmarks/cpcv_leakage.py`: with 20-bar labels, a model that leaks only
+  through overlapping labels earns a per-bar Sharpe ratio of 0.048 from noise
+  under plain combinatorial CV and -0.001 purged (docs/design.md, section 11).
+
+### Changed
+
+- docs/design.md: known limitations moved to section 12.
+
 ## [0.5.0] - 2026-12-23
 
 Lead-lag alignment of configurations that trade the same signal at different
