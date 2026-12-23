@@ -31,7 +31,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from backtest_audit.bootstrap import SharpeInterval, sharpe_confidence_interval
-from backtest_audit.hac import sharpe_hac_standard_error
+from backtest_audit.hac import _validated_max_lag, sharpe_hac_standard_error
 from backtest_audit.haircut import HaircutMethod, haircut_sharpe_ratios
 from backtest_audit.haircut_bootstrap import (
     BootstrapHaircutMethod,
@@ -141,6 +141,9 @@ class OverfittingAudit:
     ``effective_trials`` is set when the DSR was deflated against the expected
     maximum of the correlated configurations; ``n_trials`` stays the count used
     by the haircut.
+
+    ``trial_correlation`` and ``trial_max_lag`` name the correlation the
+    Gaussian max-T haircuts simulated from; other haircuts ignore them.
     """
 
     selected: int
@@ -165,6 +168,7 @@ class OverfittingAudit:
     sharpe_interval: SharpeInterval | None = None
     effective_trials: EffectiveTrials | None = None
     trial_correlation: TrialCorrelation = "returns"
+    trial_max_lag: int = 0
 
     @property
     def haircut(self) -> float:
@@ -221,7 +225,8 @@ class OverfittingAudit:
         label = _METHOD_LABELS.get(self.haircut_method, self.haircut_method.upper())
         gaussian_maxt = self.haircut_method in ("maxt", "maxt_stepdown")
         if gaussian_maxt and self.trial_correlation == "long_run":
-            label += " (long-run correlation)"
+            aligned = f", aligned up to {self.trial_max_lag} bars" if self.trial_max_lag else ""
+            label += f" (long-run correlation{aligned})"
         out.append(
             Check(
                 "multiple_testing_haircut",
@@ -309,6 +314,7 @@ class OverfittingAudit:
             "haircut_adjusted_p_value": self.haircut_adjusted_p_value,
             "haircut_method": self.haircut_method,
             "trial_correlation": self.trial_correlation,
+            "trial_max_lag": self.trial_max_lag,
             "min_track_record_length": self.min_track_record_length,
             "sharpe_se_iid": self.sharpe_se_iid,
             "sharpe_se_hac": self.sharpe_se_hac,
@@ -346,6 +352,7 @@ def audit_overfitting(
     interval: IntervalMethod | None = None,
     seed: int | None = 0,
     trial_correlation: TrialCorrelation = "returns",
+    trial_max_lag: int = 0,
 ) -> OverfittingAudit:
     """Audit a strategy search for backtest overfitting.
 
@@ -414,6 +421,14 @@ def audit_overfitting(
         (:func:`~backtest_audit.hac.long_run_correlation`), which also sees
         autocorrelation and lead-lag between configurations. Effective trials
         passed as ``n_trials`` carry their own choice.
+    trial_max_lag:
+        With ``trial_correlation="long_run"``, align configurations that are
+        copies of each other up to this many bars apart before the long-run
+        correlation (:func:`~backtest_audit.hac.lead_lag_offsets`), so that one
+        signal traded at several delays counts as about one test in the max-T
+        haircuts. Must be below ``T / 2``; 0 (default) aligns nothing. Like
+        ``trial_correlation``, it does not change effective trials passed as
+        ``n_trials``.
     """
     m = np.asarray(trial_returns, dtype=np.float64)
     if m.ndim != 2 or m.shape[1] < 2:
@@ -446,6 +461,9 @@ def audit_overfitting(
         raise ValueError(
             f"trial_correlation must be 'returns' or 'long_run', got {trial_correlation!r}"
         )
+    trial_max_lag = _validated_max_lag(trial_max_lag, t, "trial_max_lag")
+    if trial_max_lag and trial_correlation != "long_run":
+        raise ValueError("trial_max_lag needs trial_correlation='long_run'")
     if interval not in (None, "percentile", "studentized"):
         raise ValueError(f"interval must be None, 'percentile' or 'studentized', got {interval!r}")
     if interval is not None and t < 10:
@@ -524,7 +542,7 @@ def audit_overfitting(
             t,
             method=haircut_method,
             standard_errors=trial_se,
-            correlation=null_correlation(m, trial_correlation),
+            correlation=null_correlation(m, trial_correlation, trial_max_lag),
             seed=seed,
         )
     else:
@@ -561,4 +579,5 @@ def audit_overfitting(
         sharpe_interval=ci,
         effective_trials=effective,
         trial_correlation=trial_correlation,
+        trial_max_lag=trial_max_lag,
     )
