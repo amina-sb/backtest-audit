@@ -242,3 +242,29 @@ def test_paths_reject_misshaped_returns():
     bad[3] = np.full(10, np.nan)
     with pytest.raises(ValueError, match="NaN or infinite"):
         cv.paths(t, bad)
+
+
+def test_split_follows_the_scikit_learn_protocol():
+    x = np.zeros((40, 3))
+    cv = CombinatorialPurgedCV(n_groups=5, n_test_groups=2, horizon=2, embargo=1)
+    pairs = list(cv.split(x, np.zeros(40)))
+    assert cv.get_n_splits(x) == len(pairs) == 10
+    for (train, test), s in zip(pairs, cv.splits(40), strict=True):
+        np.testing.assert_array_equal(train, s.train)
+        np.testing.assert_array_equal(test, s.test)
+
+
+def test_works_as_cv_argument_of_cross_validate():
+    pytest.importorskip("sklearn")
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import cross_validate
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(300, 4))
+    y = x @ np.array([1.0, -0.5, 0.0, 0.2]) + rng.normal(0, 0.1, 300)
+    cv = CombinatorialPurgedCV(n_groups=6, n_test_groups=2, horizon=5)
+    scores = cross_validate(Ridge(alpha=1.0), x, y, cv=cv, return_indices=True)
+    assert scores["test_score"].shape == (15,)
+    assert np.all(scores["test_score"] > 0.9)
+    for train, s in zip(scores["indices"]["train"], cv.splits(300), strict=True):
+        np.testing.assert_array_equal(train, s.train)

@@ -337,3 +337,21 @@ class CombinatorialPurgedCV:
         """``(train, test)`` row positions of every split."""
         for s in self.splits(n_obs, label_end=label_end):
             yield s.train, s.test
+
+    # scikit-learn splitter protocol: lets the object be passed as ``cv=`` to
+    # cross_validate, GridSearchCV and similar. Test sets overlap across
+    # splits, so cross_val_predict (which needs a partition) rejects it.
+
+    def split(
+        self, X: Any, y: Any = None, groups: Any = None
+    ) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+        """``(train, test)`` positions for the rows of ``X``, which must be in time order.
+
+        ``y`` and ``groups`` are accepted for compatibility and ignored; use
+        ``horizon`` for overlapping labels, or :meth:`iter_splits` with
+        ``label_end``.
+        """
+        yield from self.iter_splits(len(X))
+
+    def get_n_splits(self, X: Any = None, y: Any = None, groups: Any = None) -> int:
+        return self.n_splits
