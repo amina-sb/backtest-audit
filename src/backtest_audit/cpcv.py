@@ -13,7 +13,7 @@ label span ``[i, e_i]``, the bars its label is computed from, and a training
 row whose span overlaps the span of a test block is *purged* (dropped).
 Features can leak the other way too: a moving average fitted on rows right
 after a test block was computed from test-period prices. An *embargo* drops a
-further ``h`` training rows after the end of each test block's label span.
+further ``embargo`` training rows after the end of each test block's label span.
 
 The test predictions recombine into ``phi = C(N - 1, k - 1)`` full-length
 backtest paths: path ``p`` takes each group from the ``p``-th split that tests
@@ -304,7 +304,7 @@ class CombinatorialPurgedCV:
                 f"test_returns must hold one array per split ({len(group_sets)}), "
                 f"got {len(test_returns)}"
             )
-        # Row offset of each group inside its split's test array.
+        # Cut each split's test array back into its groups.
         per_split: list[dict[int, NDArray[np.float64]]] = []
         for split, (groups, values) in enumerate(zip(group_sets, test_returns, strict=True)):
             arr = np.asarray(values, dtype=np.float64)
