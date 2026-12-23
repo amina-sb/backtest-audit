@@ -15,6 +15,10 @@ Features can leak the other way too: a moving average fitted on rows right
 after a test block was computed from test-period prices. An *embargo* drops a
 further ``h`` training rows after the end of each test block's label span.
 
+The test predictions recombine into ``phi = C(N - 1, k - 1)`` full-length
+backtest paths: path ``p`` takes each group from the ``p``-th split that tests
+it. Their Sharpe ratios form a distribution rather than one number.
+
 Reference
 ---------
 Lopez de Prado, M. (2018). *Advances in Financial Machine Learning*. Wiley.
@@ -25,13 +29,16 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-__all__ = ["CPCVSplit", "CombinatorialPurgedCV"]
+from backtest_audit.stats import sharpe_ratio
+
+__all__ = ["CPCVPaths", "CPCVSplit", "CombinatorialPurgedCV"]
 
 
 @dataclass(frozen=True)
@@ -56,6 +63,66 @@ class CPCVSplit:
     test_groups: tuple[int, ...]
     n_purged: int = 0
     n_embargoed: int = 0
+
+
+@dataclass(frozen=True)
+class CPCVPaths:
+    """Out-of-sample backtest paths recombined from the CPCV test sets.
+
+    Attributes
+    ----------
+    returns:
+        Strategy returns of every path, shape ``(T, n_paths)``; column ``p``
+        is a complete out-of-sample backtest of all ``T`` rows.
+    sharpe:
+        Per-period Sharpe ratio of each path.
+    assignment:
+        Split used for each group in each path, shape ``(n_paths, N)``.
+    """
+
+    returns: NDArray[np.float64]
+    sharpe: NDArray[np.float64]
+    assignment: NDArray[np.int64]
+
+    @property
+    def n_paths(self) -> int:
+        return int(self.sharpe.size)
+
+    @property
+    def mean_sharpe(self) -> float:
+        return float(np.mean(self.sharpe))
+
+    @property
+    def sharpe_std(self) -> float:
+        """Standard deviation of the path Sharpe ratios (``ddof=1``; 0 for one path).
+
+        The paths share training data, so this understates the sampling error
+        of ``mean_sharpe``; read it as the spread across paths.
+        """
+        if self.n_paths < 2:
+            return 0.0
+        return float(np.std(self.sharpe, ddof=1))
+
+    @property
+    def prob_loss(self) -> float:
+        """Share of paths with a negative Sharpe ratio."""
+        return float(np.mean(self.sharpe < 0.0))
+
+    def summary(self) -> str:
+        return (
+            f"{self.n_paths} CPCV paths: Sharpe ratio {self.mean_sharpe:.3f} "
+            f"+/- {self.sharpe_std:.3f} (min {self.sharpe.min():.3f}, "
+            f"max {self.sharpe.max():.3f}), {self.prob_loss:.0%} of paths lose money"
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "n_paths": self.n_paths,
+            "sharpe": self.sharpe.tolist(),
+            "mean_sharpe": self.mean_sharpe,
+            "sharpe_std": self.sharpe_std,
+            "prob_loss": self.prob_loss,
+        }
 
 
 def _positive_int(value: object, name: str, minimum: int) -> int:
@@ -143,6 +210,11 @@ class CombinatorialPurgedCV:
         """Number of train/test splits, ``C(N, k)``."""
         return math.comb(self.n_groups, self.n_test_groups)
 
+    @property
+    def n_paths(self) -> int:
+        """Number of backtest paths, ``C(N - 1, k - 1) = k / N * C(N, k)``."""
+        return math.comb(self.n_groups - 1, self.n_test_groups - 1)
+
     def group_bounds(self, n_obs: int) -> NDArray[np.int64]:
         """Start of every group and the end of the last, shape ``(N + 1,)``.
 
@@ -197,6 +269,67 @@ class CombinatorialPurgedCV:
                 )
             )
         return out
+
+    def path_assignment(self) -> NDArray[np.int64]:
+        """Split that supplies each group of each path, shape ``(n_paths, N)``.
+
+        Group ``g`` is tested in ``n_paths`` splits; path ``p`` uses the
+        ``p``-th of them in the order of :meth:`test_group_sets`, so every
+        (split, test group) pair is used by exactly one path.
+        """
+        out = np.empty((self.n_paths, self.n_groups), dtype=np.int64)
+        seen = np.zeros(self.n_groups, dtype=np.int64)
+        for split, groups in enumerate(self.test_group_sets()):
+            for g in groups:
+                out[seen[g], g] = split
+                seen[g] += 1
+        return out
+
+    def paths(self, n_obs: int, test_returns: Sequence[ArrayLike]) -> CPCVPaths:
+        """Recombine per-split test returns into full-length backtest paths.
+
+        Parameters
+        ----------
+        n_obs:
+            Number of rows that were split.
+        test_returns:
+            One 1-D array per split, in the order of :meth:`splits`, holding the
+            strategy's return on each test row of that split (in the order of
+            ``split.test``), from a model trained on that split's training rows.
+        """
+        bounds = self.group_bounds(n_obs)
+        group_sets = self.test_group_sets()
+        if len(test_returns) != len(group_sets):
+            raise ValueError(
+                f"test_returns must hold one array per split ({len(group_sets)}), "
+                f"got {len(test_returns)}"
+            )
+        # Row offset of each group inside its split's test array.
+        per_split: list[dict[int, NDArray[np.float64]]] = []
+        for split, (groups, values) in enumerate(zip(group_sets, test_returns, strict=True)):
+            arr = np.asarray(values, dtype=np.float64)
+            expected = int(sum(bounds[g + 1] - bounds[g] for g in groups))
+            if arr.shape != (expected,):
+                raise ValueError(
+                    f"test_returns[{split}] must have shape ({expected},), got {arr.shape}"
+                )
+            if not np.all(np.isfinite(arr)):
+                raise ValueError(f"test_returns[{split}] contains NaN or infinite values")
+            pieces: dict[int, NDArray[np.float64]] = {}
+            offset = 0
+            for g in groups:
+                size = int(bounds[g + 1] - bounds[g])
+                pieces[g] = arr[offset : offset + size]
+                offset += size
+            per_split.append(pieces)
+
+        assignment = self.path_assignment()
+        returns = np.empty((n_obs, self.n_paths), dtype=np.float64)
+        for p in range(self.n_paths):
+            for g in range(self.n_groups):
+                returns[bounds[g] : bounds[g + 1], p] = per_split[assignment[p, g]][g]
+        sharpe = np.array([sharpe_ratio(returns[:, p]) for p in range(self.n_paths)])
+        return CPCVPaths(returns=returns, sharpe=sharpe, assignment=assignment)
 
     def iter_splits(
         self, n_obs: int, *, label_end: ArrayLike | None = None

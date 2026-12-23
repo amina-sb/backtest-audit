@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from backtest_audit.cpcv import CombinatorialPurgedCV
+from backtest_audit.stats import sharpe_ratio
 
 
 def _overlapping_train_rows(train, test, end):
@@ -164,3 +165,80 @@ def test_embargo_is_cut_at_the_next_test_block_and_the_last_row():
     # 30-39 are test rows; after group 3 there is nothing left to drop.
     np.testing.assert_array_equal(s.train, np.arange(10))
     assert s.n_embargoed == 10
+
+
+@pytest.mark.parametrize(("n", "k", "phi"), [(6, 2, 5), (10, 2, 9), (5, 1, 1), (8, 4, 35)])
+def test_number_of_paths(n, k, phi):
+    cv = CombinatorialPurgedCV(n_groups=n, n_test_groups=k)
+    assert cv.n_paths == phi == k * cv.n_splits // n
+    assert cv.path_assignment().shape == (phi, n)
+
+
+def test_each_split_and_test_group_is_used_by_exactly_one_path():
+    cv = CombinatorialPurgedCV(n_groups=7, n_test_groups=3)
+    a = cv.path_assignment()
+    used = sorted((int(a[p, g]), g) for p in range(cv.n_paths) for g in range(7))
+    expected = sorted((s, g) for s, groups in enumerate(cv.test_group_sets()) for g in groups)
+    assert used == expected
+
+
+def test_paths_rebuild_every_row_once():
+    # Feeding each split its own test row numbers must give back 0..T-1 in
+    # every path: each path covers each row exactly once, in time order.
+    t = 47
+    cv = CombinatorialPurgedCV(n_groups=6, n_test_groups=2, horizon=3, embargo=2)
+    splits = cv.splits(t)
+    res = cv.paths(t, [s.test.astype(float) for s in splits])
+    assert res.returns.shape == (t, 5)
+    for p in range(res.n_paths):
+        np.testing.assert_array_equal(res.returns[:, p], np.arange(t))
+
+
+def test_paths_use_the_assigned_split():
+    t = 30
+    cv = CombinatorialPurgedCV(n_groups=6, n_test_groups=2)
+    splits = cv.splits(t)
+    res = cv.paths(t, [np.full(s.test.size, float(i)) for i, s in enumerate(splits)])
+    bounds = cv.group_bounds(t)
+    for p in range(res.n_paths):
+        for g in range(6):
+            assert np.all(res.returns[bounds[g] : bounds[g + 1], p] == res.assignment[p, g])
+
+
+def test_path_sharpe_ratios_and_summary():
+    rng = np.random.default_rng(7)
+    t = 600
+    cv = CombinatorialPurgedCV(n_groups=6, n_test_groups=2)
+    splits = cv.splits(t)
+    res = cv.paths(t, [rng.normal(0.001, 0.01, s.test.size) for s in splits])
+    for p in range(res.n_paths):
+        assert res.sharpe[p] == pytest.approx(sharpe_ratio(res.returns[:, p]))
+    assert res.mean_sharpe == pytest.approx(res.sharpe.mean())
+    assert res.sharpe_std > 0
+    assert 0.0 <= res.prob_loss <= 1.0
+    assert "5 CPCV paths" in res.summary()
+    d = res.to_dict()
+    assert d["n_paths"] == 5 and len(d["sharpe"]) == 5
+
+
+def test_single_path_has_zero_spread():
+    t = 50
+    cv = CombinatorialPurgedCV(n_groups=5, n_test_groups=1)
+    rng = np.random.default_rng(0)
+    res = cv.paths(t, [rng.normal(size=s.test.size) for s in cv.splits(t)])
+    assert res.n_paths == 1 and res.sharpe_std == 0.0
+
+
+def test_paths_reject_misshaped_returns():
+    t = 30
+    cv = CombinatorialPurgedCV(n_groups=6, n_test_groups=2)
+    good = [np.zeros(s.test.size) for s in cv.splits(t)]
+    with pytest.raises(ValueError, match="one array per split"):
+        cv.paths(t, good[:-1])
+    bad = list(good)
+    bad[3] = np.zeros(bad[3].size + 1)
+    with pytest.raises(ValueError, match=r"test_returns\[3\] must have shape \(10,\)"):
+        cv.paths(t, bad)
+    bad[3] = np.full(10, np.nan)
+    with pytest.raises(ValueError, match="NaN or infinite"):
+        cv.paths(t, bad)
