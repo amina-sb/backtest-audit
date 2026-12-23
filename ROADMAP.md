@@ -9,10 +9,11 @@ Status legend: `[x]` done, `[ ]` planned.
 CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence; 0.3.0
 handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade); 0.4.0 adds the step-down and bootstrap max-T, the
-long-run correlation of the trials and charts in the HTML report.
+long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
+configurations that trade the same signal at different delays.
 
-**Next up:** release 0.5.0 (lead-lag alignment, also in the audit and the
-command line); then a combinatorial purged cross-validation (CPCV) helper.
+**Next up:** a combinatorial purged cross-validation (CPCV) helper, so a model's
+out-of-sample Sharpe ratio comes as a distribution over backtest paths.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -145,7 +146,7 @@ Given the returns of every strategy variant that was tried:
       (FWER 2.8% -> 4.9%), lagged copies partly (1.1% -> 2.5%); docs/design.md, section 2
 - [x] Release 0.4.0 (runner-up and bootstrap max-T, long-run correlation, charts)
 
-## After 0.4.0
+## 0.5.0 (done)
 
 - [x] Align lagged configurations before the long-run correlation
       (`lead_lag_offsets`, `max_lag=`): one offset per column from the largest
@@ -155,6 +156,7 @@ Given the returns of every strategy variant that was tried:
 - [x] `max_lag` in the audit, report and CLI (`trial_max_lag=`, `--trial-max-lag`);
       a lagged family's real edge fails the max-T haircut unaligned (p = 0.088) and
       passes aligned (p = 0.029); docs/design.md, section 5
+- [x] Release 0.5.0 (lead-lag alignment)
 
 ## Ideas (post-MVP)
 

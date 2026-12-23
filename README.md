@@ -21,7 +21,7 @@ for this problem into a small, tested Python library:
   Markdown, self-contained HTML or JSON, from Python or the `backtest-audit`
   command.
 
-> Status: 0.4.0. The API may change before 1.0. See
+> Status: 0.5.0. The API may change before 1.0. See
 > [ROADMAP.md](ROADMAP.md) for what is next and [CHANGELOG.md](CHANGELOG.md)
 > for what changed.
 
