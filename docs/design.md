@@ -2316,7 +2316,124 @@ delisting date one bar early, which is realistic (delistings are announced) and
 keeps the example inside the missing-return rule of section 7 rather than
 inventing delisting returns.
 
-## 11. Known limitations (all stages)
+## 11. Combinatorial purged cross-validation (`cpcv.py`)
+
+The rest of the package audits a search over configurations whose returns are
+already known. CPCV is for the step before: validating a *fitted model* whose
+out-of-sample returns depend on what it was trained on. It follows Lopez de
+Prado (2018), chapter 7 (purging, embargo) and chapter 12 (CPCV).
+
+### Splits and paths
+
+The `T` rows are cut into `N` contiguous groups whose sizes differ by at most one
+(the first `T mod N` groups are longer, as `np.array_split` does). Every choice
+of `k` test groups is a split, so there are `C(N, k)` of them, enumerated in
+lexicographic order. A given group is in the test set of the splits that choose
+it plus `k - 1` of the other `N - 1` groups, `C(N - 1, k - 1)` of them.
+
+A backtest path needs one out-of-sample prediction for every group, so the
+test sets recombine into
+
+    phi = C(N - 1, k - 1) = k / N * C(N, k)
+
+paths. `path_assignment` gives path `p` the `p`-th split (in lexicographic
+order) that tests each group. Any assignment that uses every (split, group) pair
+exactly once is valid; this one is the book's figure 12.2 and is deterministic,
+which makes the paths reproducible. For `N = 6, k = 2` there are 15 splits and
+5 paths; `k = 1` is unshuffled (purged) k-fold, with a single path.
+
+### Purging
+
+Row `i` carries a label span `[i, e_i]`: the rows whose data the label is
+computed from (`e_i = i + horizon`, cut at `T - 1`, or an explicit `label_end`,
+e.g. where a triple-barrier label resolves). Spans are closed: two spans overlap
+if they share a row. For a block of adjacent test groups covering rows `a..b`,
+the union of the test spans is `[a, m]` with `m = max(e_a, ..., e_b)`, because
+the spans start at consecutive rows. A training row is purged when
+
+    i <= m  and  e_i >= a,
+
+which removes the rows before the block whose labels reach into it and the rows
+after it that start before its last label ends. Adjacent test groups are purged
+as one block, so the embargo below follows the end of the combined block
+instead of falling inside it. The test suite checks the purge against a brute-force pairwise search,
+including that it drops *only* overlapping rows.
+
+`label_end` takes row positions, not timestamps, so the module needs no pandas.
+A caller with a `t1` series of label end times converts it with
+`index.searchsorted(t1, side="right") - 1`.
+
+### Embargo
+
+Purging handles labels. Features can still carry test-period information into
+training rows just after a test block (a 50-bar moving average fitted on the
+row after the block was computed from test prices). The embargo drops
+`embargo` further training rows after `m`, the end of the block's label span,
+as in the book's `PurgedKFold`: training resumes at row `m + embargo + 1`. Rows
+before a block need no embargo, because their features only look back. The
+book suggests about 1% of `T`; the parameter is a row count so the choice is
+explicit and does not change with the sample length. Purged and embargoed rows
+are counted separately on each split.
+
+### Measured effect
+
+`benchmarks/cpcv_leakage.py` runs a model with no real edge: returns are i.i.d.
+normal, row `i`'s label is the sum of the next `h` returns, and the model
+predicts each test row with the label of the nearest training row in time,
+then trades the next bar on its sign. Any model on a slowly drifting feature
+behaves like this. Under plain combinatorial CV, the training rows next to a
+test block have labels that contain the traded bar; after purging, no training
+label shares a bar with a test label, so the expected Sharpe ratio is exactly
+zero. `T = 600`, `N = 10`, `k = 2` (45 splits, 9 paths), 200 samples:
+
+| label horizon | CV | mean path SR (per bar) | losing paths | training rows kept |
+|---:|---|---:|---:|---:|
+| 5 | plain | 0.021 +/- 0.003 | 30% | 100% |
+| 5 | purged | -0.002 +/- 0.003 | 54% | 97% |
+| 20 | plain | 0.048 +/- 0.003 | 13% | 100% |
+| 20 | purged | -0.001 +/- 0.003 | 51% | 87% |
+| 50 | plain | 0.055 +/- 0.002 | 7% | 100% |
+| 50 | purged | 0.002 +/- 0.002 | 48% | 68% |
+
+A per-bar Sharpe ratio of 0.05 is about 0.8 annualised, from noise. The cost is
+training data: with 50-bar labels and 60-row groups, purging keeps 68% of the
+non-test rows. When that is too much, use fewer, longer groups rather than
+skipping the purge. `tests/test_cpcv.py` repeats the `h = 20` case over 30
+samples as an end-to-end test.
+
+### Alternatives considered
+
+- **Walk-forward only.** One path, so one Sharpe ratio with no idea of its
+  spread, and early data is never tested. CPCV keeps the purge and gives `phi`
+  paths; walk-forward remains the right check when the model must never see
+  the future at all (CPCV trains on groups after the test set).
+- **Shuffled k-fold.** Every test row has training neighbours on both sides,
+  which maximises the leak above; purging a shuffled split can remove most of
+  the data.
+- **Embargo as a fraction of `T`.** The book's `pct_embargo`. A row count was
+  chosen because the embargo should match a feature look-back, which is in rows.
+- **A `cross_val_predict`-style driver that fits the model itself.** It would
+  have to know how the model turns predictions into returns. The splitter
+  follows the scikit-learn protocol instead (`split`, `get_n_splits`), so it
+  works with `cross_validate` and `GridSearchCV`, and `paths` takes the
+  per-split test returns from whatever loop the caller runs.
+
+### Limitations
+
+- The paths share training data, so their Sharpe ratios are positively
+  correlated: `sharpe_std` is the spread across paths, not a standard error of
+  `mean_sharpe`.
+- Groups are cut by row count, one row per bar. Panel data with several rows per
+  timestamp must be sorted by time and may have a timestamp split across two
+  groups; pass `label_end` so the purge still sees the overlap, or aggregate to
+  one row per bar.
+- Training on groups after the test set is only harmless if the data-generating
+  process is stationary enough that the future does not teach the model about
+  the past (for example, a regime the model can only learn about later).
+- Purging assumes the label span is the only path from test to training data.
+  Features with longer look-backs than `embargo` still leak.
+
+## 12. Known limitations (all stages)
 
 - The closed-form inference (PSR, MinTRL, DSR, haircuts) assumes i.i.d.
   returns. Autocorrelated returns (e.g. from overlapping holding periods)
