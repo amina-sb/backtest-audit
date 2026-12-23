@@ -296,7 +296,7 @@ def test_purging_removes_the_edge_that_overlapping_labels_fake():
     leaky = np.mean([_nearest_in_time_backtest(seed, purge=False) for seed in range(30)])
     purged = np.mean([_nearest_in_time_backtest(seed, purge=True) for seed in range(30)])
     # Without purging, the training labels next to each test block contain the
-    # bar being traded: a per-bar Sharpe ratio near 0.05 (0.7 annualised) from
+    # bar being traded: a per-bar Sharpe ratio near 0.05 (0.8 annualised) from
     # pure noise. Purged, no training label shares a bar with a test label, so
     # the expected Sharpe ratio is exactly 0. Each mean has a standard error of
     # about 0.007 over the 30 seeds.
