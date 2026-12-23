@@ -2458,6 +2458,8 @@ samples as an end-to-end test.
   half, but not one where it is constant at a non-zero value there: such a
   variance is round-off of either sign, so the Sharpe ratio may come out
   finite and meaningless (section 3, "Flat halves").
+- CPCV paths share training data, so the spread of their Sharpe ratios is not
+  a standard error; groups are cut by row count, one row per bar (section 11).
 - The perturbation test multiplies every numeric column, including columns
   where scaling is meaningless (dummy variables, IDs). Users should pass only
   the market data the pipeline reads.
@@ -2520,6 +2522,7 @@ samples as an end-to-end test.
   Journal* 58(4).
 - Li, J. and Ji, L. (2005). Adjusting Multiple Testing in Multilocus Analyses
   Using the Eigenvalues of a Correlation Matrix. *Heredity* 95(3).
+- Lopez de Prado, M. (2018). *Advances in Financial Machine Learning*. Wiley.
 - Lopez de Prado, M. (2019). A Data Science Solution to the Multiple-Testing
   Crisis in Financial Research. *Journal of Financial Data Science* 1(1).
 - Lopez de Prado, M. and Lewis, M. J. (2019). Detection of False Investment
