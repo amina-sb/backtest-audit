@@ -255,6 +255,36 @@ def test_long_run_trial_correlation_matches_python_api(files, data, capsys):
     assert "DSR benchmark from the long-run correlation of the trials" in md
 
 
+def test_trial_max_lag_matches_python_api(files, data, capsys):
+    argv = ["--trials", files["trials"], "--haircut-method", "maxt", "--effective-trials"]
+    argv += ["--trial-correlation", "long_run", "--trial-max-lag", "3", "-f", "json"]
+    _, out, _ = run(argv, capsys)
+    eff = effective_number_of_trials(data["trials"], correlation="long_run", max_lag=3)
+    expected = audit_backtest(
+        trials=data["trials"],
+        n_trials=eff,
+        haircut_method="maxt",
+        trial_correlation="long_run",
+        trial_max_lag=3,
+    )
+    assert json.loads(out) == json.loads(json.dumps(expected.to_dict()))
+    over = json.loads(out)["overfitting"]
+    assert over["trial_max_lag"] == 3 and over["effective_trials"]["max_lag"] == 3
+
+
+def test_trial_max_lag_needs_the_long_run_correlation(files, capsys):
+    with pytest.raises(SystemExit):
+        main(["--trials", files["trials"], "--haircut-method", "maxt", "--trial-max-lag", "3"])
+    assert "--trial-max-lag needs --trial-correlation long_run" in capsys.readouterr().err
+
+
+def test_trial_max_lag_out_of_range_is_a_clean_error(files, capsys):
+    argv = ["--trials", files["trials"], "--haircut-method", "maxt"]
+    argv += ["--trial-correlation", "long_run", "--trial-max-lag", "100000"]
+    code, _, err = run(argv, capsys)
+    assert code == 2 and "trial_max_lag must be in [0, T / 2)" in err
+
+
 def test_trial_correlation_needs_a_method_that_uses_it(files, capsys):
     with pytest.raises(SystemExit):
         main(["--trials", files["trials"], "--trial-correlation", "long_run"])
