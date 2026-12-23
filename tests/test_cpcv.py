@@ -268,3 +268,37 @@ def test_works_as_cv_argument_of_cross_validate():
     assert np.all(scores["test_score"] > 0.9)
     for train, s in zip(scores["indices"]["train"], cv.splits(300), strict=True):
         np.testing.assert_array_equal(train, s.train)
+
+
+def _nearest_in_time_backtest(seed, purge, t=600, horizon=20):
+    """Mean path Sharpe ratio of a model that leaks only through overlapping labels.
+
+    Returns are i.i.d. noise. Row i's label is the sum of the next ``horizon``
+    returns. The model predicts each test row with the label of the closest
+    training row in time (what any model does on a feature that drifts slowly,
+    such as a long moving average), and the strategy trades the next bar on
+    the sign of that prediction.
+    """
+    rng = np.random.default_rng(seed)
+    r = rng.normal(0.0, 0.01, size=t + horizon)
+    cum = np.concatenate(([0.0], np.cumsum(r)))
+    rows = np.arange(t)
+    label = cum[rows + 1 + horizon] - cum[rows + 1]
+    cv = CombinatorialPurgedCV(n_groups=10, n_test_groups=2, horizon=horizon if purge else 0)
+    test_returns = []
+    for s in cv.splits(t):
+        nearest = s.train[np.abs(s.test[:, None] - s.train[None, :]).argmin(axis=1)]
+        test_returns.append(np.sign(label[nearest]) * r[s.test + 1])
+    return cv.paths(t, test_returns).mean_sharpe
+
+
+def test_purging_removes_the_edge_that_overlapping_labels_fake():
+    leaky = np.mean([_nearest_in_time_backtest(seed, purge=False) for seed in range(30)])
+    purged = np.mean([_nearest_in_time_backtest(seed, purge=True) for seed in range(30)])
+    # Without purging, the training labels next to each test block contain the
+    # bar being traded: a per-bar Sharpe ratio near 0.05 (0.7 annualised) from
+    # pure noise. Purged, no training label shares a bar with a test label, so
+    # the expected Sharpe ratio is exactly 0. Each mean has a standard error of
+    # about 0.007 over the 30 seeds.
+    assert leaky > 0.03
+    assert abs(purged) < 0.02
