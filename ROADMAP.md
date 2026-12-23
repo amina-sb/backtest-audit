@@ -12,8 +12,8 @@ shared-edge PBO grade); 0.4.0 adds the step-down and bootstrap max-T, the
 long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
 configurations that trade the same signal at different delays.
 
-**Next up:** a combinatorial purged cross-validation (CPCV) helper, so a model's
-out-of-sample Sharpe ratio comes as a distribution over backtest paths.
+**Next up:** grade the CPCV path distribution in the report card (deflate the
+best path, probability of a losing path), then a pandas accessor.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -158,12 +158,19 @@ Given the returns of every strategy variant that was tried:
       passes aligned (p = 0.029); docs/design.md, section 5
 - [x] Release 0.5.0 (lead-lag alignment)
 
+## After 0.5.0
+
+- [x] Combinatorial purged cross-validation (`CombinatorialPurgedCV`): purged and
+      embargoed splits, recombination into backtest paths, scikit-learn splitter;
+      purging removes a per-bar Sharpe ratio of 0.048 faked by 20-bar labels on
+      noise (docs/design.md, section 11)
+- [ ] CPCV paths in the report card: Sharpe ratio of each path, share of losing
+      paths, graded
+
 ## Ideas (post-MVP)
 
 - Configurations related at several lags at once (holding periods): one offset
   per column cannot line them up; measure whether a per-component bandwidth helps
-
-- Combinatorial purged cross-validation (CPCV) helper
 - pandas accessor (`df.audit.pbo()`)
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars
