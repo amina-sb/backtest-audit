@@ -11,6 +11,9 @@ across a train/test boundary: a training row just before the test set shares
 most of its label with the first test rows. Every row ``i`` therefore carries a
 label span ``[i, e_i]``, the bars its label is computed from, and a training
 row whose span overlaps the span of a test block is *purged* (dropped).
+Features can leak the other way too: a moving average fitted on rows right
+after a test block was computed from test-period prices. An *embargo* drops a
+further ``h`` training rows after the end of each test block's label span.
 
 Reference
 ---------
@@ -44,12 +47,15 @@ class CPCVSplit:
     n_purged:
         Rows outside the test set dropped from training because their label
         span overlaps a test block's.
+    n_embargoed:
+        Further rows dropped by the embargo after a test block.
     """
 
     train: NDArray[np.int64]
     test: NDArray[np.int64]
     test_groups: tuple[int, ...]
     n_purged: int = 0
+    n_embargoed: int = 0
 
 
 def _positive_int(value: object, name: str, minimum: int) -> int:
@@ -111,11 +117,16 @@ class CombinatorialPurgedCV:
         Label horizon in rows: row ``i``'s label is computed from rows ``i`` to
         ``i + horizon`` (cut at the last row). 0 means labels do not overlap and
         nothing is purged. Overridden by ``label_end`` in :meth:`splits`.
+    embargo:
+        Training rows dropped after the end of each test block's label span.
+        Lopez de Prado suggests about 1% of the rows; set it to the longest
+        look-back of any feature that could carry test-period information.
     """
 
     n_groups: int = 6
     n_test_groups: int = 2
     horizon: int = 0
+    embargo: int = 0
 
     def __post_init__(self) -> None:
         n = _positive_int(self.n_groups, "n_groups", 2)
@@ -125,6 +136,7 @@ class CombinatorialPurgedCV:
         object.__setattr__(self, "n_groups", n)
         object.__setattr__(self, "n_test_groups", k)
         object.__setattr__(self, "horizon", _positive_int(self.horizon, "horizon", 0))
+        object.__setattr__(self, "embargo", _positive_int(self.embargo, "embargo", 0))
 
     @property
     def n_splits(self) -> int:
@@ -164,20 +176,24 @@ class CombinatorialPurgedCV:
         out = []
         for groups in self.test_group_sets():
             in_test = np.zeros(n_obs, dtype=bool)
-            dropped = np.zeros(n_obs, dtype=bool)
+            purged = np.zeros(n_obs, dtype=bool)
+            embargoed = np.zeros(n_obs, dtype=bool)
             for first, last in _test_blocks(groups, bounds):
                 in_test[first : last + 1] = True
                 # The block's labels cover rows first..span_end; a training row
                 # overlaps them if it starts no later and ends no earlier.
                 span_end = int(end[first : last + 1].max())
-                dropped |= (rows <= span_end) & (end >= first)
-            dropped &= ~in_test
+                purged |= (rows <= span_end) & (end >= first)
+                embargoed[span_end + 1 : span_end + 1 + self.embargo] = True
+            purged &= ~in_test
+            embargoed &= ~in_test & ~purged
             out.append(
                 CPCVSplit(
-                    train=np.flatnonzero(~in_test & ~dropped),
+                    train=np.flatnonzero(~(in_test | purged | embargoed)),
                     test=np.flatnonzero(in_test),
                     test_groups=groups,
-                    n_purged=int(dropped.sum()),
+                    n_purged=int(purged.sum()),
+                    n_embargoed=int(embargoed.sum()),
                 )
             )
         return out

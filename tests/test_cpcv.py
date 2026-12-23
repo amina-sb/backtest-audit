@@ -136,6 +136,31 @@ def test_invalid_label_end_is_rejected(end, match):
         CombinatorialPurgedCV(n_groups=5, n_test_groups=1).splits(10, label_end=end)
 
 
-def test_negative_horizon_is_rejected():
-    with pytest.raises(ValueError, match="horizon must be at least 0"):
-        CombinatorialPurgedCV(horizon=-1)
+@pytest.mark.parametrize("name", ["horizon", "embargo"])
+def test_negative_horizon_or_embargo_is_rejected(name):
+    with pytest.raises(ValueError, match=f"{name} must be at least 0"):
+        CombinatorialPurgedCV(**{name: -1})
+
+
+def test_embargo_drops_rows_after_the_label_span_of_each_block():
+    # Test = middle group (rows 10-19); labels end at row 23, so the embargo
+    # of 3 drops rows 24-26 and leaves the rows before the block alone.
+    s = CombinatorialPurgedCV(n_groups=3, n_test_groups=1, horizon=4, embargo=3).splits(30)[1]
+    np.testing.assert_array_equal(s.train, np.r_[0:6, 27:30])
+    assert (s.n_purged, s.n_embargoed) == (8, 3)
+
+
+def test_embargo_without_purging_starts_right_after_the_block():
+    cv = CombinatorialPurgedCV(n_groups=5, n_test_groups=2, embargo=2)
+    s = next(s for s in cv.splits(50) if s.test_groups == (0, 2))
+    np.testing.assert_array_equal(s.train, np.r_[12:20, 32:50])
+    assert (s.n_purged, s.n_embargoed) == (0, 4)
+
+
+def test_embargo_is_cut_at_the_next_test_block_and_the_last_row():
+    cv = CombinatorialPurgedCV(n_groups=4, n_test_groups=2, embargo=15)
+    s = next(s for s in cv.splits(40) if s.test_groups == (1, 3))
+    # After group 1 (rows 10-19) the embargo would reach row 34, but rows
+    # 30-39 are test rows; after group 3 there is nothing left to drop.
+    np.testing.assert_array_equal(s.train, np.arange(10))
+    assert s.n_embargoed == 10
