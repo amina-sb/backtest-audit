@@ -5,7 +5,8 @@ checks per section, and the supporting table behind each section (Sharpe
 ratio against delay, cost or capital). The HTML is a single self-contained
 file with inline CSS and no scripts, so it can be attached to a pull request
 or archived next to the backtest. It also draws the delay, cost and capacity
-curves as inline SVG; the charts add no numbers the tables do not have.
+curves, the PBO rank distribution and the CPCV path Sharpe ratios as inline
+SVG.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
-from backtest_audit._svg import Series, VLine, bar_chart, line_chart
+from backtest_audit._svg import Series, VLine, bar_chart, line_chart, linear_ticks
 from backtest_audit.stats import annualize_sharpe
 
 if TYPE_CHECKING:
@@ -98,6 +99,32 @@ def _detail_table(report: AuditReport, key: str) -> Table | None:
         if a.pbo is not None:
             rows.append(("OOS loss probability of the IS winner", f"{a.pbo.prob_oos_loss:.1%}"))
         return Table(("Quantity", "Value"), rows, frozenset({1}))
+    if key == "cpcv" and report.cpcv is not None:
+        cv = report.cpcv
+        ann = math.sqrt(report.periods_per_year)
+        sr = cv.paths.sharpe[np.isfinite(cv.paths.sharpe)] * ann
+        kind = "HAC" if cv.standard_error == "hac" else "i.i.d."
+        losing = int(np.sum(sr < 0.0))
+        rows = [
+            ("Paths", str(cv.paths.n_paths)),
+            ("Ensemble Sharpe ratio (annualised)", f"{cv.sharpe * ann:.2f}"),
+            (f"Ensemble Sharpe standard error, {kind} (per period)", f"{cv.sharpe_se:.4f}"),
+            ("Ensemble PSR vs 0", f"{cv.psr:.3f}"),
+            (
+                "Path Sharpe ratio, mean +/- spread (annualised)",
+                f"{cv.paths.mean_sharpe * ann:.2f} +/- {cv.paths.sharpe_std * ann:.2f}",
+            ),
+        ]
+        if sr.size:
+            lo, mid, hi = np.min(sr), np.median(sr), np.max(sr)
+            rows.append(
+                (
+                    "Path Sharpe ratio, min / median / max (annualised)",
+                    f"{lo:.2f} / {mid:.2f} / {hi:.2f}",
+                )
+            )
+        rows.append(("Losing paths", f"{losing} of {cv.paths.n_paths}"))
+        return Table(("Quantity", "Value"), rows, frozenset({1}))
     if key == "timing" and report.timing is not None:
         p = report.timing
         rows = [
@@ -165,17 +192,24 @@ def _thresholds(report: AuditReport) -> str:
     pbo_fail = f"fail >= {o.pbo_fail}"
     if o.pbo_shared_edge_loss is not None:
         pbo_fail += f" unless the IS winner loses OOS in <= {o.pbo_shared_edge_loss:.0%}"
+    cpcv = ""
+    if report.cpcv is not None:
+        cpcv = (
+            f"CPCV ensemble PSR pass >= {th.cpcv_psr_pass}, fail < {th.cpcv_psr_fail}; "
+            f"losing CPCV paths pass at none, fail > {th.cpcv_loss_fail:.0%}; "
+        )
     return (
         f"DSR pass >= {o.dsr_pass}, fail < {o.dsr_fail}; PBO pass <= {o.pbo_pass}, "
         f"{pbo_fail}; haircut alpha {o.alpha}; HAC / i.i.d. standard error "
-        f"warn > {o.se_ratio_warn}; break-even cost >= "
+        f"warn > {o.se_ratio_warn}; {cpcv}break-even cost >= "
         f"{th.cost_margin}x assumed; participation <= {th.max_participation:.0%}"
     )
 
 
 def _assumptions(report: AuditReport) -> list[str]:
     out = [f"{report.periods_per_year:g} periods per year"]
-    if report.overfitting is not None and report.overfitting.standard_error == "hac":
+    hac = [a.standard_error == "hac" for a in (report.overfitting, report.cpcv) if a is not None]
+    if any(hac):
         out.append("HAC Sharpe-ratio standard errors")
     if report.overfitting is not None and report.overfitting.effective_trials is not None:
         eff = report.overfitting.effective_trials
@@ -296,6 +330,67 @@ def _overfitting_chart(report: AuditReport) -> str | None:
     )
 
 
+_MAX_PATH_BARS = 40
+
+
+def _path_bins(
+    sharpe: NDArray[np.float64], *, include: Sequence[float] = ()
+) -> tuple[list[float], list[float]]:
+    """Histogram of path Sharpe ratios on round bin edges.
+
+    The bar width is a 1-2-5 step chosen from the spread of the Sharpe ratios
+    alone, and the bars then extend to cover the values in ``include`` (zero,
+    the ensemble), unless that would take more than ``_MAX_PATH_BARS`` bars,
+    when the step is chosen from the whole range. Edges are multiples of the
+    step, so zero is an edge whenever the range spans it and every bar lies on
+    one side of it. Bar ``i`` holds ``[e_i, e_{i+1})``, the top value included
+    in the last bar; heights are shares of the paths.
+    """
+    lo, hi = float(np.min(sharpe)), float(np.max(sharpe))
+    if hi - lo < 1e-9:
+        lo, hi = lo - 0.5, hi + 0.5
+    lo_all, hi_all = min([lo, *include]), max([hi, *include])
+    target = min(max(math.ceil(math.sqrt(sharpe.size)) + 2, 4), 13)
+    ticks = linear_ticks(lo, hi, target)
+    step = ticks[1] - ticks[0]
+    first = math.floor(lo_all / step + 1e-9)
+    last = math.ceil(hi_all / step - 1e-9)
+    if last - first > _MAX_PATH_BARS:
+        edges = linear_ticks(lo_all, hi_all, 13)
+    else:
+        edges = [round(k * step, 12) for k in range(first, last + 1)]
+    idx = np.clip(np.searchsorted(edges, sharpe, side="right") - 1, 0, len(edges) - 2)
+    counts = np.bincount(idx, minlength=len(edges) - 1)
+    return edges, (counts / sharpe.size).tolist()
+
+
+def _cpcv_chart(report: AuditReport) -> str | None:
+    c = report.cpcv
+    if c is None:
+        return None
+    ann = math.sqrt(report.periods_per_year)
+    sr = c.paths.sharpe[np.isfinite(c.paths.sharpe)] * ann
+    if sr.size == 0:
+        return None
+    # Zero and the ensemble stay on the axis so both reference lines are drawn.
+    ensemble = c.sharpe * ann
+    edges, heights = _path_bins(sr, include=(0.0, ensemble))
+    losing = int(np.sum(sr < 0.0))
+    return bar_chart(
+        edges,
+        heights,
+        highlight=[b <= 0.0 for b in edges[1:]],
+        title="Annualised Sharpe ratio of each CPCV path",
+        x_label="Sharpe ratio (ann.)",
+        y_label="Share of paths",
+        vlines=[
+            VLine(0.0, f"{losing} of {c.paths.n_paths} paths lose"),
+            VLine(ensemble, f"ensemble {ensemble:.2f}"),
+        ],
+        y_format=lambda v: f"{100 * v:g}%",
+    )
+
+
 def _timing_chart(report: AuditReport) -> str | None:
     p = report.timing
     if p is None or not np.isfinite(p.sharpe_annualized).any():
@@ -370,6 +465,7 @@ def _capacity_chart(report: AuditReport) -> str | None:
 
 _CHARTS = {
     "overfitting": _overfitting_chart,
+    "cpcv": _cpcv_chart,
     "timing": _timing_chart,
     "costs": _cost_chart,
     "capacity": _capacity_chart,

@@ -2195,7 +2195,8 @@ columns) and differ only in markup, so Markdown and HTML cannot drift apart.
 ### Charts
 
 The HTML report draws the distribution of the in-sample winner's
-out-of-sample rank over the CSCV splits, and three curves: annualised Sharpe
+out-of-sample rank over the CSCV splits, the Sharpe ratios of the CPCV paths,
+and three curves: annualised Sharpe
 ratio against extra execution delay, against one-way cost, and against
 capital (log axis). Each
 sits between the section's checks and its table; the table keeps the exact
@@ -2239,6 +2240,15 @@ charts, because GitHub strips inline SVG from Markdown.
   are shaded, and their share is the PBO exactly: for even `N` the median is
   a bar edge, for odd `N` the median rank is the last shaded bar, and
   tie-averaged half ranks are sent to the side the PBO counts them on.
+- *CPCV: a histogram of the path Sharpe ratios on round edges.* The usual
+  5-9 paths are too few for a density, and a sorted dot plot would need a
+  labelled horizontal line for the ensemble, which `_svg.py` does not draw.
+  Edges are multiples of a 1-2-5 step, so zero is always an edge and the
+  shaded (losing) bars hold exactly the losing share; the step comes from the
+  spread of the paths, and the axis then extends to zero and the ensemble
+  Sharpe ratio (which can lie outside the paths' range, since averaging lowers
+  the volatility) so both reference lines are drawn, unless that takes more
+  than 40 bars. The grading itself is in section 11.
 
 Limitations: no hover values (no scripts), so exact numbers stay in the
 tables; text is sized in view-box units and shrinks with the chart on narrow

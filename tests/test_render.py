@@ -11,7 +11,7 @@ import pytest
 from backtest_audit import SlippageModel
 from backtest_audit.bootstrap import SharpeInterval
 from backtest_audit.overfitting import Check
-from backtest_audit.render import _rank_bins
+from backtest_audit.render import _path_bins, _rank_bins
 from backtest_audit.report import Section, audit_backtest
 
 SVG = "http://www.w3.org/2000/svg"
@@ -258,3 +258,56 @@ def test_overfitting_chart_shades_the_pbo(full_report):
     assert _ref_labels(svg) == [f"PBO {pbo:.1%} at or below the median"]
     classes = [r.attrib["class"] for r in svg.iterfind(f"{{{SVG}}}rect")]
     assert "bar alt" in classes and "bar" in classes
+
+
+@pytest.fixture(scope="module")
+def cpcv_report():
+    rng = np.random.default_rng(8)
+    common = rng.normal(0.0, 0.01, size=(800, 1))
+    drift = np.array([0.0012, 0.0009, -0.0011, 0.0007, 0.001, 0.0008, 0.0011])
+    return audit_backtest(cpcv_paths=common + rng.normal(0.0, 0.003, size=(800, 7)) + drift)
+
+
+def test_markdown_shows_the_cpcv_paths(cpcv_report):
+    md = cpcv_report.to_markdown()
+    assert "## Cross-validated model (CPCV):" in md
+    assert f"| Ensemble PSR vs 0 | {cpcv_report.cpcv.psr:.3f} |" in md
+    losing = int(np.sum(cpcv_report.cpcv.paths.sharpe < 0))
+    assert losing == 1 and "| Losing paths | 1 of 7 |" in md
+    assert "losing CPCV paths pass at none, fail > 30%" in md
+
+
+def test_cpcv_thresholds_and_hac_only_appear_with_the_section(full_report, cpcv_report):
+    assert "CPCV" not in full_report.to_markdown()
+    m = cpcv_report.cpcv.paths.returns
+    md = audit_backtest(cpcv_paths=m, standard_error="hac").to_markdown()
+    assert "HAC Sharpe-ratio standard errors" in md
+    assert "Ensemble Sharpe standard error, HAC (per period)" in md
+
+
+def test_html_charts_the_cpcv_path_sharpe_ratios(cpcv_report):
+    svg = _figures(cpcv_report.to_html())["Cross-validated model (CPCV)"]
+    ensemble = cpcv_report.cpcv.sharpe * math.sqrt(252)
+    assert _ref_labels(svg) == ["1 of 7 paths lose", f"ensemble {ensemble:.2f}"]
+    classes = [r.attrib["class"] for r in svg.iterfind(f"{{{SVG}}}rect")]
+    assert classes.count("bar alt") == 1
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_path_bars_split_at_zero_and_sum_to_one(seed):
+    rng = np.random.default_rng(seed)
+    sr = rng.normal(0.3, 0.6, size=int(rng.integers(3, 40)))
+    edges, heights = _path_bins(sr, include=(0.0,))
+    assert 0.0 in edges
+    assert sum(heights) == pytest.approx(1.0)
+    below = sum(h for h, hi in zip(heights, edges[1:], strict=True) if hi <= 0.0)
+    assert below == pytest.approx(np.mean(sr < 0.0))
+
+
+def test_path_bars_reach_far_reference_values_without_thousands_of_bars():
+    sr = np.array([1.50, 1.51, 1.52, 1.53])
+    edges, heights = _path_bins(sr, include=(0.0,))
+    assert edges[0] <= 0.0 and edges[-1] >= 1.53
+    assert len(heights) <= 40
+    edges, heights = _path_bins(np.array([0.8]))
+    assert len(heights) >= 1 and sum(heights) == pytest.approx(1.0)

@@ -24,6 +24,10 @@ All notable changes to this project are documented here. The format follows
   `ReportThresholds`, result on `AuditReport.cpcv` (`CPCVAudit`) and in the
   JSON. `CPCVPaths.from_returns` builds paths from a saved `(T, n_paths)`
   matrix, `CPCVPaths.mean_returns` gives the ensemble.
+- CPCV section in the Markdown and HTML reports: ensemble and path Sharpe ratios,
+  losing count, CPCV thresholds in the footer, and in the HTML a histogram of
+  the annualised path Sharpe ratios with zero and the ensemble marked.
+- `--cpcv-paths FILE` on the command line, one column per path.
 - `benchmarks/cpcv_grades.py`: grade frequencies on null, weak-edge and leaky
   models; the null pass rate is 7%, because cross-validated scores are
   correlated through shared training data (docs/design.md, section 11).

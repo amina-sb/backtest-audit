@@ -12,8 +12,7 @@ shared-edge PBO grade); 0.4.0 adds the step-down and bootstrap max-T, the
 long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
 configurations that trade the same signal at different delays.
 
-**Next up:** show the CPCV section in the rendered reports and the command
-line, then a pandas accessor.
+**Next up:** release 0.6.0 with CPCV, then a pandas accessor.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -167,8 +166,9 @@ Given the returns of every strategy variant that was tried:
 - [x] CPCV paths in the report card: PSR of the path ensemble and share of losing
       paths, graded (`audit_backtest(cpcv_paths=...)`); null pass rate measured
       at 7% (docs/design.md, section 11)
-- [ ] CPCV section in the Markdown and HTML reports (path table, histogram of the
+- [x] CPCV section in the Markdown and HTML reports (path table, histogram of the
       path Sharpe ratios) and `--cpcv-paths` on the command line
+- [ ] Release 0.6.0 (CPCV splitter and graded paths)
 
 ## Ideas (post-MVP)
 

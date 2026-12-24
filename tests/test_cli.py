@@ -313,6 +313,49 @@ def test_bootstrap_maxt_haircut_matches_python_api(files, data, capsys):
     assert "bootstrap max-T-adjusted p-value" in out
 
 
+def _cpcv_paths():
+    rng = np.random.default_rng(12)
+    common = rng.normal(0.0, 0.01, size=(600, 1))
+    return common + rng.normal(0.0, 0.003, size=(600, 5)) + 0.0008
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown", "json"])
+def test_cpcv_paths_match_python_api(tmp_path, capsys, fmt):
+    m = _cpcv_paths()
+    path = write_csv(tmp_path / "paths.csv", m, [f"path{i}" for i in range(5)])
+    code, out, _ = run(["--cpcv-paths", path, "-f", fmt], capsys)
+    expected = audit_backtest(cpcv_paths=m)
+    assert code == (1 if expected.grade == "fail" else 0)
+    if fmt == "json":
+        assert json.loads(out) == json.loads(json.dumps(expected.to_dict()))
+    elif fmt == "markdown":
+        assert out == expected.to_markdown()
+    else:
+        assert out == expected.summary() + "\n"
+        assert "Cross-validated model (CPCV)" in out
+
+
+def test_cpcv_paths_with_trials_and_hac(files, data, tmp_path, capsys):
+    m = _cpcv_paths()
+    path = write_csv(tmp_path / "paths.csv", m, [f"p{i}" for i in range(5)], dates=False)
+    argv = ["--trials", files["trials"], "--cpcv-paths", path, "--standard-error", "hac"]
+    code, out, _ = run([*argv, "-f", "json"], capsys)
+    expected = audit_backtest(trials=data["trials"], cpcv_paths=m, standard_error="hac")
+    d = json.loads(out)
+    assert [s["key"] for s in d["sections"]] == ["overfitting", "cpcv"]
+    assert d["cpcv"]["psr"] == pytest.approx(expected.cpcv.psr)
+    assert d["cpcv"]["standard_error"] == "hac"
+
+
+def test_cpcv_paths_with_missing_cells_name_the_file(tmp_path, capsys):
+    m = _cpcv_paths()
+    m[10, 2] = np.nan
+    path = write_csv(tmp_path / "paths.csv", m, [f"p{i}" for i in range(5)])
+    code, _, err = run(["--cpcv-paths", path], capsys)
+    assert code == 2
+    assert "paths.csv" in err and "NaN" in err
+
+
 def test_no_interval_without_the_option(files, capsys):
     _, out, _ = run(["--trials", files["trials"], "-f", "json"], capsys)
     assert json.loads(out)["overfitting"]["sharpe_interval"] is None
