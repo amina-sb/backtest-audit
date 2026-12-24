@@ -179,6 +179,14 @@ Given the returns of every strategy variant that was tried:
 - [x] Opt-in Nadeau-Bengio correction of the CPCV ensemble PSR
       (`cpcv_correction="nadeau_bengio"`): null pass rate 6% -> 3-4% on fitted
       models, at about 10 points of power (docs/design.md, section 11)
+- [ ] Wheels CI is red on macOS arm64 (cp310, NumPy 2.2.6 on Accelerate): the
+      step-down max-T closed-form test gets 0.171 and 0.0148 where the exact
+      values are 0.179 and 0.0171, 3.5 and 12 Monte Carlo standard deviations
+      off (1.1-1.3% relative over 200 seeds on Linux); other platforms pass.
+      Ruled out: the eigendecomposition of the equicorrelated matrix (its
+      factor reconstructs the matrix there). Next: compare the BLAS product
+      that turns standard normals into correlated draws with a non-BLAS one on
+      that runner
 
 ## Ideas (post-MVP)
 
