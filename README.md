@@ -541,7 +541,7 @@ label like "the next 10-bar return" cannot leak from the test set into training.
 
 ```python
 import numpy as np
-from backtest_audit import CombinatorialPurgedCV, annualize_sharpe
+from backtest_audit import CombinatorialPurgedCV, annualize_sharpe, audit_backtest
 
 rng = np.random.default_rng(1)
 n, h = 1_500, 10
@@ -569,16 +569,27 @@ print(
 paths = cv.paths(rows.size, test_returns)
 print(paths.summary())
 print("annualised:", " ".join(f"{annualize_sharpe(sr):.2f}" for sr in np.sort(paths.sharpe)))
+print(audit_backtest(cpcv_paths=paths).summary())
 ```
 
 ```text
 28 splits; first one purged 10 and embargoed 5 training rows
 7 CPCV paths: Sharpe ratio 0.011 +/- 0.017 (min -0.008, max 0.047), 14% of paths lose money
 annualised: -0.13 0.03 0.06 0.10 0.21 0.25 0.74
+Backtest audit: WARN
+  Cross-validated model (CPCV) [WARN]
+    [WARN] cpcv_psr: PSR vs 0 0.716 for the equal-weight ensemble of 7 paths (annualised Sharpe 0.24, i.i.d. standard error)
+    [WARN] cpcv_losing_paths: 1 of 7 paths lose money; annualised path Sharpe ratios -0.13 to 0.74
 ```
 
 The same model, on the same data, could have shown a walk-forward Sharpe ratio
-anywhere from -0.13 to 0.74. The splitter also follows the scikit-learn
+anywhere from -0.13 to 0.74. The report card grades the paths: the PSR of their
+equal-weight ensemble (each row averaged over the models that tested it, which
+uses every row once and does not reward a lucky path), and the share of losing
+paths, which fails above 30%. Here the edge is real but too weak to show in six
+years of data. On a model with no edge the ensemble PSR passes in about 7% of
+samples rather than 5%, because cross-validated scores share training data
+(docs/design.md, section 11). The splitter also follows the scikit-learn
 protocol, so `cv=CombinatorialPurgedCV(...)` works in `cross_validate` and
 `GridSearchCV`. Without purging, overlapping labels fake an edge from pure
 noise (about 0.8 annualised with 20-bar labels; docs/design.md, section 11).
@@ -699,7 +710,8 @@ and the true cost is likely higher.
 the trial matrix enables the overfitting checks, the selected strategy's
 positions and returns enable the timing and cost checks, a price panel enables
 the survivorship hints, and a `SlippageModel` with the capital you intend to
-deploy enables the capacity check. The overall grade is the worst section grade.
+deploy enables the capacity check. The paths of a cross-validated model
+(`cpcv_paths=`, above) enable the CPCV checks. The overall grade is the worst section grade.
 
 ```python
 import numpy as np
@@ -756,8 +768,8 @@ survivorship checks never grade worse than `warn` for this reason.
 `report.to_markdown()` and `report.to_html()` render the same content with the
 tables behind each section; the HTML is a single file with inline CSS and no
 scripts, and also charts, as inline SVG, the out-of-sample rank of the
-in-sample winner over the CSCV splits and the Sharpe ratio against execution
-delay, cost and capital, with the assumed cost, deployed capital and
+in-sample winner over the CSCV splits, the Sharpe ratios of the CPCV paths and
+the Sharpe ratio against execution delay, cost and capital, with the assumed cost, deployed capital and
 break-even marked. `report.to_dict()` is strict JSON. Thresholds live in
 `ReportThresholds`.
 
@@ -794,13 +806,15 @@ The format follows the `--output` extension (`.md`, `.html`, `.json`, else
 text) or `--format`. The exit status is `1` when the overall grade reaches
 `--fail-on` (`fail` by default, or `warn`/`never`) and `2` for bad input, so
 the command can gate a research pipeline. `--jobs N` runs the PBO on `N`
-threads. `--standard-error hac` grades the overfitting section with HAC
-standard errors, for strategies with overlapping holding periods or other
+threads. `--standard-error hac` grades the overfitting and CPCV sections with
+HAC standard errors, for strategies with overlapping holding periods or other
 autocorrelated returns. `--interval percentile|studentized` adds a 95%
 block-bootstrap interval of the selected Sharpe ratio to the report (reported,
 not graded; `--seed` fixes its resamples). `--effective-trials` deflates the
 Sharpe ratio against the expected best of the correlated configurations.
-`backtest-audit --help` lists every option.
+`--cpcv-paths paths.csv` grades a cross-validated model from a table with one
+column per path (`CPCVPaths.returns`). `backtest-audit --help` lists every
+option.
 
 ### End-to-end example
 
@@ -891,13 +905,13 @@ this exact command and checks that the output above is current.
 | `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL, with a serial-dependence check; `standard_error="hac"` grades with HAC errors, `n_trials=effective_number_of_trials(...)` deflates against correlated trials |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
-| `CombinatorialPurgedCV(n_groups=6, n_test_groups=2, horizon=0, embargo=0)` | Purged and embargoed combinatorial splits (`.splits(T, label_end=None)`, scikit-learn `.split(X)`) and their recombination into backtest paths (`.paths(T, test_returns)`) |
+| `CombinatorialPurgedCV(n_groups=6, n_test_groups=2, horizon=0, embargo=0)` | Purged and embargoed combinatorial splits (`.splits(T, label_end=None)`, scikit-learn `.split(X)`) and their recombination into backtest paths (`.paths(T, test_returns)`, or `CPCVPaths.from_returns(matrix)` for saved paths) |
 | `survivorship_hints(panel, periods_per_year=252)` | Universe entries/exits, gaps and survivorship-bias warnings |
 | `turnover(positions, initial=0.0)` | Traded fraction of capital per bar |
 | `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume)` | Commission + half-spread + square-root impact; `.cost()` and `.participation()` per bar |
 | `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)` |
-| `audit_backtest(trials=..., positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
+| `audit_backtest(trials=..., cpcv_paths=..., positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
 | `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error |
 | `sharpe_hac_standard_error(returns, prewhiten=False)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio |
 | `optimal_block_length(returns, kind="stationary")` / `stationary_bootstrap_indices(T, b, n_boot)` / `circular_block_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |
