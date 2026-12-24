@@ -7,6 +7,8 @@ and collects them into an :class:`AuditReport` of sections:
 Section                   Inputs                                      Check(s)
 ========================  ==========================================  =====================
 ``overfitting``           ``trials``                                  :func:`audit_overfitting`
+``cpcv``                  ``cpcv_paths``                              PSR of the path ensemble,
+                                                                      share of losing paths
 ``timing``                ``positions`` + ``returns``                 :func:`signal_delay_profile`
 ``survivorship``          ``universe``                                :func:`survivorship_hints`
 ``costs``                 ``positions`` + ``returns``                 :func:`cost_sensitivity`
@@ -25,9 +27,12 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+import numpy as np
 from numpy.typing import ArrayLike
 
 from backtest_audit.costs import DEFAULT_COSTS_BPS, CostSensitivity, cost_sensitivity
+from backtest_audit.cpcv import CPCVPaths
+from backtest_audit.hac import sharpe_hac_standard_error
 from backtest_audit.haircut import HaircutMethod
 from backtest_audit.haircut_bootstrap import BootstrapHaircutMethod
 from backtest_audit.leakage import DelayProfile, signal_delay_profile
@@ -42,12 +47,13 @@ from backtest_audit.overfitting import (
     audit_overfitting,
 )
 from backtest_audit.render import to_html, to_markdown
+from backtest_audit.sharpe import probabilistic_sharpe_ratio, sharpe_standard_error
 from backtest_audit.slippage import CapacityCurve, SlippageModel, capacity_curve
-from backtest_audit.stats import annualize_sharpe
+from backtest_audit.stats import annualize_sharpe, return_moments
 from backtest_audit.survivorship import SurvivorshipReport, survivorship_hints
 from backtest_audit.trials import EffectiveTrials, TrialCorrelation
 
-__all__ = ["AuditReport", "ReportThresholds", "Section", "audit_backtest"]
+__all__ = ["AuditReport", "CPCVAudit", "ReportThresholds", "Section", "audit_backtest"]
 
 # Capital levels shown in the capacity table, as multiples of the deployed capital.
 _CAPITAL_GRID = (0.1, 0.3, 1.0, 3.0, 10.0)
@@ -68,11 +74,20 @@ class ReportThresholds:
         Largest single-bar participation rate at the deployed capital before
         the capacity section warns. The square-root impact law is fitted on
         participation up to about 10%.
+    cpcv_psr_pass, cpcv_psr_fail:
+        PSR vs 0 of the CPCV path ensemble at or above ``cpcv_psr_pass``
+        passes; below ``cpcv_psr_fail`` fails.
+    cpcv_loss_fail:
+        The CPCV section passes the losing-paths check only when no path loses
+        money, warns up to this share of losing paths and fails above it.
     """
 
     overfitting: Thresholds = field(default_factory=Thresholds)
     cost_margin: float = 2.0
     max_participation: float = 0.1
+    cpcv_psr_pass: float = 0.95
+    cpcv_psr_fail: float = 0.5
+    cpcv_loss_fail: float = 0.3
 
 
 @dataclass(frozen=True)
@@ -98,6 +113,56 @@ def _worst(grades: Any) -> Grade:
 
 
 @dataclass(frozen=True)
+class CPCVAudit:
+    """CPCV paths with the statistics the report card grades.
+
+    Attributes
+    ----------
+    paths:
+        The out-of-sample paths.
+    sharpe:
+        Per-period Sharpe ratio of the equal-weight path ensemble,
+        :attr:`CPCVPaths.mean_returns`.
+    sharpe_se:
+        Its standard error, of the kind named by ``standard_error``.
+    psr:
+        Probability that the ensemble's true Sharpe ratio is above zero.
+    standard_error:
+        ``"iid"`` (with skew and kurtosis) or ``"hac"``.
+    """
+
+    paths: CPCVPaths
+    sharpe: float
+    sharpe_se: float
+    psr: float
+    standard_error: StandardError
+
+    @classmethod
+    def from_paths(cls, paths: CPCVPaths, *, standard_error: StandardError = "iid") -> CPCVAudit:
+        ensemble = paths.mean_returns
+        mo = return_moments(ensemble)
+        if standard_error == "hac":
+            if mo.n_obs < 10:
+                raise ValueError("the HAC standard error needs at least 10 rows of CPCV paths")
+            se = sharpe_hac_standard_error(ensemble)
+        elif standard_error == "iid":
+            se = sharpe_standard_error(mo.sharpe, mo.n_obs, skew=mo.skew, kurtosis=mo.kurtosis)
+        else:
+            raise ValueError(f"standard_error must be 'iid' or 'hac', got {standard_error!r}")
+        psr = probabilistic_sharpe_ratio(mo.sharpe, mo.n_obs, standard_error=se)
+        return cls(paths, mo.sharpe, se, psr, standard_error)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            **self.paths.to_dict(),
+            "ensemble_sharpe": self.sharpe,
+            "ensemble_sharpe_se": self.sharpe_se,
+            "psr": self.psr,
+            "standard_error": self.standard_error,
+        }
+
+
+@dataclass(frozen=True)
 class AuditReport:
     """Graded result of :func:`audit_backtest`.
 
@@ -110,6 +175,7 @@ class AuditReport:
     cost_bps: float | None = None
     capital: float | None = None
     overfitting: OverfittingAudit | None = None
+    cpcv: CPCVAudit | None = None
     timing: DelayProfile | None = None
     survivorship: SurvivorshipReport | None = None
     costs: CostSensitivity | None = None
@@ -156,9 +222,10 @@ class AuditReport:
     def to_dict(self) -> dict[str, Any]:
         """JSON-friendly dictionary of grades and checks.
 
-        ``overfitting`` holds :meth:`OverfittingAudit.to_dict` when that
-        section ran. Non-finite values (an infinite minimum track record, say)
-        are written as ``None`` so that the output is strict JSON.
+        ``overfitting`` and ``cpcv`` hold :meth:`OverfittingAudit.to_dict`
+        and :meth:`CPCVAudit.to_dict` when those sections ran. Non-finite
+        values (an infinite minimum track record, say) are written as ``None``
+        so that the output is strict JSON.
         """
         return {
             "grade": self.grade,
@@ -180,6 +247,7 @@ class AuditReport:
             "overfitting": None
             if self.overfitting is None
             else _finite(self.overfitting.to_dict()),
+            "cpcv": None if self.cpcv is None else _finite(self.cpcv.to_dict()),
             "thresholds": asdict(self.thresholds),
         }
 
@@ -193,6 +261,42 @@ def _finite(obj: Any) -> Any:
     if isinstance(obj, list):
         return [_finite(v) for v in obj]
     return obj
+
+
+def _cpcv_section(audit: CPCVAudit, ppy: float, th: ReportThresholds) -> Section:
+    p = audit.paths
+    psr_grade: Grade
+    if audit.psr >= th.cpcv_psr_pass:
+        psr_grade = "pass"
+    elif audit.psr < th.cpcv_psr_fail:
+        psr_grade = "fail"
+    else:
+        psr_grade = "warn"
+    kind = "HAC" if audit.standard_error == "hac" else "i.i.d."
+    psr = Check(
+        "cpcv_psr",
+        audit.psr,
+        psr_grade,
+        f"PSR vs 0 {audit.psr:.3f} for the equal-weight ensemble of {p.n_paths} paths "
+        f"(annualised Sharpe {annualize_sharpe(audit.sharpe, ppy):.2f}, {kind} standard error)",
+    )
+    losing = int(np.sum(p.sharpe < 0.0))
+    loss_grade: Grade
+    if losing == 0:
+        loss_grade = "pass"
+    elif p.prob_loss > th.cpcv_loss_fail:
+        loss_grade = "fail"
+    else:
+        loss_grade = "warn"
+    lo, hi = (annualize_sharpe(float(f(p.sharpe)), ppy) for f in (np.nanmin, np.nanmax))
+    loss = Check(
+        "cpcv_losing_paths",
+        p.prob_loss,
+        loss_grade,
+        f"{losing} of {p.n_paths} paths lose money; annualised path Sharpe ratios "
+        f"{lo:.2f} to {hi:.2f}",
+    )
+    return Section("cpcv", "Cross-validated model (CPCV)", (psr, loss))
 
 
 def _timing_section(profile: DelayProfile) -> Section:
@@ -307,6 +411,7 @@ def audit_backtest(
     seed: int | None = 0,
     trial_correlation: TrialCorrelation = "returns",
     trial_max_lag: int = 0,
+    cpcv_paths: CPCVPaths | ArrayLike | None = None,
 ) -> AuditReport:
     """Run every applicable check on a backtest and grade the result.
 
@@ -355,6 +460,14 @@ def audit_backtest(
         ``"returns"`` or ``"long_run"``, and the longest delay between
         configurations to align before the long-run one (see
         :func:`audit_overfitting`).
+    cpcv_paths:
+        Out-of-sample paths of a model validated with
+        :class:`~backtest_audit.cpcv.CombinatorialPurgedCV`, or their returns
+        as a ``(T, n_paths)`` matrix. Enables the CPCV section, which tests the
+        equal-weight ensemble of the paths with the PSR (using
+        ``standard_error``) and counts the losing paths. It does not deflate
+        for a search over models: pass each candidate's ensemble returns as
+        ``trials`` for that.
     """
     th = thresholds or ReportThresholds()
     if (positions is None) != (returns is None):
@@ -367,11 +480,12 @@ def audit_backtest(
         raise ValueError("cost_bps must be a non-negative number")
     if capital is not None and not (math.isfinite(capital) and capital > 0):
         raise ValueError("capital must be a positive number")
-    if trials is None and positions is None and universe is None:
-        raise ValueError("nothing to audit: pass trials, positions/returns or universe")
+    if trials is None and positions is None and universe is None and cpcv_paths is None:
+        raise ValueError("nothing to audit: pass trials, cpcv_paths, positions/returns or universe")
 
     sections: list[Section] = []
     overfit = timing = surv = costs = cap = None
+    cpcv: CPCVAudit | None = None
     if trials is not None:
         overfit = audit_overfitting(
             trials,
@@ -388,6 +502,12 @@ def audit_backtest(
             trial_max_lag=trial_max_lag,
         )
         sections.append(Section("overfitting", "Overfitting", tuple(overfit.checks())))
+    if cpcv_paths is not None:
+        paths = (
+            cpcv_paths if isinstance(cpcv_paths, CPCVPaths) else CPCVPaths.from_returns(cpcv_paths)
+        )
+        cpcv = CPCVAudit.from_paths(paths, standard_error=standard_error)
+        sections.append(_cpcv_section(cpcv, periods_per_year, th))
     if positions is not None:
         timing = signal_delay_profile(positions, returns, periods_per_year=periods_per_year)
         sections.append(_timing_section(timing))
@@ -416,6 +536,7 @@ def audit_backtest(
         cost_bps=float(cost_bps) if positions is not None else None,
         capital=None if capital is None else float(capital),
         overfitting=overfit,
+        cpcv=cpcv,
         timing=timing,
         survivorship=surv,
         costs=costs,

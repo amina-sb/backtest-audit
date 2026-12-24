@@ -4,8 +4,17 @@ import math
 import numpy as np
 import pytest
 
-from backtest_audit import SlippageModel, audit_overfitting, effective_number_of_trials
-from backtest_audit.report import ReportThresholds, audit_backtest
+from backtest_audit import (
+    CombinatorialPurgedCV,
+    CPCVPaths,
+    SlippageModel,
+    audit_overfitting,
+    effective_number_of_trials,
+    probabilistic_sharpe_ratio,
+    sharpe_hac_standard_error,
+)
+from backtest_audit.report import CPCVAudit, ReportThresholds, audit_backtest
+from backtest_audit.stats import return_moments
 
 
 @pytest.fixture(scope="module")
@@ -208,6 +217,106 @@ def test_summary_lists_every_check(edge_trials, momentum):
     for s in rep.sections:
         for c in s.checks:
             assert c.name in text
+
+
+def _paths(drifts, t=1_000, seed=5):
+    """Path returns sharing one noise series plus a per-path component, so each
+    path's mean is close to its drift."""
+    rng = np.random.default_rng(seed)
+    common = rng.normal(0.0, 0.01, size=(t, 1))
+    own = rng.normal(0.0, 0.002, size=(t, len(drifts)))
+    return common + own + np.asarray(drifts)
+
+
+def test_cpcv_section_tests_the_path_ensemble():
+    m = _paths([0.001, 0.0012, 0.0008, 0.0011, 0.0009])
+    rep = audit_backtest(cpcv_paths=m)
+    assert [s.key for s in rep.sections] == ["cpcv"]
+    a = rep.cpcv
+    assert a is not None and a.paths.n_paths == 5
+    mo = return_moments(m.mean(axis=1))
+    expected = probabilistic_sharpe_ratio(mo.sharpe, mo.n_obs, skew=mo.skew, kurtosis=mo.kurtosis)
+    assert a.sharpe == pytest.approx(mo.sharpe)
+    assert a.psr == pytest.approx(expected)
+    assert rep.section("cpcv").grade == "pass"
+
+
+def test_cpcv_section_uses_the_report_standard_error():
+    m = _paths([0.0005, 0.0006, 0.0004])
+    a = audit_backtest(cpcv_paths=m, standard_error="hac").cpcv
+    assert a is not None and a.standard_error == "hac"
+    assert a.sharpe_se == pytest.approx(sharpe_hac_standard_error(m.mean(axis=1)))
+    assert "HAC standard error" in audit_backtest(cpcv_paths=m, standard_error="hac").summary()
+
+
+def test_cpcv_paths_object_and_matrix_agree():
+    t = 600
+    cv = CombinatorialPurgedCV(n_groups=6, n_test_groups=2)
+    rng = np.random.default_rng(2)
+    paths = cv.paths(t, [rng.normal(0.0005, 0.01, s.test.size) for s in cv.splits(t)])
+    a = audit_backtest(cpcv_paths=paths).cpcv
+    b = audit_backtest(cpcv_paths=paths.returns).cpcv
+    assert a is not None and b is not None
+    assert a.paths is paths
+    assert a.psr == b.psr
+
+
+@pytest.mark.parametrize(
+    ("drifts", "psr_grade"),
+    [
+        ([0.001] * 4, "pass"),
+        ([0.0001] * 4, "warn"),
+        ([-0.0005] * 4, "fail"),
+    ],
+)
+def test_cpcv_psr_grade(drifts, psr_grade):
+    sec = audit_backtest(cpcv_paths=_paths(drifts, t=500)).section("cpcv")
+    assert sec.checks[0].name == "cpcv_psr"
+    assert sec.checks[0].grade == psr_grade
+
+
+@pytest.mark.parametrize(
+    ("n_losing", "grade"),
+    [(0, "pass"), (1, "warn"), (3, "warn"), (4, "fail")],
+)
+def test_cpcv_losing_paths_grade(n_losing, grade):
+    # Ten paths; the default fails above 30% losing.
+    drifts = [-0.003] * n_losing + [0.003] * (10 - n_losing)
+    check = audit_backtest(cpcv_paths=_paths(drifts)).section("cpcv").checks[1]
+    assert check.name == "cpcv_losing_paths"
+    assert check.value == pytest.approx(n_losing / 10)
+    assert check.grade == grade
+    assert check.detail.startswith(f"{n_losing} of 10 paths lose money")
+
+
+def test_cpcv_thresholds_are_configurable():
+    m = _paths([-0.003] + [0.003] * 4)
+    default = audit_backtest(cpcv_paths=m)
+    assert [c.grade for c in default.section("cpcv").checks] == ["pass", "warn"]
+    strict = ReportThresholds(cpcv_loss_fail=0.1, cpcv_psr_pass=default.cpcv.psr + 1e-9)
+    sec = audit_backtest(cpcv_paths=m, thresholds=strict).section("cpcv")
+    assert [c.grade for c in sec.checks] == ["warn", "fail"]
+
+
+def test_cpcv_section_follows_overfitting_and_is_in_the_json(edge_trials):
+    m = _paths([0.001, 0.0012, 0.0008], t=edge_trials.shape[0])
+    rep = audit_backtest(trials=edge_trials, cpcv_paths=m)
+    assert [s.key for s in rep.sections] == ["overfitting", "cpcv"]
+    d = json.loads(json.dumps(rep.to_dict(), allow_nan=False))
+    assert d["cpcv"]["n_paths"] == 3
+    assert d["cpcv"]["psr"] == pytest.approx(rep.cpcv.psr)
+    assert d["cpcv"]["standard_error"] == "iid"
+    assert audit_backtest(trials=edge_trials).to_dict()["cpcv"] is None
+
+
+def test_cpcv_audit_rejects_flat_or_short_paths():
+    with pytest.raises(ValueError, match="zero variance"):
+        audit_backtest(cpcv_paths=np.zeros((50, 3)))
+    short = CPCVPaths.from_returns(_paths([0.001, 0.002], t=8))
+    with pytest.raises(ValueError, match="at least 10 rows"):
+        CPCVAudit.from_paths(short, standard_error="hac")
+    with pytest.raises(ValueError, match="'iid' or 'hac'"):
+        CPCVAudit.from_paths(short, standard_error="newey")  # type: ignore[arg-type]
 
 
 def test_unknown_section_raises(edge_trials):
