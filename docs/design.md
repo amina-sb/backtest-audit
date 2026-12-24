@@ -2401,6 +2401,92 @@ non-test rows. When that is too much, use fewer, longer groups rather than
 skipping the purge. `tests/test_cpcv.py` repeats the `h = 20` case over 30
 samples as an end-to-end test.
 
+### Grading the paths (report card)
+
+`audit_backtest(cpcv_paths=...)` adds a `cpcv` section with two checks. It
+takes a `CPCVPaths` or a `(T, phi)` matrix of path returns
+(`CPCVPaths.from_returns`), since paths are often saved by the loop that fitted
+the models.
+
+**`cpcv_psr`.** The probabilistic Sharpe ratio (section 2) against zero of the
+*path ensemble*, the row-wise mean of the path returns
+(`CPCVPaths.mean_returns`). Row `t` is tested by `phi` models, one per path, so
+the ensemble is the out-of-sample backtest of an equal-weight blend of them. It
+uses each of the `T` rows once, so `T` is the right sample size for the PSR,
+and its standard error follows the report's `standard_error` (i.i.d. with skew
+and kurtosis, or HAC). Pass at PSR >= 0.95, fail below 0.5, as for the DSR.
+
+**`cpcv_losing_paths`.** The share of paths with a negative Sharpe ratio. Pass
+when no path loses, warn up to 30%, fail above. With the usual `phi` of 5-9 this
+fails two losing paths of 5 or three of 7-9. It is a robustness check, not a
+test: under no edge the paths are strongly correlated, and in 21-23% of the
+simulated null samples below no path loses at all.
+
+Measured with `benchmarks/cpcv_grades.py`, 500 samples per row, grades as
+pass / warn / fail. A linear model on a slow AR(1) predictor plus eight useless
+features (the README example), 10-bar labels, purged CV with `N = 8, k = 2` and
+a 5-bar embargo; the second column is the annualised Sharpe ratio of trading
+the sign of the predictor with the true coefficient, an upper bound for the
+model:
+
+| beta | perfect-sign SR (ann.) | cpcv_psr | cpcv_losing_paths | section |
+|---:|---:|---:|---:|---:|
+| 0 | 0.00 | 7% / 45% / 49% | 23% / 18% / 59% | 7% / 35% / 59% |
+| 0.0001 | 0.41 | 20% / 49% / 31% | 42% / 20% / 38% | 20% / 41% / 39% |
+| 0.0002 | 0.81 | 56% / 34% / 10% | 78% / 10% / 13% | 56% / 31% / 13% |
+| 0.0004 | 1.62 | 98% / 2% / 0% | 100% / 0% / 0% | 98% / 2% / 0% |
+
+The section grade is the worse of the two. In the same samples the
+losing-paths check lowered it in 10% of the null runs, 8% at `beta = 0.0001`
+and 2.6% at `beta = 0.0002`, almost always from warn to fail: a PSR between 0.5
+and 0.95 with more than 30% losing paths. It turned a passing PSR into a worse
+section grade in at most 0.4% of samples, so in practice it decides between
+warn and fail for models whose ensemble is not clearly positive.
+
+The section grades what it is given. The leaky nearest-neighbour model of the
+previous subsection, on pure noise with 20-bar labels (`T = 600`, `N = 10`,
+`k = 2`):
+
+| CV | cpcv_psr | cpcv_losing_paths | section |
+|---|---:|---:|---:|
+| plain | 36% / 54% / 10% | 71% / 15% / 13% | 36% / 50% / 14% |
+| purged | 7% / 40% / 53% | 21% / 18% / 61% | 7% / 32% / 61% |
+
+Without purging the leak passes as skill in 36% of samples; purging restores
+the null behaviour. Nothing in the paths themselves can tell the two apart.
+
+**Size.** The null pass rate is 7%, not 5%. Over 2,000 null samples of the
+linear model it was 6.7% with the i.i.d. error and 6.7% with the HAC error, and
+the ensemble Sharpe ratio had a standard deviation of 0.0295 against the
+0.0259 that both errors assume (14% wider). The cause is not serial dependence
+but the shared training data of cross-validation: the model that tests group
+`g` was fitted on group `g'` and vice versa, so a pattern in the noise of `g'`
+both shapes the model used on `g` and is traded on `g'` by a model fitted on
+`g`, and the scores of different groups are positively correlated. Bengio and
+Grandvalet (2004) show that no unbiased estimator of this variance exists for
+k-fold CV. A single path is affected less (5.7% in the same runs) because it
+averages fewer correlated models per row. The PSR is therefore slightly
+optimistic; a corrected variance (Nadeau and Bengio 2003 give one for repeated
+random splits) is listed as an idea.
+
+**Rejected.**
+
+- *Deflate the best path* with the DSR over `phi` trials, as first planned. The
+  paths are not independent trials (the median pairwise correlation of the
+  paths was 0.62 at `beta = 0` and 0.80 at `beta = 0.0002` above), so `phi`
+  overstates the number of trials, and the best path is a statement
+  about one lucky recombination rather than about the model.
+- *Mean path Sharpe ratio with the spread across paths as its error.* The
+  spread is not a standard error (the limitation below) and goes to zero for a
+  stable model, so it would pass any stable model with a positive mean.
+- *Grade only the share of losing paths.* As above, it passes 21-23% of
+  no-edge models outright.
+
+The section does not deflate for a search over models: if several models or
+hyper-parameter settings were cross-validated and the best one kept, pass each
+candidate's ensemble returns as `trials` as well, and the overfitting section
+applies the DSR and PBO to that search.
+
 ### Alternatives considered
 
 - **Walk-forward only.** One path, so one Sharpe ratio with no idea of its
@@ -2482,6 +2568,8 @@ samples as an end-to-end test.
   *Journal of Portfolio Management* 40(5).
 - Bailey, D. H., Borwein, J., Lopez de Prado, M. and Zhu, Q. J. (2017). The
   Probability of Backtest Overfitting. *Journal of Computational Finance* 20(4).
+- Bengio, Y. and Grandvalet, Y. (2004). No Unbiased Estimator of the Variance
+  of K-Fold Cross-Validation. *Journal of Machine Learning Research* 5.
 - Benjamini, Y. and Yekutieli, D. (2001). The Control of the False Discovery
   Rate in Multiple Testing under Dependency. *Annals of Statistics* 29(4).
 - Bouchaud, J.-P., Bonart, J., Donier, J. and Gould, M. (2018). *Trades,
