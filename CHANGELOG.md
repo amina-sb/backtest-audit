@@ -18,6 +18,15 @@ All notable changes to this project are documented here. The format follows
 - `benchmarks/cpcv_leakage.py`: with 20-bar labels, a model that leaks only
   through overlapping labels earns a per-bar Sharpe ratio of 0.048 from noise
   under plain combinatorial CV and -0.001 purged (docs/design.md, section 11).
+- CPCV section in the report card: `audit_backtest(cpcv_paths=...)` grades the
+  PSR of the equal-weight path ensemble (`cpcv_psr`) and the share of losing
+  paths (`cpcv_losing_paths`: pass at none, fail above 30%); thresholds on
+  `ReportThresholds`, result on `AuditReport.cpcv` (`CPCVAudit`) and in the
+  JSON. `CPCVPaths.from_returns` builds paths from a saved `(T, n_paths)`
+  matrix, `CPCVPaths.mean_returns` gives the ensemble.
+- `benchmarks/cpcv_grades.py`: grade frequencies on null, weak-edge and leaky
+  models; the null pass rate is 7%, because cross-validated scores are
+  correlated through shared training data (docs/design.md, section 11).
 
 ### Changed
 

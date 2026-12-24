@@ -12,8 +12,8 @@ shared-edge PBO grade); 0.4.0 adds the step-down and bootstrap max-T, the
 long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
 configurations that trade the same signal at different delays.
 
-**Next up:** grade the CPCV path distribution in the report card (deflate the
-best path, probability of a losing path), then a pandas accessor.
+**Next up:** show the CPCV section in the rendered reports and the command
+line, then a pandas accessor.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -164,8 +164,11 @@ Given the returns of every strategy variant that was tried:
       embargoed splits, recombination into backtest paths, scikit-learn splitter;
       purging removes a per-bar Sharpe ratio of 0.048 faked by 20-bar labels on
       noise (docs/design.md, section 11)
-- [ ] CPCV paths in the report card: Sharpe ratio of each path, share of losing
-      paths, graded
+- [x] CPCV paths in the report card: PSR of the path ensemble and share of losing
+      paths, graded (`audit_backtest(cpcv_paths=...)`); null pass rate measured
+      at 7% (docs/design.md, section 11)
+- [ ] CPCV section in the Markdown and HTML reports (path table, histogram of the
+      path Sharpe ratios) and `--cpcv-paths` on the command line
 
 ## Ideas (post-MVP)
 
@@ -181,5 +184,8 @@ Given the returns of every strategy variant that was tried:
   Newey-West 1994 nonparametric selection on the influence series): the AR(1)
   plug-in misses GARCH persistence at large per-period Sharpe ratios by about a
   third (docs/design.md, section 2)
+- Corrected variance for the CPCV ensemble PSR: cross-validated scores are
+  correlated through shared training data, which puts the null pass rate at 7%
+  (docs/design.md, section 11); try a Nadeau-Bengio style correction factor
 - Calibrated block length for the studentized interval (Ledoit & Wolf's
   double bootstrap), at least as an option for short series
