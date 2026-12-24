@@ -3,7 +3,12 @@ import math
 import numpy as np
 import pytest
 
-from backtest_audit.trials import effective_number_of_trials, expected_max_normal
+from backtest_audit import trials
+from backtest_audit.trials import (
+    correlation_factor,
+    effective_number_of_trials,
+    expected_max_normal,
+)
 
 
 def blocks(rng, t, n_blocks, size, rho):
@@ -185,3 +190,38 @@ def test_unknown_correlation_is_an_error():
     m = np.random.default_rng(23).standard_normal((100, 3))
     with pytest.raises(ValueError, match="long_run"):
         effective_number_of_trials(m, correlation="spearman")  # type: ignore[arg-type]
+
+
+def _equicorrelated(n, rho):
+    return np.full((n, n), rho) + (1.0 - rho) * np.eye(n)
+
+
+@pytest.mark.parametrize(("n", "rho"), [(50, 0.9), (200, 0.99), (30, 0.0)])
+def test_correlation_factor_reconstructs_degenerate_spectra(n, rho):
+    # n - 1 equal eigenvalues: the eigenvectors are free within that cluster.
+    c = _equicorrelated(n, rho)
+    f = correlation_factor(c)
+    np.testing.assert_allclose(f @ f.T, c, rtol=0.0, atol=1e-10)
+
+
+def test_correlation_factor_drops_the_null_space_of_copies():
+    block = np.ones((10, 10))
+    c = np.block([[block, np.zeros((10, 10))], [np.zeros((10, 10)), block]])
+    f = correlation_factor(c)
+    assert f.shape == (20, 2)
+    np.testing.assert_allclose(f @ f.T, c, rtol=0.0, atol=1e-10)
+
+
+def test_correlation_factor_falls_back_when_eigenvectors_are_not_orthogonal(monkeypatch):
+    real_eigh = np.linalg.eigh
+
+    def skewed_eigh(a):
+        w, v = real_eigh(a)
+        v = v.copy()
+        v[:, 0] += 1e-4 * v[:, 1]  # inside the cluster of equal eigenvalues
+        return w, v
+
+    monkeypatch.setattr(trials.np.linalg, "eigh", skewed_eigh)
+    c = _equicorrelated(50, 0.9)
+    f = correlation_factor(c)
+    np.testing.assert_allclose(f @ f.T, c, rtol=0.0, atol=1e-10)
