@@ -502,8 +502,9 @@ def audit_backtest(
         ``"nadeau_bengio"`` widens the ensemble's standard error by
         :meth:`~backtest_audit.cpcv.CPCVPaths.nadeau_bengio_factor` when that
         is above 1, for the positive correlation between splits that share
-        training data; it brought the null pass rate of the PSR from 6-7% to
-        3-5% on the models in docs/design.md, section 11. Needs
+        training data; it lowered the null pass rate of the PSR from about 6%
+        to 3-4% for the models measured in docs/design.md, section 11, and
+        from 10% to 8% for one that only learns a direction. Needs
         ``cpcv_paths`` from :meth:`~backtest_audit.cpcv.CombinatorialPurgedCV.paths`,
         not a matrix.
     """
