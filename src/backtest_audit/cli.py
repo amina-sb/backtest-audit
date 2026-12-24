@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from backtest_audit import __version__
+from backtest_audit.cpcv import CPCVPaths
 from backtest_audit.overfitting import _SEVERITY
 from backtest_audit.readers import Table, read_table
 from backtest_audit.report import AuditReport, audit_backtest
@@ -46,12 +47,13 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="backtest-audit",
         description=(
-            "Audit a backtest for overfitting, look-ahead timing, survivorship, transaction "
-            "costs and capacity. Every check whose inputs are given is run."
+            "Audit a backtest for overfitting, cross-validated model paths, look-ahead "
+            "timing, survivorship, transaction costs and capacity. Every check whose inputs "
+            "are given is run."
         ),
         epilog=(
             "Files are CSV or Parquet with one row per bar (optionally labelled by a first "
-            "date column) and one column per asset or trial. Exit status: 0 below the "
+            "date column) and one column per asset, trial or CPCV path. Exit status: 0 below the "
             "--fail-on grade, 1 at or above it, 2 on bad input."
         ),
     )
@@ -120,8 +122,9 @@ def _parser() -> argparse.ArgumentParser:
         "--standard-error",
         choices=("iid", "hac"),
         default="iid",
-        help="Sharpe-ratio standard error for PSR, DSR, MinTRL and the haircut; use hac "
-        "for autocorrelated returns such as overlapping holding periods (default: %(default)s)",
+        help="Sharpe-ratio standard error for PSR, DSR, MinTRL, the haircut and the CPCV "
+        "ensemble; use hac for autocorrelated returns such as overlapping holding periods "
+        "(default: %(default)s)",
     )
     g.add_argument(
         "--interval",
@@ -143,6 +146,14 @@ def _parser() -> argparse.ArgumentParser:
         default=1,
         metavar="N",
         help="threads for the PBO computation, -1 for every CPU (default: %(default)s)",
+    )
+
+    g = p.add_argument_group("cross-validated model")
+    g.add_argument(
+        "--cpcv-paths",
+        metavar="FILE",
+        help="returns of each combinatorial purged cross-validation path, one column per "
+        "path (CPCVPaths.returns)",
     )
 
     g = p.add_argument_group("strategy (timing and cost sections)")
@@ -239,8 +250,10 @@ def _selected(trials: Table, key: str | None) -> int | None:
 def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[str, Any]:
     if (args.positions is None) != (args.returns is None):
         parser.error("--positions and --returns must be given together")
-    if args.trials is None and args.positions is None and args.universe is None:
-        parser.error("nothing to audit: give --trials, --positions/--returns or --universe")
+    if all(a is None for a in (args.trials, args.cpcv_paths, args.positions, args.universe)):
+        parser.error(
+            "nothing to audit: give --trials, --cpcv-paths, --positions/--returns or --universe"
+        )
     trial_options = (args.selected, args.n_trials, args.effective_trials or None)
     if args.trials is None and any(o is not None for o in trial_options):
         parser.error("--selected, --n-trials and --effective-trials need --trials")
@@ -276,6 +289,11 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
             except ValueError as e:
                 raise InputError(f"{args.trials}: {e}") from None
         kw.update(trials=trials.values, selected=_selected(trials, args.selected), n_trials=n)
+    if args.cpcv_paths is not None:
+        try:
+            kw["cpcv_paths"] = CPCVPaths.from_returns(_read(args.cpcv_paths).values)
+        except ValueError as e:
+            raise InputError(f"{args.cpcv_paths}: {e}") from None
     if args.positions is not None:
         positions = _read(args.positions)
         kw.update(positions=positions.values, returns=_aligned(args.returns, positions).values)
