@@ -139,6 +139,57 @@ class CPCVPaths:
         """Share of paths with a negative Sharpe ratio."""
         return float(np.mean(self.sharpe < 0.0))
 
+    def _assignment(self) -> NDArray[np.int64]:
+        if self.assignment is None:
+            raise ValueError(
+                "split returns need paths from CombinatorialPurgedCV.paths; "
+                "paths built with from_returns keep no split assignment"
+            )
+        return self.assignment
+
+    def split_mean_returns(self) -> NDArray[np.float64]:
+        """Mean test return of every split, in the order of the splits.
+
+        Rebuilt from the paths: each split's test set on group ``g`` sits in
+        exactly one path. Needs the split assignment, so paths built with
+        :meth:`from_returns` raise ``ValueError``.
+        """
+        assignment = self._assignment()
+        n_paths, n_groups = assignment.shape
+        bounds = _group_bounds(self.returns.shape[0], n_groups)
+        n_splits = int(assignment.max()) + 1
+        sums = np.zeros(n_splits)
+        counts = np.zeros(n_splits)
+        for p in range(n_paths):
+            for g in range(n_groups):
+                s = assignment[p, g]
+                sums[s] += self.returns[bounds[g] : bounds[g + 1], p].sum()
+                counts[s] += bounds[g + 1] - bounds[g]
+        return sums / counts
+
+    def nadeau_bengio_factor(self) -> float:
+        """Nadeau-Bengio standard error of the ensemble's mean return over the i.i.d. one.
+
+        The corrected variance of a mean over ``J`` train/test splits is
+        ``(1 / J + n_test / n_train) * s^2`` with ``s^2`` the sample variance of
+        the ``J`` split means (Nadeau & Bengio 2003); ``n_test / n_train`` is
+        ``k / (N - k)`` here. The i.i.d. error is ``sd(mean_returns) / sqrt(T)``.
+        A factor above 1 says that the splits disagree more than the rows of
+        the ensemble do, which is what shared training data causes. It is not
+        floored: values below 1 are common when nothing is shared that
+        matters. Paths built with :meth:`from_returns` raise ``ValueError``.
+        """
+        means = self.split_mean_returns()
+        n_paths, n_groups = self._assignment().shape
+        n_splits = means.size
+        k = n_paths * n_groups // n_splits
+        ensemble = self.mean_returns
+        iid = float(np.std(ensemble, ddof=1)) / math.sqrt(ensemble.size)
+        if iid == 0.0:
+            return math.nan
+        corrected = math.sqrt((1.0 / n_splits + k / (n_groups - k)) * float(np.var(means, ddof=1)))
+        return corrected / iid
+
     def summary(self) -> str:
         return (
             f"{self.n_paths} CPCV paths: Sharpe ratio {self.mean_sharpe:.3f} "
@@ -154,6 +205,13 @@ class CPCVPaths:
             "sharpe_std": self.sharpe_std,
             "prob_loss": self.prob_loss,
         }
+
+
+def _group_bounds(n_obs: int, n_groups: int) -> NDArray[np.int64]:
+    size, extra = divmod(n_obs, n_groups)
+    lengths = np.full(n_groups, size, dtype=np.int64)
+    lengths[:extra] += 1
+    return np.concatenate(([0], np.cumsum(lengths)))
 
 
 def _positive_int(value: object, name: str, minimum: int) -> int:
@@ -251,11 +309,7 @@ class CombinatorialPurgedCV:
 
         Group ``g`` holds rows ``bounds[g]`` to ``bounds[g + 1] - 1``.
         """
-        n_obs = _positive_int(n_obs, "n_obs", self.n_groups)
-        size, extra = divmod(n_obs, self.n_groups)
-        lengths = np.full(self.n_groups, size, dtype=np.int64)
-        lengths[:extra] += 1
-        return np.concatenate(([0], np.cumsum(lengths)))
+        return _group_bounds(_positive_int(n_obs, "n_obs", self.n_groups), self.n_groups)
 
     def test_group_sets(self) -> list[tuple[int, ...]]:
         """Test groups of every split, in lexicographic order."""

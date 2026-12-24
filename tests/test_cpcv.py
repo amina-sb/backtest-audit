@@ -340,3 +340,46 @@ def test_purging_removes_the_edge_that_overlapping_labels_fake():
     # about 0.007 over the 30 seeds.
     assert leaky > 0.03
     assert abs(purged) < 0.02
+
+
+@pytest.mark.parametrize(("n", "k", "t"), [(6, 2, 61), (5, 1, 23), (8, 3, 101)])
+def test_split_mean_returns_rebuilt_from_paths(n, k, t):
+    cv = CombinatorialPurgedCV(n_groups=n, n_test_groups=k)
+    rng = np.random.default_rng(n * k)
+    test_returns = [rng.normal(size=s.test.size) for s in cv.splits(t)]
+    means = cv.paths(t, test_returns).split_mean_returns()
+    np.testing.assert_allclose(means, [r.mean() for r in test_returns], rtol=1e-12)
+
+
+def test_nadeau_bengio_factor_by_hand():
+    cv = CombinatorialPurgedCV(n_groups=6, n_test_groups=2)
+    rng = np.random.default_rng(5)
+    test_returns = [rng.normal(0.001, 0.01, size=s.test.size) for s in cv.splits(300)]
+    paths = cv.paths(300, test_returns)
+    means = np.array([r.mean() for r in test_returns])
+    corrected = math.sqrt((1 / 15 + 2 / 4) * means.var(ddof=1))
+    ensemble = paths.mean_returns
+    iid = ensemble.std(ddof=1) / math.sqrt(300)
+    assert paths.nadeau_bengio_factor() == pytest.approx(corrected / iid, rel=1e-12)
+
+
+def test_nadeau_bengio_factor_grows_with_shared_split_effects():
+    # Each split adds its own offset to every test row, as a model fitted on
+    # that split's training data would: the splits disagree more than the rows.
+    cv = CombinatorialPurgedCV(n_groups=8, n_test_groups=2)
+    rng = np.random.default_rng(9)
+    splits = cv.splits(800)
+    plain = [rng.normal(0.0, 0.01, size=s.test.size) for s in splits]
+    shifted = [r + rng.normal(0.0, 0.004) for r in plain]
+    assert (
+        cv.paths(800, shifted).nadeau_bengio_factor()
+        > 2 * cv.paths(800, plain).nadeau_bengio_factor()
+    )
+
+
+def test_split_means_need_the_assignment():
+    paths = CPCVPaths.from_returns(np.random.default_rng(0).normal(size=(50, 3)))
+    with pytest.raises(ValueError, match="from_returns"):
+        paths.split_mean_returns()
+    with pytest.raises(ValueError, match="from_returns"):
+        paths.nadeau_bengio_factor()
