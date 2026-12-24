@@ -17,6 +17,15 @@ All notable changes to this project are documented here. The format follows
   trading calendars; NaN raises and names the columns (docs/design.md,
   section 12).
 - `[pandas]` install extra.
+- Opt-in correction of the CPCV ensemble PSR for training data shared between
+  splits: `audit_backtest(cpcv_correction="nadeau_bengio")` takes the larger of
+  the uncorrected error and the i.i.d. error times
+  `CPCVPaths.nadeau_bengio_factor()` (Nadeau & Bengio 2003, with split means
+  rebuilt by `CPCVPaths.split_mean_returns()`). Null pass rate 5.6-6.2% ->
+  2.7-3.8% on fitted models, 10.1% -> 7.9% on one that only learns a direction
+  (`benchmarks/cpcv_correction.py`, docs/design.md, section 11). Shown in the
+  check detail, the CPCV table, the assumptions and the JSON (`correction`,
+  `correction_factor`).
 
 ### Changed
 
