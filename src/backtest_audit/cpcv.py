@@ -77,12 +77,32 @@ class CPCVPaths:
     sharpe:
         Per-period Sharpe ratio of each path.
     assignment:
-        Split used for each group in each path, shape ``(n_paths, N)``.
+        Split used for each group in each path, shape ``(n_paths, N)``;
+        ``None`` for paths built with :meth:`from_returns`.
     """
 
     returns: NDArray[np.float64]
     sharpe: NDArray[np.float64]
-    assignment: NDArray[np.int64]
+    assignment: NDArray[np.int64] | None = None
+
+    @classmethod
+    def from_returns(cls, returns: ArrayLike) -> CPCVPaths:
+        """Paths from a ``(T, n_paths)`` matrix of path returns computed elsewhere.
+
+        For paths saved to a file, or recombined by another CPCV implementation.
+        Every column must be a complete backtest of the same ``T`` rows.
+        """
+        arr = np.asarray(returns, dtype=np.float64)
+        if arr.ndim == 1:
+            arr = arr[:, None]
+        if arr.ndim != 2 or arr.shape[1] == 0:
+            raise ValueError(f"path returns must have shape (T, n_paths), got {arr.shape}")
+        if arr.shape[0] < 3:
+            raise ValueError(f"path returns need at least 3 rows, got {arr.shape[0]}")
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("path returns contain NaN or infinite values")
+        sharpe = np.array([sharpe_ratio(arr[:, p]) for p in range(arr.shape[1])])
+        return cls(returns=arr, sharpe=sharpe)
 
     @property
     def n_paths(self) -> int:
@@ -91,6 +111,17 @@ class CPCVPaths:
     @property
     def mean_sharpe(self) -> float:
         return float(np.mean(self.sharpe))
+
+    @property
+    def mean_returns(self) -> NDArray[np.float64]:
+        """Row-wise mean of the path returns, shape ``(T,)``.
+
+        Row ``t`` averages the returns of the ``n_paths`` models that tested
+        it, so this is the out-of-sample backtest of an equal-weight ensemble
+        of the CPCV models. Its Sharpe ratio is not ``mean_sharpe``: averaging
+        lowers the volatility wherever the models disagree.
+        """
+        return self.returns.mean(axis=1)
 
     @property
     def sharpe_std(self) -> float:

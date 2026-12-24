@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from backtest_audit.cpcv import CombinatorialPurgedCV
+from backtest_audit.cpcv import CombinatorialPurgedCV, CPCVPaths
 from backtest_audit.stats import sharpe_ratio
 
 
@@ -242,6 +242,44 @@ def test_paths_reject_misshaped_returns():
     bad[3] = np.full(10, np.nan)
     with pytest.raises(ValueError, match="NaN or infinite"):
         cv.paths(t, bad)
+
+
+def test_from_returns_matches_recombined_paths():
+    rng = np.random.default_rng(3)
+    t = 120
+    cv = CombinatorialPurgedCV(n_groups=6, n_test_groups=2)
+    res = cv.paths(t, [rng.normal(0.0, 0.01, s.test.size) for s in cv.splits(t)])
+    again = CPCVPaths.from_returns(res.returns)
+    np.testing.assert_array_equal(again.sharpe, res.sharpe)
+    assert again.assignment is None
+    assert again.summary() == res.summary()
+
+
+def test_mean_returns_average_the_paths_row_by_row():
+    m = np.array([[0.01, -0.01], [0.02, 0.0], [0.0, 0.03], [-0.01, 0.01]])
+    paths = CPCVPaths.from_returns(m)
+    np.testing.assert_allclose(paths.mean_returns, [0.0, 0.01, 0.015, 0.0])
+    # Averaging diversifies: the ensemble's Sharpe ratio is not the mean of the paths'.
+    assert sharpe_ratio(paths.mean_returns) != pytest.approx(paths.mean_sharpe)
+
+
+def test_from_returns_accepts_a_single_path():
+    paths = CPCVPaths.from_returns([0.01, -0.02, 0.03, 0.0])
+    assert paths.n_paths == 1 and paths.returns.shape == (4, 1)
+
+
+@pytest.mark.parametrize(
+    ("returns", "match"),
+    [
+        (np.zeros((2, 3)), "at least 3 rows"),
+        (np.zeros((5, 0)), "shape"),
+        (np.zeros((2, 2, 2)), "shape"),
+        (np.array([[0.0, 1.0], [np.nan, 0.0], [1.0, 2.0]]), "NaN"),
+    ],
+)
+def test_from_returns_rejects_bad_input(returns, match):
+    with pytest.raises(ValueError, match=match):
+        CPCVPaths.from_returns(returns)
 
 
 def test_split_follows_the_scikit_learn_protocol():
