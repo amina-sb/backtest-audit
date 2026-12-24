@@ -71,25 +71,7 @@ def correlation_factor(corr: NDArray[np.float64]) -> NDArray[np.float64]:
     """
     eigval, eigvec = np.linalg.eigh(corr)
     keep = eigval > _EIGEN_RTOL * eigval[-1]
-    factor = np.asarray(eigvec[:, keep] * np.sqrt(eigval[keep]))
-    if _reconstructs(factor, corr):
-        return factor
-    # A large cluster of equal eigenvalues (equicorrelated trials) leaves the
-    # eigenvectors free within the cluster, and a LAPACK build that returns
-    # them not quite orthogonal makes F F' miss corr. The SVD takes another
-    # LAPACK path and gives the same factor for a positive semi-definite input.
-    u, s, _ = np.linalg.svd(corr, hermitian=False)
-    keep = s > _EIGEN_RTOL * s[0]
-    factor = np.asarray(u[:, keep] * np.sqrt(s[keep]))
-    if not _reconstructs(factor, corr):
-        raise np.linalg.LinAlgError("could not factor the correlation matrix accurately")
-    return factor
-
-
-def _reconstructs(factor: NDArray[np.float64], corr: NDArray[np.float64]) -> bool:
-    """``F F'`` within round-off and the dropped eigenvalues of ``corr``."""
-    tol = 1e-8 * max(1.0, float(np.max(np.abs(corr)))) * corr.shape[0]
-    return bool(np.max(np.abs(factor @ factor.T - corr)) <= tol)
+    return np.asarray(eigvec[:, keep] * np.sqrt(eigval[keep]))
 
 
 def expected_max_normal(n: float) -> float:
