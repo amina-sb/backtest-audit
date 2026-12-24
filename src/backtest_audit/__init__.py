@@ -73,7 +73,13 @@ from backtest_audit.overfitting import (
     audit_overfitting,
 )
 from backtest_audit.pbo import PBOResult, probability_of_backtest_overfitting
-from backtest_audit.report import AuditReport, ReportThresholds, Section, audit_backtest
+from backtest_audit.report import (
+    AuditReport,
+    CPCVAudit,
+    ReportThresholds,
+    Section,
+    audit_backtest,
+)
 from backtest_audit.sharpe import (
     DeflatedSharpeResult,
     deflated_sharpe_ratio,
@@ -107,6 +113,7 @@ __version__ = "0.5.0"
 
 __all__ = [
     "AuditReport",
+    "CPCVAudit",
     "CPCVPaths",
     "CPCVSplit",
     "CapacityCurve",

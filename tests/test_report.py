@@ -6,6 +6,7 @@ import pytest
 
 from backtest_audit import (
     CombinatorialPurgedCV,
+    CPCVAudit,
     CPCVPaths,
     SlippageModel,
     audit_overfitting,
@@ -13,7 +14,7 @@ from backtest_audit import (
     probabilistic_sharpe_ratio,
     sharpe_hac_standard_error,
 )
-from backtest_audit.report import CPCVAudit, ReportThresholds, audit_backtest
+from backtest_audit.report import ReportThresholds, audit_backtest
 from backtest_audit.stats import return_moments
 
 
