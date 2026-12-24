@@ -25,7 +25,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -54,6 +54,8 @@ from backtest_audit.survivorship import SurvivorshipReport, survivorship_hints
 from backtest_audit.trials import EffectiveTrials, TrialCorrelation
 
 __all__ = ["AuditReport", "CPCVAudit", "ReportThresholds", "Section", "audit_backtest"]
+
+CPCVCorrection = Literal["nadeau_bengio"]
 
 # Capital levels shown in the capacity table, as multiples of the deployed capital.
 _CAPITAL_GRID = (0.1, 0.3, 1.0, 3.0, 10.0)
@@ -129,6 +131,13 @@ class CPCVAudit:
         Probability that the ensemble's true Sharpe ratio is above zero.
     standard_error:
         ``"iid"`` (with skew and kurtosis) or ``"hac"``.
+    correction:
+        ``"nadeau_bengio"`` when the standard error was widened for the
+        training data the splits share, else ``None``.
+    correction_factor:
+        :meth:`CPCVPaths.nadeau_bengio_factor` when ``correction`` is set
+        (``nan`` otherwise). ``sharpe_se`` is the larger of the uncorrected
+        error and this factor times the i.i.d. error, so it never shrinks.
     """
 
     paths: CPCVPaths
@@ -136,21 +145,36 @@ class CPCVAudit:
     sharpe_se: float
     psr: float
     standard_error: StandardError
+    correction: CPCVCorrection | None = None
+    correction_factor: float = math.nan
 
     @classmethod
-    def from_paths(cls, paths: CPCVPaths, *, standard_error: StandardError = "iid") -> CPCVAudit:
+    def from_paths(
+        cls,
+        paths: CPCVPaths,
+        *,
+        standard_error: StandardError = "iid",
+        correction: CPCVCorrection | None = None,
+    ) -> CPCVAudit:
         ensemble = paths.mean_returns
         mo = return_moments(ensemble)
+        iid = sharpe_standard_error(mo.sharpe, mo.n_obs, skew=mo.skew, kurtosis=mo.kurtosis)
         if standard_error == "hac":
             if mo.n_obs < 10:
                 raise ValueError("the HAC standard error needs at least 10 rows of CPCV paths")
             se = sharpe_hac_standard_error(ensemble)
         elif standard_error == "iid":
-            se = sharpe_standard_error(mo.sharpe, mo.n_obs, skew=mo.skew, kurtosis=mo.kurtosis)
+            se = iid
         else:
             raise ValueError(f"standard_error must be 'iid' or 'hac', got {standard_error!r}")
+        factor = math.nan
+        if correction == "nadeau_bengio":
+            factor = paths.nadeau_bengio_factor()
+            se = max(se, factor * iid)
+        elif correction is not None:
+            raise ValueError(f"correction must be None or 'nadeau_bengio', got {correction!r}")
         psr = probabilistic_sharpe_ratio(mo.sharpe, mo.n_obs, standard_error=se)
-        return cls(paths, mo.sharpe, se, psr, standard_error)
+        return cls(paths, mo.sharpe, se, psr, standard_error, correction, factor)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -159,6 +183,8 @@ class CPCVAudit:
             "ensemble_sharpe_se": self.sharpe_se,
             "psr": self.psr,
             "standard_error": self.standard_error,
+            "correction": self.correction,
+            "correction_factor": self.correction_factor,
         }
 
 
@@ -272,13 +298,16 @@ def _cpcv_section(audit: CPCVAudit, ppy: float, th: ReportThresholds) -> Section
         psr_grade = "fail"
     else:
         psr_grade = "warn"
-    kind = "HAC" if audit.standard_error == "hac" else "i.i.d."
+    error = "HAC" if audit.standard_error == "hac" else "i.i.d."
+    error += " standard error"
+    if audit.correction == "nadeau_bengio":
+        error += f", Nadeau-Bengio factor {audit.correction_factor:.2f}"
     psr = Check(
         "cpcv_psr",
         audit.psr,
         psr_grade,
         f"PSR vs 0 {audit.psr:.3f} for the equal-weight ensemble of {p.n_paths} paths "
-        f"(annualised Sharpe {annualize_sharpe(audit.sharpe, ppy):.2f}, {kind} standard error)",
+        f"(annualised Sharpe {annualize_sharpe(audit.sharpe, ppy):.2f}, {error})",
     )
     losing = int(np.sum(p.sharpe < 0.0))
     loss_grade: Grade
@@ -412,6 +441,7 @@ def audit_backtest(
     trial_correlation: TrialCorrelation = "returns",
     trial_max_lag: int = 0,
     cpcv_paths: CPCVPaths | ArrayLike | None = None,
+    cpcv_correction: CPCVCorrection | None = None,
 ) -> AuditReport:
     """Run every applicable check on a backtest and grade the result.
 
@@ -468,6 +498,14 @@ def audit_backtest(
         ``standard_error``) and counts the losing paths. It does not deflate
         for a search over models: pass each candidate's ensemble returns as
         ``trials`` for that.
+    cpcv_correction:
+        ``"nadeau_bengio"`` widens the ensemble's standard error by
+        :meth:`~backtest_audit.cpcv.CPCVPaths.nadeau_bengio_factor` when that
+        is above 1, for the positive correlation between splits that share
+        training data; it brought the null pass rate of the PSR from 6-7% to
+        3-5% on the models in docs/design.md, section 11. Needs
+        ``cpcv_paths`` from :meth:`~backtest_audit.cpcv.CombinatorialPurgedCV.paths`,
+        not a matrix.
     """
     th = thresholds or ReportThresholds()
     if (positions is None) != (returns is None):
@@ -480,6 +518,8 @@ def audit_backtest(
         raise ValueError("cost_bps must be a non-negative number")
     if capital is not None and not (math.isfinite(capital) and capital > 0):
         raise ValueError("capital must be a positive number")
+    if cpcv_correction is not None and cpcv_paths is None:
+        raise ValueError("cpcv_correction needs cpcv_paths")
     if trials is None and positions is None and universe is None and cpcv_paths is None:
         raise ValueError("nothing to audit: pass trials, cpcv_paths, positions/returns or universe")
 
@@ -506,7 +546,9 @@ def audit_backtest(
         paths = (
             cpcv_paths if isinstance(cpcv_paths, CPCVPaths) else CPCVPaths.from_returns(cpcv_paths)
         )
-        cpcv = CPCVAudit.from_paths(paths, standard_error=standard_error)
+        cpcv = CPCVAudit.from_paths(
+            paths, standard_error=standard_error, correction=cpcv_correction
+        )
         sections.append(_cpcv_section(cpcv, periods_per_year, th))
     if positions is not None:
         timing = signal_delay_profile(positions, returns, periods_per_year=periods_per_year)

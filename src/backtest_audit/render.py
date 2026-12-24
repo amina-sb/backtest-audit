@@ -109,6 +109,11 @@ def _detail_table(report: AuditReport, key: str) -> Table | None:
             ("Paths", str(cv.paths.n_paths)),
             ("Ensemble Sharpe ratio (annualised)", f"{cv.sharpe * ann:.2f}"),
             (f"Ensemble Sharpe standard error, {kind} (per period)", f"{cv.sharpe_se:.4f}"),
+            *(
+                [("Nadeau-Bengio factor (applied when above 1)", f"{cv.correction_factor:.2f}")]
+                if cv.correction == "nadeau_bengio"
+                else []
+            ),
             ("Ensemble PSR vs 0", f"{cv.psr:.3f}"),
             (
                 "Path Sharpe ratio, mean +/- spread (annualised)",
@@ -211,6 +216,8 @@ def _assumptions(report: AuditReport) -> list[str]:
     hac = [a.standard_error == "hac" for a in (report.overfitting, report.cpcv) if a is not None]
     if any(hac):
         out.append("HAC Sharpe-ratio standard errors")
+    if report.cpcv is not None and report.cpcv.correction == "nadeau_bengio":
+        out.append("CPCV ensemble error widened for shared training data (Nadeau-Bengio)")
     if report.overfitting is not None and report.overfitting.effective_trials is not None:
         eff = report.overfitting.effective_trials
         if eff.correlation == "long_run":
