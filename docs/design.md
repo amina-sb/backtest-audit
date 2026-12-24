@@ -2529,7 +2529,64 @@ applies the DSR and PBO to that search.
 - Purging assumes the label span is the only path from test to training data.
   Features with longer look-backs than `embargo` still leak.
 
-## 12. Known limitations (all stages)
+## 12. pandas accessor (`accessor.py`)
+
+### Opt-in registration
+
+`import backtest_audit.accessor` registers `df.audit` and `s.audit`; importing
+the package does not. pandas stays an optional dependency, the top-level
+import stays at NumPy and SciPy (pandas adds about 0.2 s to a 0.6 s import),
+and a user who never asked for an accessor gets nothing added to their
+DataFrames. Registering
+whenever pandas happens to be importable was the alternative; it makes the
+accessor appear or vanish depending on what else is installed, which is worse
+than one explicit import.
+
+### Labels, not new statistics
+
+Every method forwards to the functional API on `to_numpy()` and attaches the
+column labels to the result, so there is one implementation of each statistic
+and the tests compare the accessor with it for equality. The accessor adds
+three things only: labelled Series and DataFrames for per-configuration
+results, `selected=` by label (`get_loc`, which rejects duplicate labels rather
+than picking one), and an inferred `periods_per_year`. Result objects with
+array fields (`PBOResult.selected`, `OverfittingAudit.selected`) keep column
+positions; translating them would mean a second set of result classes.
+
+### Missing values raise
+
+A DataFrame of strategy returns usually has NaN at the start (warm-up of a
+look-back) or where a configuration was not trading. Dropping rows would
+silently change `T`, and with it every standard error, PSR, DSR and the CSCV
+blocks; dropping per column would give each configuration a different `T` and
+break the matrix the PBO and the haircut need. The accessor raises like the
+functional API and names up to five offending columns. Nullable dtypes
+(`Float64`) are converted with `pd.NA` as NaN so they raise the same way.
+
+### Inferring periods per year
+
+`periods_per_year` only annualises Sharpe ratios for display (section 1), but a
+wrong value makes the printed numbers wrong by a factor of 2 or more, so the
+accessor reads it off a `DatetimeIndex` when not given. `pandas.infer_freq` was
+the first choice and is unusable here: it returns `None` for a trading calendar
+because holidays break the regular spacing. The estimate is instead
+
+```
+k_hat = (n - 1) / ((t_last - t_first) / 365.25 days)
+```
+
+the number of intervals per year of span, which a few missing bars move by
+well under 1%. `k_hat` is snapped to the nearest of 252, 365, 52, 12, 4 and 1
+when within 5%. The tolerance is set by the business-day calendar without
+holidays (`pd.bdate_range`): 260.9 bars a year, 3.5% above 252, should read as
+daily trading data. Trading days with holidays give 250-253 and calendar days
+365.25; the nearest other conventional value is never within 5%. Intraday
+bars match none and are returned unrounded (e.g. about 3,400 for 30-minute
+bars on business days), because there is no convention to snap to: 6.5 hours of
+equities and 24 hours of crypto differ by a factor of 3.7. Without a
+`DatetimeIndex` the default of 252 applies, as in the functional API.
+
+## 13. Known limitations (all stages)
 
 - The closed-form inference (PSR, MinTRL, DSR, haircuts) assumes i.i.d.
   returns. Autocorrelated returns (e.g. from overlapping holding periods)

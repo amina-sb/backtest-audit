@@ -34,6 +34,7 @@ classifiers = [
 dependencies = ["numpy>=1.23", "scipy>=1.9"]
 
 [project.optional-dependencies]
+pandas = ["pandas>=1.5"]
 parquet = ["pandas>=1.5", "pyarrow>=12"]
 dev = [
     "pytest>=7.4",

@@ -32,8 +32,8 @@ for this problem into a small, tested Python library:
 pip install "backtest-audit @ git+https://github.com/amina-sb/backtest-audit"
 ```
 
-Requires Python 3.10+, NumPy and SciPy; add `[parquet]` after the package
-name to read Parquet files. Installing builds a small C++20 extension that
+Requires Python 3.10+, NumPy and SciPy; add `[pandas]` after the package
+name for the `df.audit` accessor, or `[parquet]` to read Parquet files. Installing builds a small C++20 extension that
 speeds up the PBO (tested with GCC 13 and Clang 18). Without a compiler, skip
 it and everything runs on NumPy:
 
@@ -704,6 +704,69 @@ is already below 0.5. Participation above about 10% of a bar's volume is outside
 the impact law was fitted on, so rows like the last two are an extrapolation
 and the true cost is likely higher.
 
+### pandas
+
+`import backtest_audit.accessor` registers an `audit` accessor on DataFrames
+(one column per configuration) and Series. Results per configuration come back
+indexed by column label, `selected=` takes a label, and `periods_per_year` is
+read off a `DatetimeIndex`, holidays and all. NaN raises instead of being
+dropped, because a shorter series changes every statistic that depends on `T`:
+
+```python
+import numpy as np
+import pandas as pd
+
+import backtest_audit.accessor  # noqa: F401  registers .audit
+
+rng = np.random.default_rng(4)
+dates = pd.bdate_range("2019-01-01", "2024-12-31")
+dates = dates[rng.random(dates.size) > 0.035]  # drop about 9 holidays a year
+trials = pd.DataFrame(
+    rng.normal(0.0, 0.01, size=(dates.size, 6)),
+    index=dates,
+    columns=[f"mom_{k}" for k in (5, 10, 20, 40, 60, 120)],
+)
+trials["mom_60"] += 0.0008  # one lookback with a real edge
+
+print(trials.audit.periods_per_year())
+print(trials.audit.sharpe(annualize=True).round(2).to_string())
+print(trials.audit.haircut(method="holm")[["sharpe", "haircut", "adjusted_p_value"]].round(3))
+
+audit = trials.audit.overfitting(selected="mom_60", n_splits=8)
+print(audit.summary())
+```
+
+```text
+252.0
+mom_5      0.73
+mom_10     0.70
+mom_20    -0.05
+mom_40    -0.04
+mom_60     1.92
+mom_120   -0.27
+         sharpe  haircut  adjusted_p_value
+mom_5     0.046    0.501             0.374
+mom_10    0.044    0.482             0.374
+mom_20   -0.003    1.000             1.000
+mom_40   -0.002    1.000             1.000
+mom_60    0.121    0.081             0.000
+mom_120  -0.017    1.000             1.000
+Overfitting audit: PASS
+  selected configuration : 4 of 6
+  observations           : 1507
+  Sharpe (annualised)    : 1.92
+  PSR vs 0               : 1.000
+  [PASS] deflated_sharpe_ratio: P(true SR > 0.0664, the expected best of 6 unskilled trials) = 0.982
+  [PASS] probability_of_backtest_overfitting: IS winner ranked in the OOS bottom half in 0.0% of 70 CSCV splits and lost money OOS in 0.0%
+  [PASS] multiple_testing_haircut: BHY-adjusted p-value 0.0000; haircut SR 1.68 vs 1.92 annualised
+  [PASS] min_track_record_length: 1507 observations vs minimum track record of 189
+  [PASS] serial_dependence: HAC standard error is 1.05x the i.i.d. one used by PSR, DSR and MinTRL
+```
+
+Series get `sharpe`, `psr`, `min_track_record_length` and `sharpe_interval`;
+DataFrames add `haircut`, `pbo` and `overfitting`, which forward their other
+keyword arguments to the functions above.
+
 ## Report card
 
 `audit_backtest` runs every check its inputs allow and grades each section:
@@ -912,6 +975,7 @@ this exact command and checks that the output above is current.
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume)` | Commission + half-spread + square-root impact; `.cost()` and `.participation()` per bar |
 | `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)` |
 | `audit_backtest(trials=..., cpcv_paths=..., positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
+| `df.audit` / `s.audit` (after `import backtest_audit.accessor`) | pandas accessors: labelled Sharpe ratios, PSR, MinTRL and haircuts per column, `pbo()`, `overfitting(selected=label)`; `periods_per_year` inferred by `infer_periods_per_year(index)` |
 | `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error |
 | `sharpe_hac_standard_error(returns, prewhiten=False)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio |
 | `optimal_block_length(returns, kind="stationary")` / `stationary_bootstrap_indices(T, b, n_boot)` / `circular_block_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |

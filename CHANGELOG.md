@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- pandas accessors (`import backtest_audit.accessor`): `s.audit` with `sharpe`,
+  `psr` (`standard_error="iid"|"hac"`), `min_track_record_length` and
+  `sharpe_interval`; `df.audit` with the same per configuration as labelled
+  Series, `haircut` as a labelled table (max-T methods get the column
+  correlation), `pbo` and `overfitting(selected=label)`. `periods_per_year` is
+  inferred from a `DatetimeIndex` (`infer_periods_per_year`), which copes with
+  trading calendars; NaN raises and names the columns (docs/design.md,
+  section 12).
+- `[pandas]` install extra.
+
+### Changed
+
+- docs/design.md: known limitations moved to section 13.
+
 ## [0.6.0] - 2026-12-23
 
 Combinatorial purged cross-validation for fitted models, and its paths graded in
