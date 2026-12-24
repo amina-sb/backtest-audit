@@ -1734,6 +1734,32 @@ The overall grade is the worst individual grade, so one failing check is
 enough to flag the strategy. An average was considered and rejected: a
 strategy that fails PBO badly should not pass because its DSR is high.
 
+### Trial correlation in the audit
+
+`trial_correlation` and `trial_max_lag` choose the correlation matrix that the
+Gaussian max-T haircuts (`"maxt"`, `"maxt_stepdown"`) simulate from: per-bar,
+long-run, or long-run after aligning lagged copies (section 2). Decisions:
+
+- *`trial_max_lag` needs `trial_correlation="long_run"`.* The alignment is a
+  phase shift inside the kernel estimate; the per-bar correlation has no kernel
+  to shift, so the combination is an error rather than silently ignored.
+- *Validated even when unused.* The range check (`0 <= L < T / 2`) runs before
+  any estimate, also when the haircut method does not read the matrix, so a bad
+  value fails at once instead of on the next change of method.
+- *Effective trials keep their own settings.* An `EffectiveTrials` passed as
+  `n_trials` was estimated by the caller with its own `correlation` and
+  `max_lag`; the audit does not re-estimate it or check that it matches, since
+  the DSR benchmark and the haircut are separate choices. The command line sets
+  both from one pair of options (`--trial-correlation`, `--trial-max-lag`), so
+  they agree there.
+
+On the lagged family of `tests/test_overfitting.py` (8 signals at delays 0, 5,
+10 and 15 bars, one with a real edge, `T = 1,500`), the selected signal's max-T
+adjusted p-value is 0.088 with the plain long-run correlation and 0.029 aligned:
+the haircut fails without the alignment and passes with it, where 8 tests is the
+right count. The per-bar correlation gives 0.089, as the kernel's few-bar
+bandwidth cannot see copies 5 or more bars apart.
+
 ### Serial-dependence check
 
 PSR, DSR and MinTRL standardise the Sharpe ratio with the i.i.d. error of
@@ -2290,7 +2316,210 @@ delisting date one bar early, which is realistic (delistings are announced) and
 keeps the example inside the missing-return rule of section 7 rather than
 inventing delisting returns.
 
-## 11. Known limitations (all stages)
+## 11. Combinatorial purged cross-validation (`cpcv.py`)
+
+The rest of the package audits a search over configurations whose returns are
+already known. CPCV is for the step before: validating a *fitted model* whose
+out-of-sample returns depend on what it was trained on. It follows Lopez de
+Prado (2018), chapter 7 (purging, embargo) and chapter 12 (CPCV).
+
+### Splits and paths
+
+The `T` rows are cut into `N` contiguous groups whose sizes differ by at most one
+(the first `T mod N` groups are longer, as `np.array_split` does). Every choice
+of `k` test groups is a split, so there are `C(N, k)` of them, enumerated in
+lexicographic order. A given group is in the test set of the splits that choose
+it plus `k - 1` of the other `N - 1` groups, `C(N - 1, k - 1)` of them.
+
+A backtest path needs one out-of-sample prediction for every group, so the
+test sets recombine into
+
+    phi = C(N - 1, k - 1) = k / N * C(N, k)
+
+paths. `path_assignment` gives path `p` the `p`-th split (in lexicographic
+order) that tests each group. Any assignment that uses every (split, group) pair
+exactly once is valid; this one is the book's figure 12.2 and is deterministic,
+which makes the paths reproducible. For `N = 6, k = 2` there are 15 splits and
+5 paths; `k = 1` is unshuffled (purged) k-fold, with a single path.
+
+### Purging
+
+Row `i` carries a label span `[i, e_i]`: the rows whose data the label is
+computed from (`e_i = i + horizon`, cut at `T - 1`, or an explicit `label_end`,
+e.g. where a triple-barrier label resolves). Spans are closed: two spans overlap
+if they share a row. For a block of adjacent test groups covering rows `a..b`,
+the union of the test spans is `[a, m]` with `m = max(e_a, ..., e_b)`, because
+the spans start at consecutive rows. A training row is purged when
+
+    i <= m  and  e_i >= a,
+
+which removes the rows before the block whose labels reach into it and the rows
+after it that start before its last label ends. Adjacent test groups are purged
+as one block, so the embargo below follows the end of the combined block
+instead of falling inside it. The test suite checks the purge against a brute-force pairwise search,
+including that it drops *only* overlapping rows.
+
+`label_end` takes row positions, not timestamps, so the module needs no pandas.
+A caller with a `t1` series of label end times converts it with
+`index.searchsorted(t1, side="right") - 1`.
+
+### Embargo
+
+Purging handles labels. Features can still carry test-period information into
+training rows just after a test block (a 50-bar moving average fitted on the
+row after the block was computed from test prices). The embargo drops
+`embargo` further training rows after `m`, the end of the block's label span,
+as in the book's `PurgedKFold`: training resumes at row `m + embargo + 1`. Rows
+before a block need no embargo, because their features only look back. The
+book suggests about 1% of `T`; the parameter is a row count so the choice is
+explicit and does not change with the sample length. Purged and embargoed rows
+are counted separately on each split.
+
+### Measured effect
+
+`benchmarks/cpcv_leakage.py` runs a model with no real edge: returns are i.i.d.
+normal, row `i`'s label is the sum of the next `h` returns, and the model
+predicts each test row with the label of the nearest training row in time,
+then trades the next bar on its sign. Any model on a slowly drifting feature
+behaves like this. Under plain combinatorial CV, the training rows next to a
+test block have labels that contain the traded bar; after purging, no training
+label shares a bar with a test label, so the expected Sharpe ratio is exactly
+zero. `T = 600`, `N = 10`, `k = 2` (45 splits, 9 paths), 200 samples:
+
+| label horizon | CV | mean path SR (per bar) | losing paths | training rows kept |
+|---:|---|---:|---:|---:|
+| 5 | plain | 0.021 +/- 0.003 | 30% | 100% |
+| 5 | purged | -0.002 +/- 0.003 | 54% | 97% |
+| 20 | plain | 0.048 +/- 0.003 | 13% | 100% |
+| 20 | purged | -0.001 +/- 0.003 | 51% | 87% |
+| 50 | plain | 0.055 +/- 0.002 | 7% | 100% |
+| 50 | purged | 0.002 +/- 0.002 | 48% | 68% |
+
+A per-bar Sharpe ratio of 0.05 is about 0.8 annualised, from noise. The cost is
+training data: with 50-bar labels and 60-row groups, purging keeps 68% of the
+non-test rows. When that is too much, use fewer, longer groups rather than
+skipping the purge. `tests/test_cpcv.py` repeats the `h = 20` case over 30
+samples as an end-to-end test.
+
+### Grading the paths (report card)
+
+`audit_backtest(cpcv_paths=...)` adds a `cpcv` section with two checks. It
+takes a `CPCVPaths` or a `(T, phi)` matrix of path returns
+(`CPCVPaths.from_returns`), since paths are often saved by the loop that fitted
+the models.
+
+**`cpcv_psr`.** The probabilistic Sharpe ratio (section 2) against zero of the
+*path ensemble*, the row-wise mean of the path returns
+(`CPCVPaths.mean_returns`). Row `t` is tested by `phi` models, one per path, so
+the ensemble is the out-of-sample backtest of an equal-weight blend of them. It
+uses each of the `T` rows once, so `T` is the right sample size for the PSR,
+and its standard error follows the report's `standard_error` (i.i.d. with skew
+and kurtosis, or HAC). Pass at PSR >= 0.95, fail below 0.5, as for the DSR.
+
+**`cpcv_losing_paths`.** The share of paths with a negative Sharpe ratio. Pass
+when no path loses, warn up to 30%, fail above. With the usual `phi` of 5-9 this
+fails two losing paths of 5 or three of 7-9. It is a robustness check, not a
+test: under no edge the paths are strongly correlated, and in 21-23% of the
+simulated null samples below no path loses at all.
+
+Measured with `benchmarks/cpcv_grades.py`, 500 samples per row, grades as
+pass / warn / fail. A linear model on a slow AR(1) predictor plus eight useless
+features (the README example), 10-bar labels, purged CV with `N = 8, k = 2` and
+a 5-bar embargo; the second column is the annualised Sharpe ratio of trading
+the sign of the predictor with the true coefficient, an upper bound for the
+model:
+
+| beta | perfect-sign SR (ann.) | cpcv_psr | cpcv_losing_paths | section |
+|---:|---:|---:|---:|---:|
+| 0 | 0.00 | 7% / 45% / 49% | 23% / 18% / 59% | 7% / 35% / 59% |
+| 0.0001 | 0.41 | 20% / 49% / 31% | 42% / 20% / 38% | 20% / 41% / 39% |
+| 0.0002 | 0.81 | 56% / 34% / 10% | 78% / 10% / 13% | 56% / 31% / 13% |
+| 0.0004 | 1.62 | 98% / 2% / 0% | 100% / 0% / 0% | 98% / 2% / 0% |
+
+The section grade is the worse of the two. In the same samples the
+losing-paths check lowered it in 10% of the null runs, 8% at `beta = 0.0001`
+and 2.6% at `beta = 0.0002`, almost always from warn to fail: a PSR between 0.5
+and 0.95 with more than 30% losing paths. It turned a passing PSR into a worse
+section grade in at most 0.4% of samples, so in practice it decides between
+warn and fail for models whose ensemble is not clearly positive.
+
+The section grades what it is given. The leaky nearest-neighbour model of the
+previous subsection, on pure noise with 20-bar labels (`T = 600`, `N = 10`,
+`k = 2`):
+
+| CV | cpcv_psr | cpcv_losing_paths | section |
+|---|---:|---:|---:|
+| plain | 36% / 54% / 10% | 71% / 15% / 13% | 36% / 50% / 14% |
+| purged | 7% / 40% / 53% | 21% / 18% / 61% | 7% / 32% / 61% |
+
+Without purging the leak passes as skill in 36% of samples; purging restores
+the null behaviour. Nothing in the paths themselves can tell the two apart.
+
+**Size.** The null pass rate is 7%, not 5%. Over 2,000 null samples of the
+linear model it was 6.7% with the i.i.d. error and 6.7% with the HAC error, and
+the ensemble Sharpe ratio had a standard deviation of 0.0295 against the
+0.0259 that both errors assume (14% wider). The cause is not serial dependence
+but the shared training data of cross-validation: the model that tests group
+`g` was fitted on group `g'` and vice versa, so a pattern in the noise of `g'`
+both shapes the model used on `g` and is traded on `g'` by a model fitted on
+`g`, and the scores of different groups are positively correlated. Bengio and
+Grandvalet (2004) show that no unbiased estimator of this variance exists for
+k-fold CV. A single path is affected less (5.7% in the same runs) because it
+averages fewer correlated models per row. The PSR is therefore slightly
+optimistic; a corrected variance (Nadeau and Bengio 2003 give one for repeated
+random splits) is listed as an idea.
+
+**Rejected.**
+
+- *Deflate the best path* with the DSR over `phi` trials, as first planned. The
+  paths are not independent trials (the median pairwise correlation of the
+  paths was 0.62 at `beta = 0` and 0.80 at `beta = 0.0002` above), so `phi`
+  overstates the number of trials, and the best path is a statement
+  about one lucky recombination rather than about the model.
+- *Mean path Sharpe ratio with the spread across paths as its error.* The
+  spread is not a standard error (the limitation below) and goes to zero for a
+  stable model, so it would pass any stable model with a positive mean.
+- *Grade only the share of losing paths.* As above, it passes 21-23% of
+  no-edge models outright.
+
+The section does not deflate for a search over models: if several models or
+hyper-parameter settings were cross-validated and the best one kept, pass each
+candidate's ensemble returns as `trials` as well, and the overfitting section
+applies the DSR and PBO to that search.
+
+### Alternatives considered
+
+- **Walk-forward only.** One path, so one Sharpe ratio with no idea of its
+  spread, and early data is never tested. CPCV keeps the purge and gives `phi`
+  paths; walk-forward remains the right check when the model must never see
+  the future at all (CPCV trains on groups after the test set).
+- **Shuffled k-fold.** Every test row has training neighbours on both sides,
+  which maximises the leak above; purging a shuffled split can remove most of
+  the data.
+- **Embargo as a fraction of `T`.** The book's `pct_embargo`. A row count was
+  chosen because the embargo should match a feature look-back, which is in rows.
+- **A `cross_val_predict`-style driver that fits the model itself.** It would
+  have to know how the model turns predictions into returns. The splitter
+  follows the scikit-learn protocol instead (`split`, `get_n_splits`), so it
+  works with `cross_validate` and `GridSearchCV`, and `paths` takes the
+  per-split test returns from whatever loop the caller runs.
+
+### Limitations
+
+- The paths share training data, so their Sharpe ratios are positively
+  correlated: `sharpe_std` is the spread across paths, not a standard error of
+  `mean_sharpe`.
+- Groups are cut by row count, one row per bar. Panel data with several rows per
+  timestamp must be sorted by time and may have a timestamp split across two
+  groups; pass `label_end` so the purge still sees the overlap, or aggregate to
+  one row per bar.
+- Training on groups after the test set is only harmless if the data-generating
+  process is stationary enough that the future does not teach the model about
+  the past (for example, a regime the model can only learn about later).
+- Purging assumes the label span is the only path from test to training data.
+  Features with longer look-backs than `embargo` still leak.
+
+## 12. Known limitations (all stages)
 
 - The closed-form inference (PSR, MinTRL, DSR, haircuts) assumes i.i.d.
   returns. Autocorrelated returns (e.g. from overlapping holding periods)
@@ -2315,6 +2544,8 @@ inventing delisting returns.
   half, but not one where it is constant at a non-zero value there: such a
   variance is round-off of either sign, so the Sharpe ratio may come out
   finite and meaningless (section 3, "Flat halves").
+- CPCV paths share training data, so the spread of their Sharpe ratios is not
+  a standard error; groups are cut by row count, one row per bar (section 11).
 - The perturbation test multiplies every numeric column, including columns
   where scaling is meaningless (dummy variables, IDs). Users should pass only
   the market data the pipeline reads.
@@ -2337,6 +2568,8 @@ inventing delisting returns.
   *Journal of Portfolio Management* 40(5).
 - Bailey, D. H., Borwein, J., Lopez de Prado, M. and Zhu, Q. J. (2017). The
   Probability of Backtest Overfitting. *Journal of Computational Finance* 20(4).
+- Bengio, Y. and Grandvalet, Y. (2004). No Unbiased Estimator of the Variance
+  of K-Fold Cross-Validation. *Journal of Machine Learning Research* 5.
 - Benjamini, Y. and Yekutieli, D. (2001). The Control of the False Discovery
   Rate in Multiple Testing under Dependency. *Annals of Statistics* 29(4).
 - Bouchaud, J.-P., Bonart, J., Donier, J. and Gould, M. (2018). *Trades,
@@ -2377,6 +2610,7 @@ inventing delisting returns.
   Journal* 58(4).
 - Li, J. and Ji, L. (2005). Adjusting Multiple Testing in Multilocus Analyses
   Using the Eigenvalues of a Correlation Matrix. *Heredity* 95(3).
+- Lopez de Prado, M. (2018). *Advances in Financial Machine Learning*. Wiley.
 - Lopez de Prado, M. (2019). A Data Science Solution to the Multiple-Testing
   Crisis in Financial Research. *Journal of Financial Data Science* 1(1).
 - Lopez de Prado, M. and Lewis, M. J. (2019). Detection of False Investment

@@ -13,7 +13,8 @@ for this problem into a small, tested Python library:
   graded audit)
 - **Look-ahead leakage** - does the signal secretly use information from the
   future, or come from a survivor-only universe? (future-perturbation test,
-  signal-delay profile, survivorship hints)
+  signal-delay profile, survivorship hints, combinatorial purged
+  cross-validation for fitted models)
 - **Cost sensitivity and capacity** - does the edge survive realistic trading
   costs, and at what size? (turnover, Sharpe ratio as a function of cost,
   break-even cost, spread and square-root market impact, capacity curve)
@@ -21,7 +22,7 @@ for this problem into a small, tested Python library:
   Markdown, self-contained HTML or JSON, from Python or the `backtest-audit`
   command.
 
-> Status: 0.4.0. The API may change before 1.0. See
+> Status: 0.5.0. The API may change before 1.0. See
 > [ROADMAP.md](ROADMAP.md) for what is next and [CHANGELOG.md](CHANGELOG.md)
 > for what changed.
 
@@ -444,6 +445,11 @@ print(lead_lag_offsets(trials, max_lag=15)[::10])  # the four copies of signal 0
 [ 0  5 10 15]
 ```
 
+In the audit, `trial_max_lag` does the same for the max-T haircut:
+`audit_overfitting(trials, haircut_method="maxt", trial_correlation="long_run",
+trial_max_lag=15)`, or `--trial-correlation long_run --trial-max-lag 15` on the
+command line, where it also reaches `--effective-trials`.
+
 Measured family-wise error and the cost of the lag search are in
 [docs/design.md](docs/design.md), section 2, "Lagged configurations".
 
@@ -523,6 +529,59 @@ Delay `0` is the standard timing (decide at the close of bar `t`, earn bar
 `t + 1`); delay `-1` is the same-bar timing that is only possible with
 look-ahead. The warnings are heuristics that say "check the timing" - use
 `future_perturbation_test` for proof.
+
+### Cross-validating a model (CPCV)
+
+When the strategy is a fitted model, its walk-forward backtest is one path and
+one Sharpe ratio. `CombinatorialPurgedCV` cuts the rows into `N` groups, tests
+on every choice of `k` of them and recombines the test predictions into
+`C(N - 1, k - 1)` complete backtest paths. Training rows whose labels overlap a
+test block are purged, and an embargo drops rows right after each block, so a
+label like "the next 10-bar return" cannot leak from the test set into training.
+
+```python
+import numpy as np
+from backtest_audit import CombinatorialPurgedCV, annualize_sharpe
+
+rng = np.random.default_rng(1)
+n, h = 1_500, 10
+x = np.zeros(n)  # a slow predictor known at the close of each bar
+for t in range(1, n):
+    x[t] = 0.95 * x[t - 1] + rng.normal()
+r = 0.0002 * np.r_[0.0, x[:-1]] + rng.normal(0.0, 0.01, n)  # r[t + 1] leans on x[t]
+features = np.column_stack([x, rng.normal(size=(n, 8))])  # plus eight useless columns
+
+rows = np.arange(n - h)  # the last h rows have no complete label
+label = np.array([r[i + 1 : i + 1 + h].sum() for i in rows])  # next h-bar return
+
+cv = CombinatorialPurgedCV(n_groups=8, n_test_groups=2, horizon=h, embargo=5)
+splits = cv.splits(rows.size)
+test_returns = []
+for s in splits:
+    coef, *_ = np.linalg.lstsq(features[s.train], label[s.train], rcond=None)
+    position = np.sign(features[s.test] @ coef)
+    test_returns.append(position * r[s.test + 1])  # trade the next bar
+
+print(
+    f"{cv.n_splits} splits; first one purged {splits[0].n_purged} and "
+    f"embargoed {splits[0].n_embargoed} training rows"
+)
+paths = cv.paths(rows.size, test_returns)
+print(paths.summary())
+print("annualised:", " ".join(f"{annualize_sharpe(sr):.2f}" for sr in np.sort(paths.sharpe)))
+```
+
+```text
+28 splits; first one purged 10 and embargoed 5 training rows
+7 CPCV paths: Sharpe ratio 0.011 +/- 0.017 (min -0.008, max 0.047), 14% of paths lose money
+annualised: -0.13 0.03 0.06 0.10 0.21 0.25 0.74
+```
+
+The same model, on the same data, could have shown a walk-forward Sharpe ratio
+anywhere from -0.13 to 0.74. The splitter also follows the scikit-learn
+protocol, so `cv=CombinatorialPurgedCV(...)` works in `cross_validate` and
+`GridSearchCV`. Without purging, overlapping labels fake an edge from pure
+noise (about 0.8 annualised with 20-bar labels; docs/design.md, section 11).
 
 ### Survivorship hints
 
@@ -832,6 +891,7 @@ this exact command and checks that the output above is current.
 | `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL, with a serial-dependence check; `standard_error="hac"` grades with HAC errors, `n_trials=effective_number_of_trials(...)` deflates against correlated trials |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
+| `CombinatorialPurgedCV(n_groups=6, n_test_groups=2, horizon=0, embargo=0)` | Purged and embargoed combinatorial splits (`.splits(T, label_end=None)`, scikit-learn `.split(X)`) and their recombination into backtest paths (`.paths(T, test_returns)`) |
 | `survivorship_hints(panel, periods_per_year=252)` | Universe entries/exits, gaps and survivorship-bias warnings |
 | `turnover(positions, initial=0.0)` | Traded fraction of capital per bar |
 | `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
@@ -878,6 +938,7 @@ in [docs/design.md](docs/design.md).
 - Toth, B., Lemperiere, Y., Deremble, C., de Lataillade, J., Kockelkoren, J. and
   Bouchaud, J.-P. (2011). Anomalous Price Impact and the Critical Nature of Liquidity
   in Financial Markets. *Physical Review X* 1(2).
+- Lopez de Prado, M. (2018). *Advances in Financial Machine Learning*. Wiley.
 - Benjamini, Y. and Yekutieli, D. (2001). The Control of the False Discovery Rate in
   Multiple Testing under Dependency. *Annals of Statistics* 29(4).
 

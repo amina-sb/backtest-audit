@@ -13,6 +13,8 @@ The package is organised by audit stage:
 * :mod:`backtest_audit.trials` - effective number of trials for correlated
   configurations.
 * :mod:`backtest_audit.pbo` - probability of backtest overfitting (CSCV).
+* :mod:`backtest_audit.cpcv` - combinatorial purged cross-validation of a
+  model: purged and embargoed splits, and the backtest paths they recombine into.
 * :mod:`backtest_audit.haircut` - multiple-testing Sharpe-ratio haircuts.
 * :mod:`backtest_audit.haircut_bootstrap` - bootstrap max-T haircuts from the
   return matrix, for fat tails and serial dependence.
@@ -38,6 +40,7 @@ from backtest_audit.bootstrap import (
     stationary_bootstrap_indices,
 )
 from backtest_audit.costs import CostSensitivity, cost_sensitivity, turnover
+from backtest_audit.cpcv import CombinatorialPurgedCV, CPCVPaths, CPCVSplit
 from backtest_audit.hac import (
     lead_lag_offsets,
     long_run_correlation,
@@ -70,7 +73,13 @@ from backtest_audit.overfitting import (
     audit_overfitting,
 )
 from backtest_audit.pbo import PBOResult, probability_of_backtest_overfitting
-from backtest_audit.report import AuditReport, ReportThresholds, Section, audit_backtest
+from backtest_audit.report import (
+    AuditReport,
+    CPCVAudit,
+    ReportThresholds,
+    Section,
+    audit_backtest,
+)
 from backtest_audit.sharpe import (
     DeflatedSharpeResult,
     deflated_sharpe_ratio,
@@ -100,12 +109,16 @@ from backtest_audit.trials import (
     expected_max_normal,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "AuditReport",
+    "CPCVAudit",
+    "CPCVPaths",
+    "CPCVSplit",
     "CapacityCurve",
     "Check",
+    "CombinatorialPurgedCV",
     "CostSensitivity",
     "DeflatedSharpeResult",
     "DelayProfile",

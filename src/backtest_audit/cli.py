@@ -108,6 +108,15 @@ def _parser() -> argparse.ArgumentParser:
         "one signal traded at several delays (default: %(default)s)",
     )
     g.add_argument(
+        "--trial-max-lag",
+        type=int,
+        default=0,
+        metavar="K",
+        help="with --trial-correlation long_run, line up configurations that are copies "
+        "of each other up to K bars apart first, so one signal traded at several delays "
+        "counts as about one trial (default: %(default)s)",
+    )
+    g.add_argument(
         "--standard-error",
         choices=("iid", "hac"),
         default="iid",
@@ -241,6 +250,8 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
             "--trial-correlation is used by --effective-trials and the maxt and "
             "maxt_stepdown haircuts only"
         )
+    if args.trial_max_lag != 0 and args.trial_correlation != "long_run":
+        parser.error("--trial-max-lag needs --trial-correlation long_run")
     market = (args.volatility, args.dollar_volume)
     if args.capital is not None:
         if args.positions is None:
@@ -257,7 +268,10 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
         if args.effective_trials:
             try:
                 n = effective_number_of_trials(
-                    trials.values, seed=args.seed, correlation=args.trial_correlation
+                    trials.values,
+                    seed=args.seed,
+                    correlation=args.trial_correlation,
+                    max_lag=args.trial_max_lag,
                 )
             except ValueError as e:
                 raise InputError(f"{args.trials}: {e}") from None
@@ -307,6 +321,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             interval=args.interval,
             seed=args.seed,
             trial_correlation=args.trial_correlation,
+            trial_max_lag=args.trial_max_lag,
         )
     except (InputError, ValueError) as e:
         print(f"backtest-audit: error: {e}", file=sys.stderr)

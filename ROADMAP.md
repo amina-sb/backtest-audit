@@ -9,11 +9,11 @@ Status legend: `[x]` done, `[ ]` planned.
 CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence; 0.3.0
 handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade); 0.4.0 adds the step-down and bootstrap max-T, the
-long-run correlation of the trials and charts in the HTML report.
+long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
+configurations that trade the same signal at different delays.
 
-**Next up:** `max_lag` in `audit_overfitting`, `audit_backtest`, the report and
-the command line (`--trial-max-lag`), so the audit can use the aligned long-run
-correlation.
+**Next up:** show the CPCV section in the rendered reports and the command
+line, then a pandas accessor.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -146,30 +146,46 @@ Given the returns of every strategy variant that was tried:
       (FWER 2.8% -> 4.9%), lagged copies partly (1.1% -> 2.5%); docs/design.md, section 2
 - [x] Release 0.4.0 (runner-up and bootstrap max-T, long-run correlation, charts)
 
-## After 0.4.0
+## 0.5.0 (done)
 
 - [x] Align lagged configurations before the long-run correlation
       (`lead_lag_offsets`, `max_lag=`): one offset per column from the largest
       cross-correlations, applied as a phase shift so the matrix stays a kernel
       estimate; copies 0-20 bars apart count as 12.2 trials instead of 47.1 (10
       exact), max-T FWER 1.4% -> 4.1% (docs/design.md, section 2)
-- [ ] `max_lag` in the audit, report and CLI (`--trial-max-lag`)
+- [x] `max_lag` in the audit, report and CLI (`trial_max_lag=`, `--trial-max-lag`);
+      a lagged family's real edge fails the max-T haircut unaligned (p = 0.088) and
+      passes aligned (p = 0.029); docs/design.md, section 5
+- [x] Release 0.5.0 (lead-lag alignment)
+
+## After 0.5.0
+
+- [x] Combinatorial purged cross-validation (`CombinatorialPurgedCV`): purged and
+      embargoed splits, recombination into backtest paths, scikit-learn splitter;
+      purging removes a per-bar Sharpe ratio of 0.048 faked by 20-bar labels on
+      noise (docs/design.md, section 11)
+- [x] CPCV paths in the report card: PSR of the path ensemble and share of losing
+      paths, graded (`audit_backtest(cpcv_paths=...)`); null pass rate measured
+      at 7% (docs/design.md, section 11)
+- [ ] CPCV section in the Markdown and HTML reports (path table, histogram of the
+      path Sharpe ratios) and `--cpcv-paths` on the command line
 
 ## Ideas (post-MVP)
 
 - Configurations related at several lags at once (holding periods): one offset
   per column cannot line them up; measure whether a per-component bandwidth helps
-
-- Combinatorial purged cross-validation (CPCV) helper
 - pandas accessor (`df.audit.pbo()`)
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars
 - Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])
 - Detect halves that are constant at a non-zero value (see docs/design.md,
-  section 11), e.g. from per-block min/max passed alongside the sums
+  section 12), e.g. from per-block min/max passed alongside the sums
 - Bandwidth that sees slowly decaying autocorrelation in squared returns (e.g.
   Newey-West 1994 nonparametric selection on the influence series): the AR(1)
   plug-in misses GARCH persistence at large per-period Sharpe ratios by about a
   third (docs/design.md, section 2)
+- Corrected variance for the CPCV ensemble PSR: cross-validated scores are
+  correlated through shared training data, which puts the null pass rate at 7%
+  (docs/design.md, section 11); try a Nadeau-Bengio style correction factor
 - Calibrated block length for the studentized interval (Ledoit & Wolf's
   double bootstrap), at least as an option for short series

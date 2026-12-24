@@ -264,11 +264,11 @@ def multivariate_bandwidth(trial_returns: ArrayLike) -> float:
     return float(_QS_CONSTANT * (alpha * t) ** 0.2)
 
 
-def _validated_max_lag(max_lag: int, n_obs: int) -> int:
+def _validated_max_lag(max_lag: int, n_obs: int, name: str = "max_lag") -> int:
     if isinstance(max_lag, bool) or not isinstance(max_lag, (int, np.integer)):
-        raise TypeError(f"max_lag must be an integer, got {max_lag!r}")
+        raise TypeError(f"{name} must be an integer, got {max_lag!r}")
     if not 0 <= max_lag < n_obs / 2:
-        raise ValueError(f"max_lag must be in [0, T / 2) = [0, {n_obs / 2:g}), got {max_lag}")
+        raise ValueError(f"{name} must be in [0, T / 2) = [0, {n_obs / 2:g}), got {max_lag}")
     return int(max_lag)
 
 

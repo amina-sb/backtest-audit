@@ -354,6 +354,50 @@ def test_maxt_haircut_with_the_long_run_correlation():
         audit_overfitting(m, haircut_method="maxt", trial_correlation="kendall")  # type: ignore[arg-type]
 
 
+def test_maxt_haircut_with_aligned_lagged_configurations():
+    # 8 signals traded 0, 5, 10 and 15 bars late: the long-run kernel's
+    # bandwidth is far shorter than 15 bars, so only alignment sees 8 tests,
+    # and only then does the real edge of signal 0 pass at 5%
+    rng = np.random.default_rng(32)
+    e = rng.normal(0.0, 0.01, size=(1_515, 8))
+    e[:, 0] += 0.0008
+    m = np.hstack([e[15 - lag : e.shape[0] - lag] for lag in (0, 5, 10, 15)])
+    unaligned = audit_overfitting(m, haircut_method="maxt", trial_correlation="long_run")
+    aligned = audit_overfitting(
+        m, haircut_method="maxt", trial_correlation="long_run", trial_max_lag=15
+    )
+    sharpes = m.mean(axis=0) / m.std(axis=0, ddof=1)
+    expected = haircut_sharpe_ratios(
+        sharpes,
+        m.shape[0],
+        method="maxt",
+        correlation=long_run_correlation(m, max_lag=15),
+        seed=0,
+    )
+    sel = aligned.selected
+    assert aligned.haircut_adjusted_p_value == expected.adjusted_p_value[sel]
+    assert aligned.haircut_adjusted_p_value < 0.05 <= unaligned.haircut_adjusted_p_value
+    assert aligned.trial_max_lag == 15 and unaligned.trial_max_lag == 0
+    assert aligned.to_dict()["trial_max_lag"] == 15
+    check = next(c for c in aligned.checks() if c.name == "multiple_testing_haircut")
+    assert check.grade == "pass"
+    assert "max-T (long-run correlation, aligned up to 15 bars)" in check.detail
+
+
+def test_trial_max_lag_is_validated(edge_trials):
+    with pytest.raises(ValueError, match="trial_correlation='long_run'"):
+        audit_overfitting(edge_trials, haircut_method="maxt", trial_max_lag=3)
+    with pytest.raises(ValueError, match="trial_max_lag must be in"):
+        audit_overfitting(
+            edge_trials,
+            haircut_method="maxt",
+            trial_correlation="long_run",
+            trial_max_lag=edge_trials.shape[0],
+        )
+    with pytest.raises(TypeError, match="trial_max_lag must be an integer"):
+        audit_overfitting(edge_trials, trial_correlation="long_run", trial_max_lag=2.5)  # type: ignore[arg-type]
+
+
 def test_maxt_haircut_cannot_count_missing_trials(edge_trials):
     with pytest.raises(ValueError, match="returns of every trial"):
         audit_overfitting(edge_trials, haircut_method="maxt", n_trials=500)

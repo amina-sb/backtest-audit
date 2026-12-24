@@ -8,6 +8,37 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `CombinatorialPurgedCV`: combinatorial purged cross-validation (Lopez de Prado
+  2018, ch. 7 and 12). `splits(T, label_end=None)` gives the `C(N, k)` train/test
+  splits with training rows purged where their label spans (`horizon=` or
+  `label_end=`) overlap a test block and an `embargo=` after each block;
+  `paths(T, test_returns)` recombines the test returns into `C(N - 1, k - 1)`
+  backtest paths (`CPCVPaths`: path returns, Sharpe ratios, spread, share of
+  losing paths). Also a scikit-learn splitter (`split`, `get_n_splits`).
+- `benchmarks/cpcv_leakage.py`: with 20-bar labels, a model that leaks only
+  through overlapping labels earns a per-bar Sharpe ratio of 0.048 from noise
+  under plain combinatorial CV and -0.001 purged (docs/design.md, section 11).
+- CPCV section in the report card: `audit_backtest(cpcv_paths=...)` grades the
+  PSR of the equal-weight path ensemble (`cpcv_psr`) and the share of losing
+  paths (`cpcv_losing_paths`: pass at none, fail above 30%); thresholds on
+  `ReportThresholds`, result on `AuditReport.cpcv` (`CPCVAudit`) and in the
+  JSON. `CPCVPaths.from_returns` builds paths from a saved `(T, n_paths)`
+  matrix, `CPCVPaths.mean_returns` gives the ensemble.
+- `benchmarks/cpcv_grades.py`: grade frequencies on null, weak-edge and leaky
+  models; the null pass rate is 7%, because cross-validated scores are
+  correlated through shared training data (docs/design.md, section 11).
+
+### Changed
+
+- docs/design.md: known limitations moved to section 12.
+
+## [0.5.0] - 2026-12-23
+
+Lead-lag alignment of configurations that trade the same signal at different
+delays, in the long-run correlation, the audit and the command line.
+
+### Added
+
 - `lead_lag_offsets`: the delay of each configuration relative to the others it
   copies, from each pair's largest cross-correlation over lags `-L..L` (tested at 1%,
   Bonferroni over the lags) and a maximum spanning tree over the related pairs.
@@ -19,6 +50,17 @@ All notable changes to this project are documented here. The format follows
   4.1% at a 5% target; independent and overlapping families are unchanged
   (docs/design.md, section 2, "Lagged configurations").
 - `EffectiveTrials.max_lag`, also in `to_dict()` and the summary.
+- `trial_max_lag` in `audit_overfitting` and `audit_backtest`, and `--trial-max-lag`
+  on the command line: the max-T haircuts (and, on the command line,
+  `--effective-trials`) use the aligned long-run correlation. Needs
+  `trial_correlation="long_run"`; recorded as `OverfittingAudit.trial_max_lag`, in the
+  JSON report and in the haircut check's label. The report's effective-trials row and
+  assumptions say when trials were aligned.
+
+### Fixed
+
+- `mypy` failed on `pbo.py` with the NumPy 2.5 stubs (float64 vs float in the
+  degradation fit).
 
 ## [0.4.0] - 2026-12-22
 
@@ -277,7 +319,8 @@ First release: the MVP (stages A-D of the roadmap).
 - The PBO check and the report's overfitting table show how often the in-sample winner
   loses money out of sample, next to PBO.
 
-[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/amina-sb/backtest-audit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/amina-sb/backtest-audit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/amina-sb/backtest-audit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/amina-sb/backtest-audit/compare/v0.1.0...v0.2.0

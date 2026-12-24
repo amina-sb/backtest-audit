@@ -368,10 +368,9 @@ def probability_of_backtest_overfitting(
     else:
         _cscv_numpy(m, blocks, metric, tie_tolerance, logits, is_sel, oos_sel, selected)
 
+    slope, intercept = 0.0, float(oos_sel.mean())
     if np.ptp(is_sel) > 0:
-        slope, intercept = np.polyfit(is_sel, oos_sel, 1)
-    else:
-        slope, intercept = 0.0, float(oos_sel.mean())
+        slope, intercept = (float(c) for c in np.polyfit(is_sel, oos_sel, 1))
 
     return PBOResult(
         pbo=float(np.mean(logits <= 0.0)),
@@ -380,8 +379,8 @@ def probability_of_backtest_overfitting(
         oos_performance=oos_sel,
         selected=selected,
         prob_oos_loss=float(np.mean(oos_sel < 0.0)),
-        degradation_slope=float(slope),
-        degradation_intercept=float(intercept),
+        degradation_slope=slope,
+        degradation_intercept=intercept,
         n_splits=n_splits,
         n_trials=n_trials,
         backend="cpp" if use_cpp else "numpy",
