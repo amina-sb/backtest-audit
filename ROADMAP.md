@@ -10,9 +10,11 @@ CSCV kernel (stage E) and Sharpe-ratio inference under serial dependence; 0.3.0
 handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade); 0.4.0 adds the step-down and bootstrap max-T, the
 long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
-configurations that trade the same signal at different delays.
+configurations that trade the same signal at different delays; 0.6.0 adds
+combinatorial purged cross-validation and grades its paths.
 
-**Next up:** release 0.6.0 with CPCV, then a pandas accessor.
+**Next up:** a pandas accessor (`df.audit`), then a corrected variance for the
+CPCV ensemble PSR.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -157,7 +159,7 @@ Given the returns of every strategy variant that was tried:
       passes aligned (p = 0.029); docs/design.md, section 5
 - [x] Release 0.5.0 (lead-lag alignment)
 
-## After 0.5.0
+## 0.6.0 (done)
 
 - [x] Combinatorial purged cross-validation (`CombinatorialPurgedCV`): purged and
       embargoed splits, recombination into backtest paths, scikit-learn splitter;
@@ -168,7 +170,7 @@ Given the returns of every strategy variant that was tried:
       at 7% (docs/design.md, section 11)
 - [x] CPCV section in the Markdown and HTML reports (path table, histogram of the
       path Sharpe ratios) and `--cpcv-paths` on the command line
-- [ ] Release 0.6.0 (CPCV splitter and graded paths)
+- [x] Release 0.6.0 (CPCV splitter and graded paths)
 
 ## Ideas (post-MVP)
 
