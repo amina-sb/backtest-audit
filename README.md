@@ -587,9 +587,11 @@ anywhere from -0.13 to 0.74. The report card grades the paths: the PSR of their
 equal-weight ensemble (each row averaged over the models that tested it, which
 uses every row once and does not reward a lucky path), and the share of losing
 paths, which fails above 30%. Here the edge is real but too weak to show in six
-years of data. On a model with no edge the ensemble PSR passes in about 7% of
-samples rather than 5%, because cross-validated scores share training data
-(docs/design.md, section 11). The splitter also follows the scikit-learn
+years of data. On a model with no edge the ensemble PSR passes in about 6-7%
+of samples rather than 5%, because cross-validated scores share training data;
+`audit_backtest(cpcv_paths=paths, cpcv_correction="nadeau_bengio")` widens the
+error by how much the splits disagree, which takes that to 3-4% at some cost in
+power (docs/design.md, section 11). The splitter also follows the scikit-learn
 protocol, so `cv=CombinatorialPurgedCV(...)` works in `cross_validate` and
 `GridSearchCV`. Without purging, overlapping labels fake an edge from pure
 noise (about 0.8 annualised with 20-bar labels; docs/design.md, section 11).
@@ -974,7 +976,7 @@ this exact command and checks that the output above is current.
 | `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume)` | Commission + half-spread + square-root impact; `.cost()` and `.participation()` per bar |
 | `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)` |
-| `audit_backtest(trials=..., cpcv_paths=..., positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
+| `audit_backtest(trials=..., cpcv_paths=..., cpcv_correction=None, positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
 | `df.audit` / `s.audit` (after `import backtest_audit.accessor`) | pandas accessors: labelled Sharpe ratios, PSR, MinTRL and haircuts per column, `pbo()`, `overfitting(selected=label)`; `periods_per_year` inferred by `infer_periods_per_year(index)` |
 | `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error |
 | `sharpe_hac_standard_error(returns, prewhiten=False)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio |

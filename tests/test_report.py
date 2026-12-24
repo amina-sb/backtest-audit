@@ -338,3 +338,66 @@ def test_unknown_section_raises(edge_trials):
 def test_invalid_arguments(kwargs, match):
     with pytest.raises(ValueError, match=match):
         audit_backtest(**kwargs)
+
+
+def _cv_paths(offset_sd, seed=0, t=800):
+    """Every model trades the same returns; each split adds its own offset, as a
+    model fitted on that split's training noise would."""
+    cv = CombinatorialPurgedCV(n_groups=8, n_test_groups=2)
+    rng = np.random.default_rng(seed)
+    r = rng.normal(0.001, 0.01, t)
+    return cv.paths(t, [r[s.test] + rng.normal(0.0, offset_sd) for s in cv.splits(t)])
+
+
+def test_cpcv_correction_widens_the_error():
+    paths = _cv_paths(0.001)
+    plain = audit_backtest(cpcv_paths=paths).cpcv
+    nb = audit_backtest(cpcv_paths=paths, cpcv_correction="nadeau_bengio").cpcv
+    assert plain is not None and nb is not None
+    factor = paths.nadeau_bengio_factor()
+    assert factor > 1
+    assert nb.correction == "nadeau_bengio" and nb.correction_factor == factor
+    assert nb.sharpe_se == pytest.approx(factor * plain.sharpe_se)
+    assert nb.psr < plain.psr
+    assert math.isnan(plain.correction_factor) and plain.correction is None
+
+
+def test_cpcv_correction_never_narrows_the_error():
+    paths = _cv_paths(0.0)
+    assert paths.nadeau_bengio_factor() < 1
+    plain = audit_backtest(cpcv_paths=paths).cpcv
+    nb = audit_backtest(cpcv_paths=paths, cpcv_correction="nadeau_bengio").cpcv
+    assert plain is not None and nb is not None
+    assert nb.sharpe_se == plain.sharpe_se
+    assert nb.psr == plain.psr
+
+
+def test_cpcv_correction_keeps_a_larger_hac_error():
+    paths = _cv_paths(0.001)
+    hac = audit_backtest(cpcv_paths=paths, standard_error="hac").cpcv
+    nb = audit_backtest(
+        cpcv_paths=paths, standard_error="hac", cpcv_correction="nadeau_bengio"
+    ).cpcv
+    iid = audit_backtest(cpcv_paths=paths).cpcv
+    assert hac is not None and nb is not None and iid is not None
+    expected = max(hac.sharpe_se, paths.nadeau_bengio_factor() * iid.sharpe_se)
+    assert nb.sharpe_se == pytest.approx(expected)
+
+
+def test_cpcv_correction_is_reported():
+    rep = audit_backtest(cpcv_paths=_cv_paths(0.001), cpcv_correction="nadeau_bengio")
+    assert "Nadeau-Bengio factor" in rep.summary()
+    d = rep.to_dict()["cpcv"]
+    assert d["correction"] == "nadeau_bengio"
+    assert d["correction_factor"] == pytest.approx(rep.cpcv.correction_factor)
+    assert "Nadeau-Bengio" in rep.to_markdown()
+    assert "Nadeau-Bengio" in rep.to_html()
+
+
+def test_cpcv_correction_needs_split_assignment():
+    with pytest.raises(ValueError, match="from_returns"):
+        audit_backtest(cpcv_paths=_paths([0.001, 0.001]), cpcv_correction="nadeau_bengio")
+    with pytest.raises(ValueError, match="needs cpcv_paths"):
+        audit_backtest(trials=np.zeros((10, 2)) + 1, cpcv_correction="nadeau_bengio")
+    with pytest.raises(ValueError, match="correction must be"):
+        audit_backtest(cpcv_paths=_cv_paths(0.0), cpcv_correction="bootstrap")  # type: ignore[arg-type]

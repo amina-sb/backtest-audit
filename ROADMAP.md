@@ -13,7 +13,7 @@ long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
 configurations that trade the same signal at different delays; 0.6.0 adds
 combinatorial purged cross-validation and grades its paths.
 
-**Next up:** a corrected variance for the CPCV ensemble PSR.
+**Next up:** capacity sensitivity to the impact coefficient.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -176,7 +176,9 @@ Given the returns of every strategy variant that was tried:
 - [x] pandas accessors `df.audit` / `s.audit` with labelled results and
       `periods_per_year` inferred from a `DatetimeIndex`, trading calendars
       included (docs/design.md, section 12)
-- [ ] Corrected variance for the CPCV ensemble PSR (see Ideas)
+- [x] Opt-in Nadeau-Bengio correction of the CPCV ensemble PSR
+      (`cpcv_correction="nadeau_bengio"`): null pass rate 6% -> 3-4% on fitted
+      models, at about 10 points of power (docs/design.md, section 11)
 
 ## Ideas (post-MVP)
 
@@ -191,8 +193,8 @@ Given the returns of every strategy variant that was tried:
   Newey-West 1994 nonparametric selection on the influence series): the AR(1)
   plug-in misses GARCH persistence at large per-period Sharpe ratios by about a
   third (docs/design.md, section 2)
-- Corrected variance for the CPCV ensemble PSR: cross-validated scores are
-  correlated through shared training data, which puts the null pass rate at 7%
-  (docs/design.md, section 11); try a Nadeau-Bengio style correction factor
+- CPCV correction that also sees models which only learn a direction (sign of
+  the training mean passes 7.9% of null samples with the Nadeau-Bengio factor)
+  and overshoots less on fitted ones (docs/design.md, section 11)
 - Calibrated block length for the studentized interval (Ledoit & Wolf's
   double bootstrap), at least as an option for short series
