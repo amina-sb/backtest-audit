@@ -181,7 +181,7 @@ Given the returns of every strategy variant that was tried:
   on consecutive bars
 - Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])
 - Detect halves that are constant at a non-zero value (see docs/design.md,
-  section 12), e.g. from per-block min/max passed alongside the sums
+  section 13), e.g. from per-block min/max passed alongside the sums
 - Bandwidth that sees slowly decaying autocorrelation in squared returns (e.g.
   Newey-West 1994 nonparametric selection on the influence series): the AR(1)
   plug-in misses GARCH persistence at large per-period Sharpe ratios by about a
