@@ -31,6 +31,14 @@ All notable changes to this project are documented here. The format follows
 
 - docs/design.md: known limitations moved to section 13.
 
+### Fixed
+
+- The factor of the trials' correlation matrix behind the max-T haircuts and
+  the effective number of trials is checked against the matrix and recomputed
+  with the SVD when the eigendecomposition misses it. Motivated by step-down
+  max-T p-values 4.5-13% off on the macOS arm64 wheel for equicorrelated
+  trials, where `eigh` must pick a basis for 49 equal eigenvalues.
+
 ## [0.6.0] - 2026-12-23
 
 Combinatorial purged cross-validation for fitted models, and its paths graded in
