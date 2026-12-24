@@ -2476,8 +2476,73 @@ both shapes the model used on `g` and is traded on `g'` by a model fitted on
 Grandvalet (2004) show that no unbiased estimator of this variance exists for
 k-fold CV. A single path is affected less (5.7% in the same runs) because it
 averages fewer correlated models per row. The PSR is therefore slightly
-optimistic; a corrected variance (Nadeau and Bengio 2003 give one for repeated
-random splits) is listed as an idea.
+optimistic.
+
+**Nadeau-Bengio correction (opt-in).** `cpcv_correction="nadeau_bengio"`
+widens the ensemble's standard error using the disagreement between splits.
+Nadeau and Bengio (2003) model the scores `mu_1..mu_J` of `J` train/test
+splits as exchangeable with correlation `rho` and show that the variance of
+their mean is `(rho + (1 - rho) / J) sigma^2`. The sample variance `s^2` of
+the split scores estimates `(1 - rho) sigma^2`, so the variance is
+`(1 / J + rho / (1 - rho)) s^2`, and with their approximation
+`rho = n_test / n` (the share of the data a test set takes)
+
+```
+Var(mean) ~ (1 / J + n_test / n_train) s^2.
+```
+
+Here `J = C(N, k)` and `n_test / n_train = k / (N - k)`. The split means are
+recovered from the paths (`CPCVPaths.split_mean_returns`: each split's test
+set on group `g` sits in exactly one path), and the factor
+`f = sqrt(Var(mean)) / (sd(ensemble) / sqrt(T))` compares the result with the
+i.i.d. error of the ensemble's mean return. The reported error is
+`max(se, f * se_iid)`, with `se` the uncorrected one (i.i.d. or HAC) and
+`se_iid` the i.i.d. Sharpe-ratio error. Three choices in that line:
+
+- *Never narrow.* `f` is below 1 in 3-30% of samples (table below), when the
+  splits happen to agree. A narrower error than the i.i.d. one has no
+  justification: the correction exists to add the between-split dependence,
+  not to remove row-level noise the split means average away.
+- *Larger of HAC and corrected i.i.d., not their product.* The split means
+  already vary with any serial dependence in the returns, so multiplying the
+  HAC error by `f` would count it twice.
+- *Nominal `k / (N - k)`.* Purging and the embargo make the training sets
+  smaller than `(N - k) / N * T`; using the actual sizes changed no pass rate
+  in the table by more than 1 point (prototype, 1,000 samples), and the paths
+  do not record them.
+
+`benchmarks/cpcv_correction.py`, 1,000 samples per row, share of samples where
+`cpcv_psr` passes (PSR >= 0.95). Models as in the grading table above; *sign
+of mean* goes long or short by the sign of the mean training label and learns
+nothing else:
+
+| model | beta | uncorrected | Nadeau-Bengio | median `f` | `f` < 1 |
+|---|---:|---:|---:|---:|---:|
+| linear, N = 8, k = 2 | 0 | 6.2% | 3.3% | 1.31 | 10% |
+| linear, N = 6, k = 2 | 0 | 5.6% | 3.1% | 1.44 | 9% |
+| linear, N = 10, k = 3 | 0 | 6.2% | 2.7% | 1.44 | 3% |
+| sign of mean, N = 8, k = 2 | 0 | 10.1% | 7.9% | 1.18 | 30% |
+| nearest neighbour, purged | 0 | 6.0% | 3.8% | 1.14 | 27% |
+| linear, N = 8, k = 2 | 0.0001 | 17.6% | 12.3% | 1.27 | 16% |
+| linear, N = 8, k = 2 | 0.0002 | 53.1% | 42.6% | 1.18 | 25% |
+| linear, N = 8, k = 2 | 0.0004 | 97.5% | 94.5% | 1.14 | 30% |
+| linear, N = 10, k = 3 | 0.0002 | 52.6% | 43.0% | 1.21 | 17% |
+
+On the models that fit something, the correction overshoots: the null pass
+rate falls from 6% to 3-4%, below the nominal 5%, and about 10 points of
+power go at a perfect-sign Sharpe ratio of 0.8. The overshoot is the
+approximation `rho = n_test / n`, which describes a model that is sensitive
+to every training row; the bias is the price of an estimate that needs no
+refitting. On *sign of mean* it falls short (10.1% to 7.9%). That model's
+score on group `g` is the sign of the other groups' mean times the mean of
+`g`, so scores of different groups are correlated through the signs while
+each split mean varies little; the split means do not see the dependence.
+Bengio and Grandvalet (2004) say no estimator sees all of it.
+
+It stays opt-in for those reasons: it trades a 1-point excess in size for a
+1-2-point deficit and lost power on the models measured, and it needs the
+split assignment, which a matrix of saved paths (and so the command line)
+does not have. Use it when a false pass costs more than a missed edge.
 
 **Rejected.**
 
@@ -2519,6 +2584,10 @@ applies the DSR and PBO to that search.
 - The paths share training data, so their Sharpe ratios are positively
   correlated: `sharpe_std` is the spread across paths, not a standard error of
   `mean_sharpe`.
+- The ensemble PSR's error is i.i.d. or HAC by default and ignores shared
+  training data (null pass rate about 6%); the opt-in Nadeau-Bengio
+  correction overshoots on fitted models (3-4%) and misses part of the
+  dependence for a model that only learns a direction (8%).
 - Groups are cut by row count, one row per bar. Panel data with several rows per
   timestamp must be sorted by time and may have a timestamp split across two
   groups; pass `label_end` so the purge still sees the overlap, or aggregate to
@@ -2612,7 +2681,9 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
   variance is round-off of either sign, so the Sharpe ratio may come out
   finite and meaningless (section 3, "Flat halves").
 - CPCV paths share training data, so the spread of their Sharpe ratios is not
-  a standard error; groups are cut by row count, one row per bar (section 11).
+  a standard error, and the ensemble PSR passes about 6% of models without an
+  edge; the opt-in Nadeau-Bengio correction brings that to 3-4% but not for
+  every model. Groups are cut by row count, one row per bar (section 11).
 - The perturbation test multiplies every numeric column, including columns
   where scaling is meaningless (dummy variables, IDs). Users should pass only
   the market data the pipeline reads.
@@ -2687,6 +2758,8 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
   *Biometrika* 63(3).
 - Mertens, E. (2002). Comments on Variance of the IID Estimator in Lo (2002).
   Working paper, University of Basel.
+- Nadeau, C. and Bengio, Y. (2003). Inference for the Generalization Error.
+  *Machine Learning* 52(3), 239-281.
 - Newey, W. K. and West, K. D. (1994). Automatic Lag Selection in Covariance
   Matrix Estimation. *Review of Economic Studies* 61(4).
 - Nyholt, D. R. (2004). A Simple Correction for Multiple Testing for
