@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+from functools import partial
 
 import numpy as np
 
@@ -91,14 +92,14 @@ def main() -> None:
         # Sharpe ratio of trading sign(x) with the true beta: E|x| beta / sd(r).
         sd_x = 1.0 / np.sqrt(1.0 - 0.95**2)
         sr = beta * sd_x * np.sqrt(2.0 / np.pi) / 0.01 * np.sqrt(252.0)
-        row = grade_shares(lambda rng, b=beta: linear_model(rng, b), args.samples, args.seed)
+        row = grade_shares(partial(linear_model, beta=beta), args.samples, args.seed)
         print(f"| {beta:g} | {sr:.2f} | {row} |")
 
     print("\nNearest-neighbour model on noise, T = 600, N = 10, k = 2, 20-bar labels\n")
     print("| CV " + header)
     print("|---" + rule)
     for name, purged in (("plain", False), ("purged", True)):
-        row = grade_shares(lambda rng, p=purged: nearest_neighbour(rng, p), args.samples, args.seed)
+        row = grade_shares(partial(nearest_neighbour, purged=purged), args.samples, args.seed)
         print(f"| {name} | {row} |")
 
 
