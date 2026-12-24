@@ -13,8 +13,7 @@ long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
 configurations that trade the same signal at different delays; 0.6.0 adds
 combinatorial purged cross-validation and grades its paths.
 
-**Next up:** a pandas accessor (`df.audit`), then a corrected variance for the
-CPCV ensemble PSR.
+**Next up:** a corrected variance for the CPCV ensemble PSR.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -172,11 +171,17 @@ Given the returns of every strategy variant that was tried:
       path Sharpe ratios) and `--cpcv-paths` on the command line
 - [x] Release 0.6.0 (CPCV splitter and graded paths)
 
+## After 0.6.0
+
+- [x] pandas accessors `df.audit` / `s.audit` with labelled results and
+      `periods_per_year` inferred from a `DatetimeIndex`, trading calendars
+      included (docs/design.md, section 12)
+- [ ] Corrected variance for the CPCV ensemble PSR (see Ideas)
+
 ## Ideas (post-MVP)
 
 - Configurations related at several lags at once (holding periods): one offset
   per column cannot line them up; measure whether a per-component bandwidth helps
-- pandas accessor (`df.audit.pbo()`)
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars
 - Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])
