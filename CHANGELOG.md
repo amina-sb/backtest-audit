@@ -26,10 +26,24 @@ All notable changes to this project are documented here. The format follows
   (`benchmarks/cpcv_correction.py`, docs/design.md, section 11). Shown in the
   check detail, the CPCV table, the assumptions and the JSON (`correction`,
   `correction_factor`).
+- Capacity under other impact coefficients: `CapacityCurve.with_impact_coef(Y)`
+  rescales a curve exactly from its moments, and
+  `CapacityCurve.impact_sensitivity()` tabulates break-even, P&L-maximising
+  and target-Sharpe capacity and the net Sharpe ratio at a capital for `Y` in
+  0.5-1.5 (`ImpactSensitivity`). `CapacityCurve.impact_coef` records the
+  model's coefficient.
+- `impact_coefficient` check in the report card's capacity section: warns when
+  the deployed capital is above the P&L-maximising capital with the impact
+  coefficient `ReportThresholds.impact_margin` (1.5) times the model's. The
+  HTML capacity chart shades the curve between `Y / 1.5` and `1.5 Y`
+  (docs/design.md, sections 8 and 9).
 
 ### Changed
 
 - docs/design.md: known limitations moved to section 13.
+- The capacity section can now warn on a strategy that previously passed, if
+  its deployed capital is between 1/2.25 of the P&L-maximising capital and
+  that capital (square-root impact).
 
 ## [0.6.0] - 2026-12-23
 

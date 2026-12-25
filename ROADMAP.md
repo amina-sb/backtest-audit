@@ -13,7 +13,7 @@ long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
 configurations that trade the same signal at different delays; 0.6.0 adds
 combinatorial purged cross-validation and grades its paths.
 
-**Next up:** capacity sensitivity to the impact coefficient.
+**Next up:** the macOS arm64 wheel test failure, then a release.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -179,6 +179,10 @@ Given the returns of every strategy variant that was tried:
 - [x] Opt-in Nadeau-Bengio correction of the CPCV ensemble PSR
       (`cpcv_correction="nadeau_bengio"`): null pass rate 6% -> 3-4% on fitted
       models, at about 10 points of power (docs/design.md, section 11)
+- [x] Capacity sensitivity to the impact coefficient: exact rescaling of the
+      capacity curve (`with_impact_coef`, `impact_sensitivity`), every capacity
+      scales like `Y ** (-1 / beta)`; report-card check at 1.5 times the model's
+      `Y` and a shaded band in the HTML chart (docs/design.md, sections 8-9)
 - [ ] Wheels CI is red on macOS arm64 (cp310, NumPy 2.2.6 on Accelerate): the
       step-down max-T closed-form test gets 0.171 and 0.0148 where the exact
       values are 0.179 and 0.0171, 3.5 and 12 Monte Carlo standard deviations
@@ -194,7 +198,8 @@ Given the returns of every strategy variant that was tried:
   per column cannot line them up; measure whether a per-component bandwidth helps
 - Transient-impact (propagator) model for strategies that trade the same names
   on consecutive bars
-- Capacity sensitivity to the impact coefficient (band over `Y` in [0.5, 1.5])
+- Sensitivity of capacity to per-asset errors in `sigma` and `V` (a common
+  scale error is already covered through `Y`, docs/design.md section 8)
 - Detect halves that are constant at a non-zero value (see docs/design.md,
   section 13), e.g. from per-block min/max passed alongside the sums
 - Bandwidth that sees slowly decaying autocorrelation in squared returns (e.g.
