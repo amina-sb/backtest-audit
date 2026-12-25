@@ -192,13 +192,20 @@ def test_maxt_with_copies_needs_no_adjustment():
     np.testing.assert_allclose(adj, 2 * norm.sf(t), rtol=0.03)
 
 
+# The importance-sampling estimates below have a Monte Carlo spread of about
+# 1.2% per seed at 20,000 draws; averaging four seeds puts the 3% tolerance at
+# about five standard deviations instead of two and a half.
+_SEEDS = range(4)
+
+
 @pytest.mark.parametrize("c", [1.0, 2.5, 3.5, 4.5, 5.5])
 def test_maxt_matches_the_one_factor_closed_form(c):
     n, rho = 50, 0.9
     t = np.zeros(n)
     t[0] = c
-    adj = maxt_adjusted_pvalues(t, _equicorrelated(n, rho), n_draws=20_000)
-    assert adj[0] == pytest.approx(_one_factor_maxt(c, n, rho), rel=0.03)
+    corr = _equicorrelated(n, rho)
+    adj = np.mean([maxt_adjusted_pvalues(t, corr, n_draws=20_000, seed=s)[0] for s in _SEEDS])
+    assert adj == pytest.approx(_one_factor_maxt(c, n, rho), rel=0.03)
 
 
 def test_maxt_one_sided_independent_is_sidak():
@@ -275,8 +282,11 @@ def test_stepdown_maxt_matches_the_one_factor_closed_form_on_the_subset(c2):
     n, rho = 50, 0.9
     t = np.zeros(n)
     t[0], t[1] = 6.0, c2
-    adj = maxt_adjusted_pvalues(t, _equicorrelated(n, rho), step_down=True, n_draws=20_000)
-    assert adj[1] == pytest.approx(_one_factor_maxt(c2, n - 1, rho), rel=0.03)
+    corr = _equicorrelated(n, rho)
+    adj = np.mean(
+        [maxt_adjusted_pvalues(t, corr, step_down=True, n_draws=20_000, seed=s)[1] for s in _SEEDS]
+    )
+    assert adj == pytest.approx(_one_factor_maxt(c2, n - 1, rho), rel=0.03)
 
 
 def test_stepdown_maxt_bounds_and_ordering():
