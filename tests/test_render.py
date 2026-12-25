@@ -203,6 +203,31 @@ def test_capacity_chart_marks_the_deployed_capital(full_report):
     assert len(svg.findall(f"{{{SVG}}}circle")) == len(full_report.capacity.capitals)
 
 
+def test_capacity_chart_shades_the_impact_coefficient_range(full_report):
+    svg = _figures(full_report.to_html())["Capacity"]
+    assert "impact coefficients 0.667 to 1.5" in svg.find(f"{{{SVG}}}title").text
+    (band,) = svg.findall(f"{{{SVG}}}polygon")
+    (curve,) = svg.findall(f"{{{SVG}}}polyline")
+    edge = [tuple(map(float, p.split(","))) for p in band.attrib["points"].split()]
+    line = [tuple(map(float, p.split(","))) for p in curve.attrib["points"].split()]
+    upper, lower = edge[: len(line)], edge[len(line) :][::-1]
+    assert all(u[1] <= y <= b[1] for u, (_, y), b in zip(upper, line, lower, strict=True))
+    assert upper[-1][1] < line[-1][1] < lower[-1][1]  # strictly apart where impact matters
+
+
+def test_capacity_chart_has_no_band_without_impact_or_margin(full_report):
+    no_margin = replace(full_report, thresholds=replace(full_report.thresholds, impact_margin=1.0))
+    assert not _figures(no_margin.to_html())["Capacity"].findall(f"{{{SVG}}}polygon")
+    rng = np.random.default_rng(2)
+    ret = rng.normal(0.001, 0.01, size=500)
+    pos = np.ones(500)
+    pos[::7] = 0.0
+    linear = audit_backtest(
+        positions=pos, returns=ret, slippage=SlippageModel(fixed_bps=1.0), capital=1e6
+    )
+    assert not _figures(linear.to_html())["Capacity"].findall(f"{{{SVG}}}polygon")
+
+
 def test_charts_are_html_only(full_report):
     assert "<svg" not in full_report.to_markdown()
 

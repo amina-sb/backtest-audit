@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
-from backtest_audit._svg import Series, VLine, bar_chart, line_chart, linear_ticks
+from backtest_audit._svg import Band, Series, VLine, bar_chart, line_chart, linear_ticks
 from backtest_audit.stats import annualize_sharpe
 
 if TYPE_CHECKING:
@@ -457,17 +457,26 @@ def _capacity_chart(report: AuditReport) -> str | None:
     ys = [k.at(x) for x in xs]
     if not np.isfinite(ys).any():
         return None
+    title = "Annualised net Sharpe ratio against capital deployed"
+    bands = []
+    margin = report.thresholds.impact_margin
+    if k.impact_coef > 0 and margin > 1:
+        y_lo, y_hi = k.impact_coef / margin, k.impact_coef * margin
+        low, high = k.with_impact_coef(y_lo), k.with_impact_coef(y_hi)
+        bands.append(Band(xs.tolist(), [high.at(x) for x in xs], [low.at(x) for x in xs]))
+        title += f"; shaded for impact coefficients {y_lo:.3g} to {y_hi:.3g}"
     return line_chart(
         [
             Series(xs.tolist(), ys),
             Series(k.capitals.tolist(), k.sharpe_annualized.tolist(), points=True, line=False),
         ],
-        title="Annualised net Sharpe ratio against capital deployed",
+        title=title,
         x_label="Capital (log scale)",
         y_label="Sharpe (ann.)",
         log_x=True,
         vlines=refs,
         x_format=_money,
+        bands=bands,
     )
 
 
