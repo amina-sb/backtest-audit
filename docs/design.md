@@ -2069,6 +2069,44 @@ There is no single definition, so the curve reports three numbers:
 - **Capacity at a target Sharpe ratio** - the number a portfolio manager
   usually means ("how much can it run before it stops being worth it").
 
+### Uncertainty in the impact coefficient
+
+`Y` multiplies the only capital-dependent term, so it enters every capacity
+through the product `Y K ** beta`. Scaling `Y` by `c` scales `b[t]` by `c`, and
+the moments become
+
+```
+mean(b) -> c mean(b),   cov(h, b) -> c cov(h, b),   var(b) -> c^2 var(b)
+```
+
+with everything else unchanged. `with_impact_coef` applies exactly this, so a
+curve under another coefficient costs nothing. It also gives the scaling law:
+the net return at `(Y, K)` equals the net return at `(c Y, K c ** (-1 / beta))`,
+so *every* capacity - break-even, P&L-maximising, at a target Sharpe ratio -
+moves by the same factor `c ** (-1 / beta)`. Under the square-root law the
+factor is `c ** -2`: half the coefficient means four times the capacity, 1.5
+times means 1/2.25.
+
+How uncertain is `Y`? Published fits put it of order one, mostly 0.5 to 1 for
+liquid equities (Almgren et al. 2005; Toth et al. 2011; Bouchaud et al. 2018),
+and the value for a given strategy also depends on how well it executes. A
+factor of 1.5 either way is a modest calibration error, and under the
+square-root law it already spans `1 / 2.25` to `2.25` times the capacity.
+`impact_sensitivity()` tabulates 0.5 to 1.5 by default (absolute values, since
+the model's default is 1); on the README capacity example the capacity at a
+Sharpe ratio of 1 runs from 2.5 to 22 million over that range, against 5.6 at
+`Y = 1`.
+
+The report card turns this into a check (section 9). The margin is relative to
+the model's coefficient rather than an absolute range, because a user who has
+calibrated `Y = 0.6` on their own fills should be asked about 0.9, not 1.5.
+
+A coincidence worth knowing when reading reports: with the square-root law and
+a margin of 1.5, the break-even capital at `1.5 Y` equals the P&L-maximising
+capital at `Y`, because both are `K_be / 2.25` (`(1 + beta) ** (-1 / beta)` and
+`1.5 ** (-1 / beta)` agree at `beta = 0.5`). The README report shows it: 11.3
+million twice.
+
 ### Alternatives considered
 
 - *Re-running the backtest at each capital* gives the same numbers on a grid at
@@ -2090,7 +2128,11 @@ There is no single definition, so the curve reports three numbers:
 - Volume and volatility are exogenous: the model does not account for other
   traders crowding the same signal.
 - `Y`, `sigma` and `V` are inputs. The capacity estimate is only as good as
-  their calibration; a sensitivity check over `Y` in [0.5, 1.5] is advisable.
+  their calibration. Uncertainty in `Y` is handled exactly (above). A scale
+  error common to all of `sigma` acts exactly like one in `Y`, and one common
+  to all of `V` moves every capacity by the same factor (capacity is
+  proportional to `V`); errors that differ across assets or bars are not
+  covered.
 
 ## 9. Report card (`report.py`, `render.py`)
 
@@ -2146,6 +2188,14 @@ two capacity definitions that do not depend on a user-chosen target:
 - `K_opt < K < K_be`: warn. Above the P&L-maximising capital, adding money
   *reduces* dollar P&L, which no one would do knowingly.
 - `K <= K_opt`: pass.
+
+A second check repeats the comparison with `K_opt` under a pessimistic impact
+coefficient, `m Y` with `m = impact_margin = 1.5` by default, and warns when
+`K` is above it. Under the square-root law that is `K_opt / 2.25`, so a
+strategy sized just under its nominal P&L-maximising capital is flagged as
+depending on `Y` being right. It is capped at `warn` because the error in `Y`
+can go either way, and `m = 1` reduces it to the deployed-capital check. The
+HTML chart shades the Sharpe-ratio curve between `Y / m` and `m Y`.
 
 A separate check warns when peak single-bar participation at `K` exceeds 10%,
 the range the square-root law is fitted on (Almgren et al. 2005). Its value is

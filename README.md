@@ -688,6 +688,7 @@ model = SlippageModel(fixed_bps=0.5, spread=0.0005, volatility=vol, dollar_volum
 curve = capacity_curve(positions, returns, model, capitals=[1e6, 1e7, 1e8, 1e9])
 print(curve.summary())
 print(f"capital at which the net Sharpe ratio falls to 1: {curve.capacity(1.0):,.0f}")
+sensitivity = curve.impact_sensitivity(capital=1e7, target_sharpe=1.0)
 ```
 
 ```text
@@ -705,6 +706,26 @@ million, and total dollar P&L peaks at about 42 million, where the Sharpe ratio
 is already below 0.5. Participation above about 10% of a bar's volume is outside the range
 the impact law was fitted on, so rows like the last two are an extrapolation
 and the true cost is likely higher.
+
+Every number above depends on the impact coefficient, which is rarely known
+to better than a factor of two. Capacities scale like `Y ** (-1 / beta)`, so
+`curve.impact_sensitivity()` recomputes them exactly for other values of `Y`;
+`print(sensitivity.summary())` after the example shows
+
+```text
+Capacity against the impact coefficient Y (capacities scale like Y ** -2):
+      Y      break-even  P&L-maximising  capacity at SR 1.00  Sharpe at 10,000,000
+   0.50     381,695,424     169,642,411           22,378,268                  1.11
+   0.75     169,642,411      75,396,627            9,945,897                  1.00
+   1.00      95,423,856      42,410,603            5,594,567                  0.89
+   1.25      61,071,268      27,142,786            3,580,523                  0.79
+   1.50      42,410,603      18,849,157            2,486,474                  0.68
+```
+
+Between `Y = 0.5` and `1.5` the capacity at a Sharpe ratio of 1 runs from 2.5 to
+22 million. The report card's capacity section repeats its grade with `Y` 1.5
+times the model's (`ReportThresholds.impact_margin`) and warns if the deployed
+capital is above the P&L-maximising capital there.
 
 ### pandas
 
@@ -977,7 +998,7 @@ this exact command and checks that the output above is current.
 | `turnover(positions, initial=0.0)` | Traded fraction of capital per bar |
 | `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume)` | Commission + half-spread + square-root impact; `.cost()` and `.participation()` per bar |
-| `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)` |
+| `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)`, `.impact_sensitivity()` across impact coefficients |
 | `audit_backtest(trials=..., cpcv_paths=..., cpcv_correction=None, positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
 | `df.audit` / `s.audit` (after `import backtest_audit.accessor`) | pandas accessors: labelled Sharpe ratios, PSR, MinTRL and haircuts per column, `pbo()`, `overfitting(selected=label)`; `periods_per_year` inferred by `infer_periods_per_year(index)` |
 | `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error |
