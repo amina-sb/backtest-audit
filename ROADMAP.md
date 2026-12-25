@@ -188,9 +188,13 @@ Given the returns of every strategy variant that was tried:
       values are 0.179 and 0.0171, 3.5 and 12 Monte Carlo standard deviations
       off (1.1-1.3% relative over 200 seeds on Linux); other platforms pass.
       Ruled out: the eigendecomposition of the equicorrelated matrix (its
-      factor reconstructs the matrix there). Next: compare the BLAS product
-      that turns standard normals into correlated draws with a non-BLAS one on
-      that runner
+      factor reconstructs the matrix there). The importance sampler's spread
+      at these thresholds is 1.2-1.4% per seed on Linux, so 12 standard
+      deviations is a bias, not noise. Next: branch
+      `ci/macos-maxt-diagnosis-2` runs `ci_diag.py` on that runner (step-down
+      with BLAS and einsum draws, the sampler on the subset and on the full
+      set over 40 seeds); both attempts so far were cancelled because no
+      macOS arm64 runner was available. Re-run it with a workflow dispatch
 
 ## Ideas (post-MVP)
 
