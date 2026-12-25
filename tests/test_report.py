@@ -140,7 +140,11 @@ def test_capacity_grades(cross_section):
         rep = audit_backtest(positions=w, returns=r, slippage=model, capital=capital)
         return {c.name: c.grade for c in rep.section("capacity").checks}
 
-    assert grade(1e6) == {"deployed_capital": "pass", "participation": "pass"}
+    assert grade(1e6) == {
+        "deployed_capital": "pass",
+        "impact_coefficient": "pass",
+        "participation": "pass",
+    }
     assert grade(3e7)["participation"] == "warn"
     assert grade(6e7)["deployed_capital"] == "warn"
     assert grade(2e8)["deployed_capital"] == "fail"
@@ -152,6 +156,45 @@ def test_capacity_curve_brackets_capital(cross_section):
     assert rep.capacity is not None
     assert 1e7 in rep.capacity.capitals
     assert rep.capacity.capitals.min() < 1e7 < rep.capacity.capitals.max()
+
+
+def test_impact_coefficient_check_uses_the_pessimistic_coefficient(cross_section):
+    w, r, model = cross_section
+    rep = audit_backtest(positions=w, returns=r, slippage=model, capital=1e6)
+    opt = rep.capacity.profit_maximizing_capital
+    worse = opt / 1.5**2  # square-root law: capacities scale like Y ** -2
+
+    def checks(capital, **th):
+        rep = audit_backtest(
+            positions=w,
+            returns=r,
+            slippage=model,
+            capital=capital,
+            thresholds=ReportThresholds(**th),
+        )
+        return {c.name: c for c in rep.section("capacity").checks}
+
+    below, above = checks(0.99 * worse), checks(1.01 * worse)
+    assert below["impact_coefficient"].grade == "pass"
+    assert above["impact_coefficient"].grade == "warn"
+    assert above["deployed_capital"].grade == "pass"
+    assert above["impact_coefficient"].value == pytest.approx(1.01, rel=1e-9)
+    assert "Y = 1.5" in above["impact_coefficient"].detail
+    # a margin of 1 asks the same question as the deployed-capital check
+    assert checks(1.01 * worse, impact_margin=1.0)["impact_coefficient"].grade == "pass"
+    assert checks(1.01 * opt, impact_margin=1.0)["impact_coefficient"].grade == "warn"
+
+
+def test_impact_margin_below_one_is_rejected(cross_section):
+    w, r, model = cross_section
+    with pytest.raises(ValueError, match="impact_margin"):
+        audit_backtest(
+            positions=w,
+            returns=r,
+            slippage=model,
+            capital=1e6,
+            thresholds=ReportThresholds(impact_margin=0.8),
+        )
 
 
 def test_capacity_without_volume_has_no_participation_check(momentum):

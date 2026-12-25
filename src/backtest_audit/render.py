@@ -207,7 +207,8 @@ def _thresholds(report: AuditReport) -> str:
         f"DSR pass >= {o.dsr_pass}, fail < {o.dsr_fail}; PBO pass <= {o.pbo_pass}, "
         f"{pbo_fail}; haircut alpha {o.alpha}; HAC / i.i.d. standard error "
         f"warn > {o.se_ratio_warn}; {cpcv}break-even cost >= "
-        f"{th.cost_margin}x assumed; participation <= {th.max_participation:.0%}"
+        f"{th.cost_margin}x assumed; participation <= {th.max_participation:.0%}; "
+        f"capital <= P&L-maximising at {th.impact_margin:g}x the impact coefficient"
     )
 
 

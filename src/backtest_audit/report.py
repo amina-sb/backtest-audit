@@ -76,6 +76,11 @@ class ReportThresholds:
         Largest single-bar participation rate at the deployed capital before
         the capacity section warns. The square-root impact law is fitted on
         participation up to about 10%.
+    impact_margin:
+        The deployed capital passes the impact-coefficient check only if it
+        stays at or below the P&L-maximising capital when market impact is
+        this many times the model's ``impact_coef``. Published estimates of
+        the coefficient vary by about this much (docs/design.md, section 8).
     cpcv_psr_pass, cpcv_psr_fail:
         PSR vs 0 of the CPCV path ensemble at or above ``cpcv_psr_pass``
         passes; below ``cpcv_psr_fail`` fails.
@@ -87,6 +92,7 @@ class ReportThresholds:
     overfitting: Thresholds = field(default_factory=Thresholds)
     cost_margin: float = 2.0
     max_participation: float = 0.1
+    impact_margin: float = 1.5
     cpcv_psr_pass: float = 0.95
     cpcv_psr_fail: float = 0.5
     cpcv_loss_fail: float = 0.3
@@ -404,6 +410,8 @@ def _capacity_section(curve: CapacityCurve, capital: float, th: ReportThresholds
             f"{opt:,.0f}; {why}; net Sharpe {curve.at(capital):.2f}",
         )
     ]
+    if curve.impact_coef > 0:
+        checks.append(_impact_check(curve, capital, th.impact_margin))
     part = float(curve.max_participation[_CAPITAL_GRID.index(1.0)])
     if not math.isnan(part):
         pgrade: Grade = "pass" if part <= th.max_participation else "warn"
@@ -417,6 +425,21 @@ def _capacity_section(curve: CapacityCurve, capital: float, th: ReportThresholds
             )
         )
     return Section("capacity", "Capacity", tuple(checks))
+
+
+def _impact_check(curve: CapacityCurve, capital: float, margin: float) -> Check:
+    y = margin * curve.impact_coef
+    worse = curve.with_impact_coef(y)
+    opt = worse.profit_maximizing_capital
+    grade: Grade = "pass" if capital <= opt else "warn"
+    return Check(
+        "impact_coefficient",
+        capital / opt if opt > 0 else math.inf,
+        grade,
+        f"with Y = {y:.3g} ({margin:g}x the model's) break-even falls to "
+        f"{worse.break_even_capital:,.0f} and the P&L-maximising capital to {opt:,.0f}; "
+        f"deployed capital is {'below' if grade == 'pass' else 'above'} it",
+    )
 
 
 def audit_backtest(
@@ -519,6 +542,8 @@ def audit_backtest(
         raise ValueError("cost_bps must be a non-negative number")
     if capital is not None and not (math.isfinite(capital) and capital > 0):
         raise ValueError("capital must be a positive number")
+    if not (math.isfinite(th.impact_margin) and th.impact_margin >= 1):
+        raise ValueError("thresholds.impact_margin must be a number >= 1")
     if cpcv_correction is not None and cpcv_paths is None:
         raise ValueError("cpcv_correction needs cpcv_paths")
     if trials is None and positions is None and universe is None and cpcv_paths is None:

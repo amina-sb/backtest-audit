@@ -918,6 +918,7 @@ Backtest audit: WARN
     [PASS] net_sharpe: annualised Sharpe 1.75 gross, 1.43 net of 5.0 bps
   Capacity [WARN]
     [WARN] deployed_capital: 20,000,000 deployed vs break-even 25,454,825 and P&L-maximising 11,313,256; above the P&L-maximising capital: adding capital lowers dollar P&L; net Sharpe 0.18
+    [WARN] impact_coefficient: with Y = 1.5 (1.5x the model's) break-even falls to 11,313,256 and the P&L-maximising capital to 5,028,114; deployed capital is above it
     [WARN] participation: peak single-bar participation 11.7% (impact law fitted up to about 10%)
 ```
 
@@ -935,7 +936,8 @@ Reading it top to bottom:
   delay, the universe gains and loses members, and break-even is 27 bps.
 - At 20 million the strategy is past its P&L-maximising size (about 11
   million) and trades up to 12% of a stock's daily volume, beyond the range the
-  impact law was fitted on.
+  impact law was fitted on. If impact is 1.5 times the assumed coefficient, a
+  plausible calibration error, the P&L-maximising size drops to about 5 million.
 
 Add `-o audit.html` for the self-contained HTML report. The command exits with
 status 0 here: the overall grade is `WARN`, below the default `--fail-on fail`
