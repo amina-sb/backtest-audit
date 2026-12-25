@@ -38,6 +38,15 @@ All notable changes to this project are documented here. The format follows
   HTML capacity chart shades the curve between `Y / 1.5` and `1.5 Y`
   (docs/design.md, sections 8 and 9).
 
+### Fixed
+
+- Seeded simulations (max-T p-values, the effective number of trials) gave
+  different results with different LAPACK builds when the trials'
+  correlation matrix had a repeated eigenvalue, e.g. equicorrelated trials:
+  the eigenvector basis of that eigenvalue is not unique. Positive-definite
+  matrices are now factorised by Cholesky, whose factor is unique; this was
+  the macOS arm64 wheel test failure (docs/design.md, section 2).
+
 ### Changed
 
 - docs/design.md: known limitations moved to section 13.
