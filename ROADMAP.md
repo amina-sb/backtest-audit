@@ -13,7 +13,7 @@ long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
 configurations that trade the same signal at different delays; 0.6.0 adds
 combinatorial purged cross-validation and grades its paths.
 
-**Next up:** the macOS arm64 wheel test failure, then a release.
+**Next up:** confirm the wheels are green on macOS arm64, then release 0.7.0.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -183,18 +183,15 @@ Given the returns of every strategy variant that was tried:
       capacity curve (`with_impact_coef`, `impact_sensitivity`), every capacity
       scales like `Y ** (-1 / beta)`; report-card check at 1.5 times the model's
       `Y` and a shaded band in the HTML chart (docs/design.md, sections 8-9)
-- [ ] Wheels CI is red on macOS arm64 (cp310, NumPy 2.2.6 on Accelerate): the
-      step-down max-T closed-form test gets 0.171 and 0.0148 where the exact
-      values are 0.179 and 0.0171, 3.5 and 12 Monte Carlo standard deviations
-      off (1.1-1.3% relative over 200 seeds on Linux); other platforms pass.
-      Ruled out: the eigendecomposition of the equicorrelated matrix (its
-      factor reconstructs the matrix there). The importance sampler's spread
-      at these thresholds is 1.2-1.4% per seed on Linux, so 12 standard
-      deviations is a bias, not noise. Next: branch
-      `ci/macos-maxt-diagnosis-2` runs `ci_diag.py` on that runner (step-down
-      with BLAS and einsum draws, the sampler on the subset and on the full
-      set over 40 seeds); both attempts so far were cancelled because no
-      macOS arm64 runner was available. Re-run it with a workflow dispatch
+- [x] Wheels CI was red on macOS arm64: the step-down max-T closed-form test
+      sat 3-4 Monte Carlo standard deviations low there (the 0.0148 noted
+      earlier was a truncated 0.0163 in the log). Not a bias (40
+      seeds agree with the closed form on macOS too): Accelerate returns a
+      different eigenvector basis for the repeated eigenvalue of
+      equicorrelated trials, so the same seed drew different vectors.
+      Positive-definite correlation matrices are now factorised by Cholesky
+      (unique factor), and the closed-form tests average four seeds
+      (docs/design.md, section 2)
 
 ## Ideas (post-MVP)
 

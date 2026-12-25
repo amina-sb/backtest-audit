@@ -145,14 +145,26 @@ small, `V` stays close to `V_0`, and `N` overcounts. A smaller count paired with
 the same `V` fixes the second case and breaks the first; the simulation is right
 in both.
 
-**Simulation.** `C` is factorised as `U diag(lambda) U^T` with eigenvalues below
+**Simulation.** A positive-definite `C` is factorised by Cholesky, `C = L L^T`.
+Other matrices are factorised as `U diag(lambda) U^T` with eigenvalues below
 `1e-10 lambda_max` dropped, so more trials than observations, or exact copies,
-need no special case. Draws come in antithetic pairs `(z, -z)`; the pair average
+need no special case. Cholesky comes first because its factor is unique: the
+eigenvectors of a repeated eigenvalue are any orthonormal basis of their
+eigenspace, and LAPACK builds return different ones. With equicorrelated
+trials (`N - 1` equal eigenvalues), NumPy on macOS arm64 (Accelerate) and on
+Linux (OpenBLAS) got different bases, so the same `seed` drew different,
+equally valid vectors, and a test with a 3% tolerance on one seed failed on
+macOS only: its values sat 3-4 standard deviations low there, where 300 random
+bases of the same eigenspace put 1.0-1.3% of results outside 3%. Over 40
+seeds the estimate agreed with the closed form on both platforms. With the
+Cholesky factor a seed gives the same draws everywhere, up to round-off in
+`L`; the eigendecomposition fallback keeps the problem for singular matrices
+with repeated non-zero eigenvalues (several groups of exact copies). Draws come in antithetic pairs `(z, -z)`; the pair average
 `(max z - min z) / 2` has a smaller variance than two independent maxima, and
 copies of one configuration give exactly zero, i.e. one effective trial. The
 default 10,000 draws give a Monte Carlo error of about 0.2% of `E[max]` for
 100 independent trials (`expected_max_se` reports it). Cost: one
-eigendecomposition and an `(n_draws, N) x (N, N)` product, 0.7 s for `N = 1,000`
+factorisation and an `(n_draws, N) x (N, N)` product, 0.7 s for `N = 1,000`
 on two 2.3 GHz cores.
 
 **Serial dependence.** With `standard_error="hac"` the audit multiplies the null
