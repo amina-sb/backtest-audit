@@ -509,6 +509,7 @@ svg.chart { display: block; width: 100%; height: auto; }
 .chart .zero { stroke: var(--muted); stroke-width: 1; }
 .chart .ref { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
 .chart .series { fill: none; stroke: var(--accent); stroke-width: 2; }
+.chart .band { fill: var(--accent); fill-opacity: 0.15; stroke: none; }
 .chart .point, .chart .bar { fill: var(--accent); }
 .chart .bar.alt { fill: var(--warn); }
 """

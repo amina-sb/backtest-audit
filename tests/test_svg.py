@@ -7,6 +7,7 @@ import pytest
 from backtest_audit._svg import (
     HEIGHT,
     WIDTH,
+    Band,
     Series,
     VLine,
     bar_chart,
@@ -122,6 +123,48 @@ def test_series_can_be_drawn_as_points_only():
         (float(c.attrib["cx"]), float(c.attrib["cy"])) for c in root.iterfind("svg:circle", NS)
     ]
     assert circles == [line[0], line[-1]]
+
+
+def _polygons(root: ET.Element) -> list[list[tuple[float, float]]]:
+    out = []
+    for el in root.iterfind("svg:polygon[@class='band']", NS):
+        out.append([tuple(map(float, p.split(","))) for p in el.attrib["points"].split()])
+    return out
+
+
+def test_band_encloses_the_curve_and_is_drawn_first():
+    xs = [0.0, 1.0, 2.0, 3.0]
+    ys = [1.0, 0.8, 0.5, 0.1]
+    band = Band(xs, [y - 0.2 for y in ys], [y + 0.2 for y in ys])
+    root = _parse(line_chart([Series(xs, ys)], bands=[band], title="t", x_label="x", y_label="y"))
+    (poly,) = _polygons(root)
+    (line,) = _polylines(root)
+    assert len(poly) == 2 * len(xs)
+    upper, lower = poly[: len(xs)], poly[len(xs) :][::-1]
+    for (lx, ly), (ux, uy), (bx, by) in zip(line, upper, lower, strict=True):
+        assert lx == ux == bx
+        assert uy < ly < by  # screen y grows downwards
+    tags = [el.tag.split("}")[1] for el in root]
+    assert tags.index("polygon") < tags.index("polyline")
+
+
+def test_band_extends_the_y_range_and_splits_at_non_finite_bounds():
+    xs = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    lower = [0.0, 0.0, math.nan, 0.0, 0.0, 0.0, 0.0]
+    upper = [5.0, 5.0, 5.0, 5.0, 5.0, math.inf, 5.0]
+    root = _parse(
+        line_chart(
+            [Series(xs, [1.0] * 7)],
+            bands=[Band(xs, upper, lower)],  # swapped bounds are put in order
+            title="t",
+            x_label="x",
+            y_label="y",
+            zero_line=False,
+        )
+    )
+    assert [len(p) for p in _polygons(root)] == [4, 4]  # the lone last point is dropped
+    labels = [float(t.text) for t in root.iterfind("svg:text[@text-anchor='end']", NS)]
+    assert max(labels) >= 5.0
 
 
 def test_log_axis_spaces_decades_evenly():

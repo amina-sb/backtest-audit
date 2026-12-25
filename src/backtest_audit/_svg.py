@@ -1,8 +1,9 @@
 """Inline SVG line charts for the HTML report.
 
 Just enough plotting for the report: line charts of the Sharpe ratio against
-delay, cost or capital (linear or log x axis, gaps at non-finite values) and
-a histogram of the CSCV logits, with 1-2-5 ticks and dashed reference lines.
+delay, cost or capital (linear or log x axis, gaps at non-finite values,
+optional shaded bands between two curves) and a histogram of the CSCV logits,
+with 1-2-5 ticks and dashed reference lines.
 The SVG has no ids, scripts or fonts and takes its colours from the page's
 CSS classes, so it follows the report's light and dark themes and several
 charts can share a page.
@@ -15,7 +16,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-__all__ = ["Series", "VLine", "bar_chart", "line_chart", "linear_ticks", "log_ticks"]
+__all__ = ["Band", "Series", "VLine", "bar_chart", "line_chart", "linear_ticks", "log_ticks"]
 
 WIDTH, HEIGHT = 640, 260
 _LEFT, _RIGHT, _TOP, _BOTTOM = 56, 16, 28, 44
@@ -30,6 +31,15 @@ class Series:
     y: Sequence[float]
     points: bool = False
     line: bool = True
+
+
+@dataclass(frozen=True)
+class Band:
+    """Shaded region between two curves over the same x values, drawn under the series."""
+
+    x: Sequence[float]
+    lower: Sequence[float]
+    upper: Sequence[float]
 
 
 @dataclass(frozen=True)
@@ -83,6 +93,17 @@ def _segments(xs: Sequence[float], ys: Sequence[float]) -> list[list[tuple[float
         elif out[-1]:
             out.append([])
     return [s for s in out if s]
+
+
+def _band_segments(band: Band) -> list[list[tuple[float, float, float]]]:
+    """Split a band where either bound is not finite; single points are dropped."""
+    out: list[list[tuple[float, float, float]]] = [[]]
+    for x, lo, hi in zip(band.x, band.lower, band.upper, strict=True):
+        if math.isfinite(x) and math.isfinite(lo) and math.isfinite(hi):
+            out[-1].append((x, min(lo, hi), max(lo, hi)))
+        elif out[-1]:
+            out.append([])
+    return [s for s in out if len(s) >= 2]
 
 
 class _Frame:
@@ -217,15 +238,19 @@ def line_chart(
     vlines: Sequence[VLine] = (),
     zero_line: bool = True,
     x_format: Callable[[float], str] | None = None,
+    bands: Sequence[Band] = (),
 ) -> str:
     """Render ``series`` as an inline ``<svg>`` element.
 
     The x range is that of the data; reference lines outside it are dropped
-    rather than stretching the axis. The y range covers the finite values and,
-    with ``zero_line``, zero. ``title`` becomes the SVG's ``<title>``, the
-    accessible name a screen reader announces.
+    rather than stretching the axis. The y range covers the finite values of
+    the series and bands and, with ``zero_line``, zero. A band is split where
+    either bound is not finite, like a series. ``title`` becomes the SVG's
+    ``<title>``, the accessible name a screen reader announces.
     """
+    band_segs = [_band_segments(b) for b in bands]
     pts = [p for s in series for seg in _segments(s.x, s.y) for p in seg]
+    pts += [(x, y) for segs in band_segs for bs in segs for x, lo, hi in bs for y in (lo, hi)]
     if not pts:
         raise ValueError("nothing to plot: no finite points")
     if log_x and any(x <= 0 for x, _ in pts):
@@ -245,6 +270,11 @@ def line_chart(
     )
     px, py = frame.px, frame.py
     out = frame.head(title, vlines, zero_line)
+    for segs in band_segs:
+        for bseg in segs:
+            edge = [(x, hi) for x, _, hi in bseg] + [(x, lo) for x, lo, _ in reversed(bseg)]
+            coords = " ".join(f"{_fmt(px(x))},{_fmt(py(y))}" for x, y in edge)
+            out.append(f'<polygon class="band" points="{coords}"/>')
     for s in series:
         for seg in _segments(s.x, s.y):
             coords = " ".join(f"{_fmt(px(x))},{_fmt(py(y))}" for x, y in seg)
