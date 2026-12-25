@@ -66,9 +66,20 @@ def correlation_factor(corr: NDArray[np.float64]) -> NDArray[np.float64]:
     """``F`` with ``F @ F.T`` equal to ``corr`` up to the dropped eigenvalues.
 
     ``standard_normal((k, F.shape[1])) @ F.T`` draws ``k`` rows from ``N(0, corr)``.
-    Eigenvalues below ``1e-10`` of the largest are dropped, so singular matrices
+    A positive-definite matrix gets its Cholesky factor, which is unique, so a
+    seeded simulation draws the same vectors with every LAPACK build. Other
+    factors are not: the eigenvectors of a repeated eigenvalue (equicorrelated
+    trials) are any basis of their eigenspace, and builds differ in the one
+    they return. Matrices with eigenvalues below ``1e-10`` of the largest use
+    the eigendecomposition with those eigenvalues dropped, so singular matrices
     (exact copies, more trials than observations) need no special case.
     """
+    eigval = np.linalg.eigvalsh(corr)
+    if eigval[0] > _EIGEN_RTOL * eigval[-1]:
+        try:
+            return np.linalg.cholesky(corr)
+        except np.linalg.LinAlgError:  # round-off at the threshold
+            pass
     eigval, eigvec = np.linalg.eigh(corr)
     keep = eigval > _EIGEN_RTOL * eigval[-1]
     return np.asarray(eigvec[:, keep] * np.sqrt(eigval[keep]))

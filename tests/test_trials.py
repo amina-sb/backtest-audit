@@ -3,6 +3,7 @@ import math
 import numpy as np
 import pytest
 
+from backtest_audit.haircut import maxt_adjusted_pvalues
 from backtest_audit.trials import (
     correlation_factor,
     effective_number_of_trials,
@@ -201,6 +202,34 @@ def test_correlation_factor_reconstructs_degenerate_spectra(n, rho):
     c = _equicorrelated(n, rho)
     f = correlation_factor(c)
     np.testing.assert_allclose(f @ f.T, c, rtol=0.0, atol=1e-10)
+
+
+def test_correlation_factor_is_the_cholesky_factor_of_a_definite_matrix():
+    c = _equicorrelated(50, 0.9)
+    f = correlation_factor(c)
+    np.testing.assert_array_equal(f, np.linalg.cholesky(c))
+    assert np.all(np.triu(f, 1) == 0.0)
+
+
+def test_seeded_maxt_does_not_depend_on_the_eigenbasis(monkeypatch):
+    # LAPACK builds return different bases for a repeated eigenvalue (macOS
+    # Accelerate vs OpenBLAS); emulate one by rotating that eigenspace.
+    n = 50
+    c = _equicorrelated(n, 0.9)
+    t = np.zeros(n)
+    t[0], t[1] = 6.0, 2.5
+    before = maxt_adjusted_pvalues(t, c, step_down=True, seed=0)
+    q, _ = np.linalg.qr(np.random.default_rng(1).standard_normal((n - 1, n - 1)))
+    eigh = np.linalg.eigh
+
+    def rotated(a):
+        w, v = eigh(a)
+        v = v.copy()
+        v[:, : n - 1] = v[:, : n - 1] @ q  # the n - 1 equal eigenvalues come first
+        return w, v
+
+    monkeypatch.setattr(np.linalg, "eigh", rotated)
+    np.testing.assert_array_equal(maxt_adjusted_pvalues(t, c, step_down=True, seed=0), before)
 
 
 def test_correlation_factor_drops_the_null_space_of_copies():
