@@ -90,7 +90,12 @@ from backtest_audit.sharpe import (
     probabilistic_sharpe_ratio,
     sharpe_standard_error,
 )
-from backtest_audit.slippage import CapacityCurve, SlippageModel, capacity_curve
+from backtest_audit.slippage import (
+    CapacityCurve,
+    ImpactSensitivity,
+    SlippageModel,
+    capacity_curve,
+)
 from backtest_audit.stats import (
     ReturnMoments,
     annualize_sharpe,
@@ -124,6 +129,7 @@ __all__ = [
     "DelayProfile",
     "EffectiveTrials",
     "HaircutResult",
+    "ImpactSensitivity",
     "LeakageViolation",
     "OverfittingAudit",
     "PBOResult",

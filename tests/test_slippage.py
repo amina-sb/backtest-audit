@@ -330,6 +330,61 @@ def test_with_impact_coef_needs_an_impact_term(panel):
             res.with_impact_coef(bad)
 
 
+def test_impact_sensitivity_rows_are_rescaled_curves(panel):
+    w, r, model = panel
+    base = capacity_curve(w, r, model, capitals=[1e6])
+    res = base.impact_sensitivity((1.5, 0.5, 1.0), capital=3e7, target_sharpe=0.5)
+    np.testing.assert_array_equal(res.impact_coefs, [0.5, 1.0, 1.5])
+    for i, coef in enumerate(res.impact_coefs):
+        ref = base.with_impact_coef(coef)
+        assert res.break_even_capital[i] == ref.break_even_capital
+        assert res.profit_maximizing_capital[i] == ref.profit_maximizing_capital
+        assert res.capacity[i] == ref.capacity(0.5)
+        assert res.sharpe_annualized[i] == ref.at(3e7)
+    assert res.break_even_capital[1] == pytest.approx(base.break_even_capital, rel=1e-12)
+    # square-root law: capacity runs from 1/2.25 to 4 times the Y = 1 value
+    np.testing.assert_allclose(
+        res.break_even_capital / res.break_even_capital[1], [4.0, 1.0, 1 / 2.25], rtol=1e-12
+    )
+    assert np.all(np.diff(res.sharpe_annualized) < 0)
+
+
+def test_impact_sensitivity_without_capital_or_target(panel):
+    w, r, model = panel
+    res = capacity_curve(w, r, model, capitals=[1e6]).impact_sensitivity()
+    np.testing.assert_array_equal(res.impact_coefs, [0.5, 0.75, 1.0, 1.25, 1.5])
+    assert np.all(np.isnan(res.capacity)) and np.all(np.isnan(res.sharpe_annualized))
+    text = res.summary()
+    assert "Y ** -2" in text and "capacity at" not in text and "Sharpe at" not in text
+    assert len(text.splitlines()) == 2 + 5
+
+
+def test_impact_sensitivity_summary_columns(panel):
+    w, r, model = panel
+    res = capacity_curve(w, r, model, capitals=[1e6]).impact_sensitivity(
+        (0.5, 1.5), capital=3e7, target_sharpe=0.5
+    )
+    head = res.summary().splitlines()[1]
+    assert "capacity at SR 0.50" in head and "Sharpe at 30,000,000" in head
+    widths = {len(line) for line in res.summary().splitlines()[1:]}
+    assert len(widths) == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"impact_coefs": []},
+        {"impact_coefs": [0.0, 1.0]},
+        {"impact_coefs": [[1.0]]},
+        {"capital": 0.0},
+    ],
+)
+def test_impact_sensitivity_validation(panel, kwargs):
+    w, r, model = panel
+    with pytest.raises(ValueError):
+        capacity_curve(w, r, model, capitals=[1e6]).impact_sensitivity(**kwargs)
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [

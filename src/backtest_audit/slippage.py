@@ -32,7 +32,7 @@ from numpy.typing import NDArray
 
 from backtest_audit.costs import BPS, _as_positions, _held_returns, _PnlMoments
 
-__all__ = ["CapacityCurve", "SlippageModel", "capacity_curve"]
+__all__ = ["CapacityCurve", "ImpactSensitivity", "SlippageModel", "capacity_curve"]
 
 
 def _broadcast(
@@ -186,6 +186,63 @@ class SlippageModel:
 
 
 @dataclass(frozen=True)
+class ImpactSensitivity:
+    """Capacity of one strategy across values of the impact coefficient ``Y``.
+
+    Attributes
+    ----------
+    impact_coefs:
+        The coefficients evaluated, ascending.
+    break_even_capital, profit_maximizing_capital:
+        Both capacities at each coefficient (see :class:`CapacityCurve`).
+    capacity:
+        Capital at which the annualised net Sharpe ratio falls to
+        ``target_sharpe``, at each coefficient; NaN without a target.
+    sharpe_annualized:
+        Annualised net Sharpe ratio at ``capital``, at each coefficient; NaN
+        without a capital.
+    capital, target_sharpe:
+        The inputs, or ``None``.
+    impact_exponent:
+        ``beta`` of the model; every capacity scales like ``Y ** (-1 / beta)``.
+    """
+
+    impact_coefs: NDArray[np.float64]
+    break_even_capital: NDArray[np.float64]
+    profit_maximizing_capital: NDArray[np.float64]
+    capacity: NDArray[np.float64]
+    sharpe_annualized: NDArray[np.float64]
+    capital: float | None
+    target_sharpe: float | None
+    impact_exponent: float
+
+    def summary(self) -> str:
+        """Human-readable table, one row per coefficient."""
+        columns = [
+            ("break-even", self.break_even_capital, ",.0f"),
+            ("P&L-maximising", self.profit_maximizing_capital, ",.0f"),
+        ]
+        if self.target_sharpe is not None:
+            columns.append((f"capacity at SR {self.target_sharpe:.2f}", self.capacity, ",.0f"))
+        if self.capital is not None:
+            columns.append((f"Sharpe at {self.capital:,.0f}", self.sharpe_annualized, ".2f"))
+        widths = [max(len(name), 14) for name, _, _ in columns]
+        lines = [
+            "Capacity against the impact coefficient Y (capacities scale like "
+            f"Y ** -{1.0 / self.impact_exponent:g}):",
+            "      Y"
+            + "".join(f"  {name:>{w}}" for (name, _, _), w in zip(columns, widths, strict=True)),
+        ]
+        for i, y in enumerate(self.impact_coefs):
+            cells = "".join(
+                f"  {values[i]:>{w}{fmt}}"
+                for (_, values, fmt), w in zip(columns, widths, strict=True)
+            )
+            lines.append(f"  {y:5.2f}{cells}")
+        return "\n".join(lines)
+
+
+@dataclass(frozen=True)
 class CapacityCurve:
     """Net performance of a strategy as a function of capital deployed.
 
@@ -309,6 +366,39 @@ class CapacityCurve:
             periods_per_year=self.periods_per_year,
             impact_exponent=self.impact_exponent,
             impact_coef=float(impact_coef),
+        )
+
+    def impact_sensitivity(
+        self,
+        impact_coefs: Sequence[float] = (0.5, 0.75, 1.0, 1.25, 1.5),
+        *,
+        capital: float | None = None,
+        target_sharpe: float | None = None,
+    ) -> ImpactSensitivity:
+        """Capacities and the net Sharpe ratio at ``capital`` across impact coefficients.
+
+        The default range, 0.5 to 1.5, covers most published estimates of
+        ``Y`` for liquid equities (see docs/design.md, section 8). Each row is
+        exact (:meth:`with_impact_coef`).
+        """
+        coefs = np.sort(np.asarray(impact_coefs, dtype=np.float64))
+        if coefs.ndim != 1 or coefs.size == 0 or not np.all(np.isfinite(coefs) & (coefs > 0)):
+            raise ValueError("impact_coefs must be a non-empty 1-D sequence of positive numbers")
+        if capital is not None and not (math.isfinite(capital) and capital > 0):
+            raise ValueError("capital must be a positive number")
+        curves = [self.with_impact_coef(float(y)) for y in coefs]
+        nan = np.full(coefs.shape, np.nan)
+        return ImpactSensitivity(
+            impact_coefs=coefs,
+            break_even_capital=np.array([c.break_even_capital for c in curves]),
+            profit_maximizing_capital=np.array([c.profit_maximizing_capital for c in curves]),
+            capacity=nan
+            if target_sharpe is None
+            else np.array([c.capacity(target_sharpe) for c in curves]),
+            sharpe_annualized=nan if capital is None else np.array([c.at(capital) for c in curves]),
+            capital=None if capital is None else float(capital),
+            target_sharpe=None if target_sharpe is None else float(target_sharpe),
+            impact_exponent=self.impact_exponent,
         )
 
     def summary(self) -> str:
