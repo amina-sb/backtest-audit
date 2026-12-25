@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -214,6 +214,11 @@ class CapacityCurve:
         Number of net-return observations.
     periods_per_year:
         Bars per year used for annualisation.
+    impact_exponent:
+        ``beta`` of the model the curve was computed with.
+    impact_coef:
+        ``Y`` of the model the curve was computed with; ``0`` if the model has
+        no impact term.
     """
 
     capitals: NDArray[np.float64]
@@ -227,7 +232,9 @@ class CapacityCurve:
     n_obs: int
     periods_per_year: float
     impact_exponent: float
+    impact_coef: float
     _moments: _PnlMoments = field(repr=False, compare=False)
+    _linear_cost: float = field(repr=False, compare=False)
 
     @property
     def profit_maximizing_capital(self) -> float:
@@ -276,6 +283,33 @@ class CapacityCurve:
             if np.any(ok):
                 return float(candidates[ok][0] ** (1.0 / self.impact_exponent))
         return math.inf
+
+    def with_impact_coef(self, impact_coef: float) -> CapacityCurve:
+        """The same curve under a different impact coefficient ``Y``, without re-running.
+
+        Impact cost is ``Y * K ** beta * b[t]``, so scaling ``Y`` by ``c`` scales
+        the impact moments by ``c`` (mean, covariance with P&L) and ``c ** 2``
+        (variance) and leaves everything else unchanged. Every capacity moves by
+        the factor ``(Y / impact_coef) ** (1 / beta)``: under the square-root
+        law, half the coefficient means four times the capacity.
+        """
+        if not (math.isfinite(impact_coef) and impact_coef > 0):
+            raise ValueError("impact_coef must be a positive number")
+        if self.impact_coef == 0:
+            raise ValueError("the curve was computed without an impact term")
+        c = impact_coef / self.impact_coef
+        m = self._moments
+        moments = replace(m, mean_u=c * m.mean_u, var_u=c * c * m.var_u, cov_gu=c * m.cov_gu)
+        return _curve_from_moments(
+            capitals=self.capitals,
+            moments=moments,
+            linear_cost=self._linear_cost,
+            max_participation=self.max_participation,
+            gross_sharpe_annualized=self.gross_sharpe_annualized,
+            periods_per_year=self.periods_per_year,
+            impact_exponent=self.impact_exponent,
+            impact_coef=float(impact_coef),
+        )
 
     def summary(self) -> str:
         """Human-readable table of net performance against capital."""
@@ -361,17 +395,6 @@ def capacity_curve(
         cov_gu=float(cov[0, 1]),
     )
 
-    beta = model.impact_exponent
-    if moments.mean_g <= 0:
-        break_even = 0.0
-    elif moments.mean_u == 0:
-        break_even = math.inf
-    else:
-        break_even = (moments.mean_g / moments.mean_u) ** (1.0 / beta)
-
-    s = grid**beta
-    sharpe = moments.sharpe(s)
-    mean_cost = float(linear.mean()) + s * moments.mean_u
     if model.dollar_volume is not None:
         base = model.participation(w, 1.0)[:-1]
         peak = float(base.max()) if base.size else 0.0
@@ -381,18 +404,52 @@ def capacity_curve(
 
     sd_gross = float(gross.std(ddof=1))
     gross_sr = float(gross.mean()) / sd_gross if sd_gross > 0 else math.nan
-    ann = math.sqrt(periods_per_year)
-    return CapacityCurve(
+    return _curve_from_moments(
         capitals=grid,
-        sharpe=sharpe,
-        sharpe_annualized=sharpe * ann,
-        mean_return_annualized=(moments.mean_g - s * moments.mean_u) * periods_per_year,
-        cost_annualized=mean_cost * periods_per_year,
+        moments=moments,
+        linear_cost=float(linear.mean()),
         max_participation=max_part,
-        gross_sharpe_annualized=gross_sr * ann,
+        gross_sharpe_annualized=gross_sr * math.sqrt(periods_per_year),
+        periods_per_year=float(periods_per_year),
+        impact_exponent=model.impact_exponent,
+        impact_coef=model.impact_coef if model.has_impact else 0.0,
+    )
+
+
+def _curve_from_moments(
+    *,
+    capitals: NDArray[np.float64],
+    moments: _PnlMoments,
+    linear_cost: float,
+    max_participation: NDArray[np.float64],
+    gross_sharpe_annualized: float,
+    periods_per_year: float,
+    impact_exponent: float,
+    impact_coef: float,
+) -> CapacityCurve:
+    beta = impact_exponent
+    if moments.mean_g <= 0:
+        break_even = 0.0
+    elif moments.mean_u == 0:
+        break_even = math.inf
+    else:
+        break_even = (moments.mean_g / moments.mean_u) ** (1.0 / beta)
+
+    s = capitals**beta
+    sharpe = moments.sharpe(s)
+    return CapacityCurve(
+        capitals=capitals,
+        sharpe=sharpe,
+        sharpe_annualized=sharpe * math.sqrt(periods_per_year),
+        mean_return_annualized=(moments.mean_g - s * moments.mean_u) * periods_per_year,
+        cost_annualized=(linear_cost + s * moments.mean_u) * periods_per_year,
+        max_participation=max_participation,
+        gross_sharpe_annualized=gross_sharpe_annualized,
         break_even_capital=float(break_even),
         n_obs=moments.n,
-        periods_per_year=float(periods_per_year),
+        periods_per_year=periods_per_year,
         impact_exponent=beta,
+        impact_coef=impact_coef,
         _moments=moments,
+        _linear_cost=linear_cost,
     )

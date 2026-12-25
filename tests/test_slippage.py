@@ -268,6 +268,68 @@ def test_capacity_summary_lists_every_capital(panel):
     assert "1,000,000" in text and "100,000,000" in text
 
 
+def _with_coef(model, coef, beta=None):
+    return SlippageModel(
+        fixed_bps=model.fixed_bps,
+        spread=model.spread,
+        volatility=model.volatility,
+        dollar_volume=model.dollar_volume,
+        impact_coef=coef,
+        impact_exponent=model.impact_exponent if beta is None else beta,
+    )
+
+
+@pytest.mark.parametrize("beta", [0.5, 1.0])
+@pytest.mark.parametrize("coef", [0.5, 1.5])
+def test_with_impact_coef_matches_a_recomputed_curve(panel, coef, beta):
+    w, r, model = panel
+    capitals = [1e5, 1e7, 1e9]
+    base = capacity_curve(w, r, _with_coef(model, 1.0, beta), capitals=capitals)
+    ref = capacity_curve(w, r, _with_coef(model, coef, beta), capitals=capitals)
+    res = base.with_impact_coef(coef)
+    assert res.impact_coef == coef
+    for name in ("sharpe", "mean_return_annualized", "cost_annualized"):
+        np.testing.assert_allclose(getattr(res, name), getattr(ref, name), rtol=1e-12)
+    np.testing.assert_array_equal(res.max_participation, base.max_participation)
+    assert res.break_even_capital == pytest.approx(ref.break_even_capital, rel=1e-12)
+    assert res.capacity(0.5) == pytest.approx(ref.capacity(0.5), rel=1e-9)
+    assert res.at(3e8) == pytest.approx(ref.at(3e8), rel=1e-12)
+
+
+@pytest.mark.parametrize("beta", [0.5, 1.0])
+def test_capacity_scales_with_a_power_of_the_impact_coef(panel, beta):
+    w, r, model = panel
+    base = capacity_curve(w, r, _with_coef(model, 1.0, beta), capitals=[1e6])
+    for coef in (0.5, 1.5):
+        res = base.with_impact_coef(coef)
+        factor = coef ** (-1.0 / beta)
+        assert res.break_even_capital == pytest.approx(base.break_even_capital * factor)
+        assert res.profit_maximizing_capital == pytest.approx(
+            base.profit_maximizing_capital * factor
+        )
+        assert res.capacity(0.5) == pytest.approx(base.capacity(0.5) * factor, rel=1e-9)
+
+
+def test_with_impact_coef_round_trips(panel):
+    w, r, model = panel
+    base = capacity_curve(w, r, model, capitals=[1e6, 1e8])
+    back = base.with_impact_coef(0.3).with_impact_coef(model.impact_coef)
+    np.testing.assert_allclose(back.sharpe, base.sharpe, rtol=1e-12)
+
+
+def test_with_impact_coef_needs_an_impact_term(panel):
+    w, r, model = panel
+    for no_impact in (SlippageModel(fixed_bps=1.0), _with_coef(model, 0.0)):
+        res = capacity_curve(w, r, no_impact, capitals=[1e6])
+        assert res.impact_coef == 0.0
+        with pytest.raises(ValueError, match="without an impact term"):
+            res.with_impact_coef(1.0)
+    res = capacity_curve(w, r, model, capitals=[1e6])
+    for bad in (0.0, -1.0, np.inf, np.nan):
+        with pytest.raises(ValueError, match="positive number"):
+            res.with_impact_coef(bad)
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
