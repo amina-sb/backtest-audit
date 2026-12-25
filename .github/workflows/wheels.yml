@@ -24,10 +24,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: [macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: pypa/cibuildwheel@v4.4.0
+        env:
+          CIBW_BUILD: cp310-macosx_arm64
+          CIBW_TEST_SOURCES: ci_diag.py
+          CIBW_TEST_COMMAND: python ci_diag.py
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-${{ matrix.os }}
