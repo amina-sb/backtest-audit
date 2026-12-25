@@ -11,9 +11,12 @@ handles correlated configurations (effective number of trials, max-T haircut,
 shared-edge PBO grade); 0.4.0 adds the step-down and bootstrap max-T, the
 long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
 configurations that trade the same signal at different delays; 0.6.0 adds
-combinatorial purged cross-validation and grades its paths.
+combinatorial purged cross-validation and grades its paths; 0.7.0 adds pandas
+accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
+other impact coefficients.
 
-**Next up:** confirm the wheels are green on macOS arm64, then release 0.7.0.
+**Next up:** CSCV halves that are constant at a non-zero value (Ideas), in
+the NumPy path and the kernel.
 
 ## Stage A - Overfitting auditor (done)
 
@@ -171,7 +174,7 @@ Given the returns of every strategy variant that was tried:
       path Sharpe ratios) and `--cpcv-paths` on the command line
 - [x] Release 0.6.0 (CPCV splitter and graded paths)
 
-## After 0.6.0
+## 0.7.0 (done)
 
 - [x] pandas accessors `df.audit` / `s.audit` with labelled results and
       `periods_per_year` inferred from a `DatetimeIndex`, trading calendars
@@ -192,6 +195,7 @@ Given the returns of every strategy variant that was tried:
       Positive-definite correlation matrices are now factorised by Cholesky
       (unique factor), and the closed-form tests average four seeds
       (docs/design.md, section 2)
+- [x] Release 0.7.0 (pandas accessors, CPCV correction, impact sensitivity)
 
 ## Ideas (post-MVP)
 

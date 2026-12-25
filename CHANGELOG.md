@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
+pandas accessors, an opt-in correction of the CPCV ensemble PSR, capacity
+under other impact coefficients, and seeded simulations that no longer depend
+on the LAPACK build.
+
 ### Added
 
 - pandas accessors (`import backtest_audit.accessor`): `s.audit` with `sharpe`,
@@ -38,6 +44,13 @@ All notable changes to this project are documented here. The format follows
   HTML capacity chart shades the curve between `Y / 1.5` and `1.5 Y`
   (docs/design.md, sections 8 and 9).
 
+### Changed
+
+- docs/design.md: known limitations moved to section 13.
+- The capacity section can now warn on a strategy that previously passed, if
+  its deployed capital is between 1/2.25 of the P&L-maximising capital and
+  that capital (square-root impact).
+
 ### Fixed
 
 - Seeded simulations (max-T p-values, the effective number of trials) gave
@@ -46,13 +59,6 @@ All notable changes to this project are documented here. The format follows
   the eigenvector basis of that eigenvalue is not unique. Positive-definite
   matrices are now factorised by Cholesky, whose factor is unique; this was
   the macOS arm64 wheel test failure (docs/design.md, section 2).
-
-### Changed
-
-- docs/design.md: known limitations moved to section 13.
-- The capacity section can now warn on a strategy that previously passed, if
-  its deployed capital is between 1/2.25 of the P&L-maximising capital and
-  that capital (square-root impact).
 
 ## [0.6.0] - 2026-12-23
 
@@ -376,7 +382,8 @@ First release: the MVP (stages A-D of the roadmap).
 - The PBO check and the report's overfitting table show how often the in-sample winner
   loses money out of sample, next to PBO.
 
-[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/amina-sb/backtest-audit/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/amina-sb/backtest-audit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/amina-sb/backtest-audit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/amina-sb/backtest-audit/compare/v0.3.0...v0.4.0
