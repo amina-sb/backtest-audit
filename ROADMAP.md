@@ -18,6 +18,11 @@ other impact coefficients.
 **Next up:** CSCV halves that are constant at a non-zero value (Ideas), in
 the NumPy path and the kernel.
 
+**Pending:** the release tags v0.1.0 to v0.7.0 and their GitHub releases. The
+scheduled runs cannot push tags (the push is refused), so the CHANGELOG
+compare links stay broken until the tags are created by hand on the
+`Release x.y.z` commits.
+
 ## Stage A - Overfitting auditor (done)
 
 Given the returns of every strategy variant that was tried:
