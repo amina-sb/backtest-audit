@@ -394,6 +394,8 @@ def probability_of_backtest_overfitting(
             stats.count,
             stats.sum,
             stats.sum_sq,
+            stats.min,
+            stats.max,
             logits,
             is_sel,
             oos_sel,

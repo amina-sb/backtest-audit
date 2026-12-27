@@ -323,17 +323,18 @@ def test_numpy_backend_accepts_n_jobs():
 
 
 @compiled
+@pytest.mark.parametrize("value", [0.0, 0.004, -0.02])
 @pytest.mark.parametrize("n_splits", [8, 12, 16])
-def test_backends_reject_a_flat_half_alike(n_splits):
-    # A configuration that does not trade on half of the blocks has zero
-    # variance in the splits where those blocks form one side. The compiled
-    # kernel used to miss some of these: its swapped-in sums need not cancel
-    # to exactly zero.
+def test_backends_reject_a_constant_half_alike(n_splits, value):
+    # A configuration that does not trade (0.0) or earns a fixed rate on half
+    # of the blocks has zero variance in the splits where those blocks form
+    # one side. Both backends used to miss some of these: sums need not
+    # cancel to exactly zero.
     for seed in range(10):
         rng = np.random.default_rng(seed)
         m = rng.normal(size=(10 * n_splits, 5))
         for b in rng.choice(n_splits, n_splits // 2, replace=False):
-            m[10 * b : 10 * (b + 1), 1] = 0.0
+            m[10 * b : 10 * (b + 1), 1] = value
         for backend in ("cpp", "numpy"):
             with pytest.raises(ValueError, match="zero variance"):
                 probability_of_backtest_overfitting(m, n_splits=n_splits, backend=backend)
@@ -364,6 +365,18 @@ def test_halves_mixing_constant_values_are_accepted():
     m[:60, 1], m[60:, 1] = 0.002, -0.001
     with pytest.raises(ValueError, match="zero variance"):
         probability_of_backtest_overfitting(m, n_splits=12, backend="numpy")
+
+
+@compiled
+def test_backends_agree_on_halves_mixing_constant_values():
+    m = np.random.default_rng(3).normal(0.0, 0.01, size=(160, 6))
+    m[:, 2] = np.repeat(np.arange(16) % 3 * 0.001, 10)  # three values in rotation
+    m[:70, 4] = 0.0  # flat on 7 of 16 blocks: never a whole half
+    cpp = probability_of_backtest_overfitting(m, n_splits=16, backend="cpp")
+    ref = probability_of_backtest_overfitting(m, n_splits=16, backend="numpy")
+    np.testing.assert_array_equal(cpp.selected, ref.selected)
+    np.testing.assert_allclose(cpp.logits, ref.logits, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(cpp.oos_performance, ref.oos_performance, rtol=0, atol=1e-10)
 
 
 def test_active_blocks_marks_the_largest_constant_group():

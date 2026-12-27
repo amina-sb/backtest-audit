@@ -23,16 +23,21 @@ std::span<T> as_span(const Vector<T>& a) {
   return {a.data(), a.shape(0)};
 }
 
+bool same_shape(const Matrix& a, const Matrix& b) {
+  return a.shape(0) == b.shape(0) && a.shape(1) == b.shape(1);
+}
+
 void cscv_sharpe(const Vector<const double>& count, const Matrix& sum, const Matrix& sum_sq,
-                 const Vector<double>& logit, const Vector<double>& is_performance,
-                 const Vector<double>& oos_performance, const Vector<std::int64_t>& selected,
-                 double tie_tolerance, std::size_t n_threads) {
-  if (sum.shape(0) != sum_sq.shape(0) || sum.shape(1) != sum_sq.shape(1)) {
-    throw std::invalid_argument("sum and sum_sq must have the same shape");
+                 const Matrix& min, const Matrix& max, const Vector<double>& logit,
+                 const Vector<double>& is_performance, const Vector<double>& oos_performance,
+                 const Vector<std::int64_t>& selected, double tie_tolerance,
+                 std::size_t n_threads) {
+  if (!same_shape(sum, sum_sq) || !same_shape(sum, min) || !same_shape(sum, max)) {
+    throw std::invalid_argument("sum, sum_sq, min and max must have the same shape");
   }
   const backtest_audit::BlockStats stats{
       as_span(count), {sum.data(), sum.size()}, {sum_sq.data(), sum_sq.size()}, sum.shape(0),
-      sum.shape(1),
+      sum.shape(1),   {min.data(), min.size()}, {max.data(), max.size()},
   };
   const backtest_audit::SplitResults out{as_span(logit), as_span(is_performance),
                                          as_span(oos_performance), as_span(selected)};
@@ -46,7 +51,9 @@ NB_MODULE(_cscv, m) {
   m.doc() = "Compiled CSCV loop for the Sharpe-ratio metric.";
   m.def("n_combinations", &backtest_audit::n_combinations, nb::arg("n_blocks"));
   m.def("cscv_sharpe", &cscv_sharpe, nb::arg("count"), nb::arg("sum"), nb::arg("sum_sq"),
-        nb::arg("logit"), nb::arg("is_performance"), nb::arg("oos_performance"),
-        nb::arg("selected"), nb::arg("tie_tolerance") = 0.0, nb::arg("n_threads") = 1,
-        "Fill the per-split outputs from per-block counts, sums and sums of squares.");
+        nb::arg("min"), nb::arg("max"), nb::arg("logit"), nb::arg("is_performance"),
+        nb::arg("oos_performance"), nb::arg("selected"), nb::arg("tie_tolerance") = 0.0,
+        nb::arg("n_threads") = 1,
+        "Fill the per-split outputs from per-block counts, sums, sums of squares, minima "
+        "and maxima.");
 }
