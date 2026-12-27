@@ -197,41 +197,36 @@ def _block_stats(m: NDArray[np.float64], blocks: list[NDArray[np.int64]]) -> _Bl
     )
 
 
-def _active_blocks(stats: _BlockStats) -> NDArray[np.float64] | None:
-    """Blocks outside each trial's largest group of blocks constant at one value.
-
-    A half made only of blocks that are constant at the same value has zero
-    variance, but its sums leave a variance of round-off, either sign, so the
-    Sharpe ratio can come out finite. Such a half needs ``S / 2`` blocks of
-    the group, so only a group that large is marked (0 in the result); a half
-    is constant exactly when it has no active block, or holds every active
-    block of the trial. ``None`` if no trial has such a group.
-    """
-    n_blocks = stats.count.size
+def _largest_constant_group(stats: _BlockStats) -> NDArray[np.int64]:
+    """Per trial, the number of blocks in its largest group constant at one value."""
     constant = stats.min == stats.max
-    candidates = np.flatnonzero(constant.sum(axis=0) >= n_blocks // 2)
-    if candidates.size == 0:
-        return None
-    active = np.ones(constant.shape)
-    for j in candidates:
-        values, counts = np.unique(stats.min[constant[:, j], j], return_counts=True)
-        largest = int(np.argmax(counts))
-        if counts[largest] >= n_blocks // 2:
-            active[:, j] = ~(constant[:, j] & (stats.min[:, j] == values[largest]))
-    return active if np.any(active == 0.0) else None
+    sizes = np.zeros(constant.shape[1], dtype=np.int64)
+    for j in np.flatnonzero(constant.any(axis=0)):
+        _, counts = np.unique(stats.min[constant[:, j], j], return_counts=True)
+        sizes[j] = counts.max()
+    return sizes
+
+
+def _check_constant_halves(stats: _BlockStats) -> None:
+    """Reject trials that are constant in some half of some split.
+
+    A constant half is ``S / 2`` blocks constant at one value, and a trial
+    with that many such blocks has a split with ``S / 2`` of them on one
+    side, so this is decided once from the block minima and maxima. The sums
+    cannot decide it: round-off leaves a constant half with a variance of
+    either sign, and the Sharpe ratio may come out finite.
+    """
+    if np.any(_largest_constant_group(stats) >= stats.count.size // 2):
+        raise ValueError(_ZERO_VARIANCE)
 
 
 def _split_performance_sharpe(
-    stats: _BlockStats, combos: NDArray[np.int64], active: NDArray[np.float64] | None = None
+    stats: _BlockStats, combos: NDArray[np.int64]
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Vectorised IS/OOS Sharpe ratios for a chunk of combinations."""
     counts, s1, s2 = stats.count, stats.sum, stats.sum_sq
     indicator = np.zeros((combos.shape[0], counts.size))
     np.put_along_axis(indicator, combos, 1.0, axis=1)
-    if active is not None:
-        is_active = indicator @ active  # small integers: exact
-        if np.any((is_active == 0.0) | (is_active == active.sum(axis=0))):
-            raise ValueError(_ZERO_VARIANCE)
     n_is = (indicator @ counts)[:, None]
     s1_is, s2_is = indicator @ s1, indicator @ s2
     n_oos = counts.sum() - n_is
@@ -304,13 +299,14 @@ def _cscv_numpy(
     n_trials = m.shape[1]
     all_combos = itertools.combinations(range(len(blocks)), len(blocks) // 2)
     stats = _block_stats(m, blocks) if metric is None else None
-    active = _active_blocks(stats) if stats is not None else None
+    if stats is not None:
+        _check_constant_halves(stats)
     start = 0
     while start < logits.size:
         chunk = np.array(list(itertools.islice(all_combos, _CHUNK)), dtype=np.int64)
         if metric is None:
             assert stats is not None
-            is_perf, oos_perf = _split_performance_sharpe(stats, chunk, active)
+            is_perf, oos_perf = _split_performance_sharpe(stats, chunk)
         else:
             is_perf, oos_perf = _split_performance_custom(m, blocks, chunk, metric)
         best = _select_best(is_perf, tol)

@@ -379,22 +379,17 @@ def test_backends_agree_on_halves_mixing_constant_values():
     np.testing.assert_allclose(cpp.oos_performance, ref.oos_performance, rtol=0, atol=1e-10)
 
 
-def test_active_blocks_marks_the_largest_constant_group():
-    m = np.random.default_rng(0).normal(size=(80, 4))
-    m[:30, 0] = 0.5  # blocks 0-2 of 8: too few for a constant half
+def test_largest_constant_group_counts_blocks_at_one_value():
+    m = np.random.default_rng(0).normal(size=(80, 5))
+    m[:30, 0] = 0.5  # blocks 0-2 of 8
     m[:40, 1] = 0.25  # blocks 0-3: exactly half
     m[:40, 2], m[40:, 2] = 0.0, 1.0  # two groups of 4 blocks
     m[:, 3] = 0.0
     m[:10, 3] = 0.5  # one block at 0.5, seven at 0
+    m[:, 4] = np.repeat(np.arange(8) % 3, 10)  # 3, 3 and 2 blocks
     blocks = [np.asarray(b) for b in np.array_split(np.arange(80), 8)]
-    active = pbo_module._active_blocks(pbo_module._block_stats(m, blocks))
-    assert active is not None
-    np.testing.assert_array_equal(active[:, 0], 1.0)
-    np.testing.assert_array_equal(active[:, 1], [0, 0, 0, 0, 1, 1, 1, 1])
-    np.testing.assert_array_equal(active[:, 2], [0, 0, 0, 0, 1, 1, 1, 1])
-    np.testing.assert_array_equal(active[:, 3], [1, 0, 0, 0, 0, 0, 0, 0])
-    m[:, 1:] = np.random.default_rng(1).normal(size=(80, 3))
-    assert pbo_module._active_blocks(pbo_module._block_stats(m, blocks)) is None
+    sizes = pbo_module._largest_constant_group(pbo_module._block_stats(m, blocks))
+    np.testing.assert_array_equal(sizes, [3, 4, 4, 7, 3])
 
 
 def test_auto_backend_uses_numpy_for_custom_metrics():

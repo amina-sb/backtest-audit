@@ -392,7 +392,7 @@ TEST(CscvSharpe, HalvesMixingConstantValuesMatchTheReference) {
 
 TEST(CscvSharpe, TwoConstantGroupsOfHalfTheBlocksAreAnError) {
   // 6 blocks at one value and 6 at another: the split with the first six IS
-  // is constant on both sides, whichever group the kernel marks.
+  // is constant on both sides, whichever value is smaller.
   for (const auto& [first, second] : {std::pair{0.002, -0.001}, std::pair{-0.001, 0.002}}) {
     Trials m = random_trials(120, 3, 2);
     set_rows(m, 0, 0, 60, first);
