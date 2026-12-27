@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `newey_west_bandwidth`: Newey & West's (1994) nonparametric bandwidth for
+  the QS kernel, from truncated autocovariance sums instead of an AR(1). The
+  default pilot is `floor(12 (T / 100)^(2/9))` lags; their QS pilot
+  (`pilot_lags=floor(4 (T / 100)^(2/25))`) reproduces `arch`'s
+  `bandwidth_method="newey-west"` and is too short for 20-bar overlapping
+  returns (0.72 of the simulated error at `T = 1,000`).
+- `long_run_variance(..., bandwidth="newey_west")` and
+  `sharpe_hac_standard_error(..., bandwidth=...)` (a number, `"andrews"`, the
+  default, or `"newey_west"`). At a per-period Sharpe ratio of 0.5 on
+  GARCH(1, 1) returns the Newey-West error is 0.85 of the simulated one at
+  `T = 5,000`, the Andrews error 0.69 (`benchmarks/hac_bandwidth.py`,
+  docs/design.md, section 2).
+
 ### Fixed
 
 - CSCV rejects a configuration that is constant at a non-zero value in one

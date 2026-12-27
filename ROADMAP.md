@@ -15,8 +15,8 @@ combinatorial purged cross-validation and grades its paths; 0.7.0 adds pandas
 accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
 other impact coefficients.
 
-**Next up:** a bandwidth for the HAC error that sees GARCH persistence in
-squared returns (Ideas).
+**Next up:** let the audit and the CLI grade with the Newey-West HAC error
+(Ideas).
 
 **Pending:** the release tags v0.1.0 to v0.7.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
@@ -208,6 +208,12 @@ Given the returns of every strategy variant that was tried:
       decided once before the split loop from per-block minima and maxima;
       the per-split flat-block counters are gone (docs/design.md, section 3,
       "Constant halves")
+- [x] Newey-West bandwidth for the HAC error (`bandwidth="newey_west"`,
+      `newey_west_bandwidth`), checked against `arch`; with a pilot of
+      `12 (T / 100)^(2/9)` lags it lifts the error on GARCH returns at a
+      per-period Sharpe ratio of 0.5 from 0.69 to 0.85 of the simulated one
+      (`T = 5,000`) and keeps the Andrews accuracy on overlapping returns
+      (docs/design.md, section 2)
 
 ## Ideas (post-MVP)
 
@@ -217,10 +223,11 @@ Given the returns of every strategy variant that was tried:
   on consecutive bars
 - Sensitivity of capacity to per-asset errors in `sigma` and `V` (a common
   scale error is already covered through `Y`, docs/design.md section 8)
-- Bandwidth that sees slowly decaying autocorrelation in squared returns (e.g.
-  Newey-West 1994 nonparametric selection on the influence series): the AR(1)
-  plug-in misses GARCH persistence at large per-period Sharpe ratios by about a
-  third (docs/design.md, section 2)
+- `hac_bandwidth=` in `audit_overfitting` / `audit_backtest` and on the
+  command line, so the report card can grade with the Newey-West error
+- Close the rest of the GARCH gap (0.85 of the simulated error with the
+  Newey-West bandwidth at `T = 5,000`): e.g. a separate bandwidth for the mean
+  and variance terms of the influence series
 - CPCV correction that also sees models which only learn a direction (sign of
   the training mean passes 7.9% of null samples with the Nadeau-Bengio factor)
   and overshoots less on fitted ones (docs/design.md, section 11)
