@@ -349,6 +349,11 @@ The default percentile interval is simple and fast. The studentized interval
 (`sharpe_hac_standard_error`); it is symmetric around the Sharpe ratio and keeps
 closer to its nominal coverage on short or persistent series: 93% against 86.5%
 for the percentile interval on 120 bars of AR(1) returns with coefficient 0.5.
+Its bandwidth comes from an AR(1) fitted to the series, which misses slowly
+decaying volatility clustering; for strategies with a large per-period Sharpe
+ratio (intraday bars) and at least 1,000 bars,
+`sharpe_hac_standard_error(returns, bandwidth="newey_west")` sees about half of
+what it misses (docs/design.md, section 2).
 
 The max-T haircuts above assume normal t-statistics with the per-bar correlation
 of the returns. Overlapping returns break both: the i.i.d. standard error is too
@@ -1002,9 +1007,9 @@ this exact command and checks that the output above is current.
 | `audit_backtest(trials=..., cpcv_paths=..., cpcv_correction=None, positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
 | `df.audit` / `s.audit` (after `import backtest_audit.accessor`) | pandas accessors: labelled Sharpe ratios, PSR, MinTRL and haircuts per column, `pbo()`, `overfitting(selected=label)`; `periods_per_year` inferred by `infer_periods_per_year(index)` |
 | `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error |
-| `sharpe_hac_standard_error(returns, prewhiten=False)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio |
+| `sharpe_hac_standard_error(returns, prewhiten=False, bandwidth=None)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio; `bandwidth="newey_west"` for persistent volatility at large per-period Sharpe ratios |
 | `optimal_block_length(returns, kind="stationary")` / `stationary_bootstrap_indices(T, b, n_boot)` / `circular_block_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |
-| `long_run_variance(series, prewhiten=False, bandwidth=None)` | Building block: kernel long-run variance with Andrews' bandwidth |
+| `long_run_variance(series, prewhiten=False, bandwidth=None)` / `newey_west_bandwidth(series, pilot_lags=None)` | Building blocks: kernel long-run variance with Andrews' (default) or Newey & West's bandwidth |
 | `long_run_correlation(returns_matrix, bandwidth=None, max_lag=0)` / `multivariate_bandwidth(returns_matrix)` | Long-run (HAC) correlation of several return series, the null correlation of their Sharpe ratios, and its data-driven bandwidth |
 | `lead_lag_offsets(returns_matrix, max_lag)` | Delay of each configuration relative to the others it copies, from the largest cross-correlations |
 | `haircut_sharpe_ratios(sharpes, T, method="bhy", n_tests=None, standard_errors=None, correlation=None)` | Multiple-testing haircut Sharpe ratios (Bonferroni, Sidak, Holm, BH, BHY, single-step and step-down max-T), optionally with HAC errors |

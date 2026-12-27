@@ -3,9 +3,10 @@
 The long-run variance of a series, ``sum_k Gamma(k)``, is what the variance of
 its mean converges to (times ``T``) when the observations are dependent. It is
 estimated here with the quadratic-spectral kernel and the AR(1) plug-in
-bandwidth of Andrews (1991), optionally after AR(1) prewhitening (Andrews &
-Monahan 1992). Ledoit & Wolf (2008) prewhiten for Sharpe ratios; here it is
-opt-in, because it overstates the error of overlapping returns.
+bandwidth of Andrews (1991) or the nonparametric bandwidth of Newey & West
+(1994), optionally after AR(1) prewhitening (Andrews & Monahan 1992). Ledoit
+& Wolf (2008) prewhiten for Sharpe ratios; here it is opt-in, because it
+overstates the error of overlapping returns.
 
 :func:`sharpe_hac_standard_error` applies it to the Sharpe ratio through the
 delta method. :func:`long_run_correlation` estimates the long-run correlation of
@@ -46,6 +47,7 @@ __all__ = [
     "long_run_correlation",
     "long_run_variance",
     "multivariate_bandwidth",
+    "newey_west_bandwidth",
     "quadratic_spectral_kernel",
     "sharpe_hac_standard_error",
 ]
@@ -56,9 +58,14 @@ _QS_CONSTANT = 1.3221
 # absolute value, so that recoloring cannot divide by (almost) zero. The same
 # cap keeps the plug-in bandwidth finite.
 _MAX_AR1 = 0.97
-# Pilot truncation for the multivariate bandwidth: n = 4 (T / 100)^(2/25), the
+# Pilot truncation of the Newey-West and multivariate bandwidths: n = 4 (T / 100)^(2/25), the
 # growth rate Newey & West (1994) derive for the QS kernel; 4 lags at T = 1,000.
 _PILOT_CONSTANT = 4.0
+# Pilot truncation of the univariate Newey-West bandwidth: n = 12 (T / 100)^(2/9),
+# the faster growth rate Newey & West give for the Bartlett kernel; 20 lags at
+# T = 1,000. The QS pilot above is too short for 20-bar overlapping returns and
+# for persistent volatility (docs/design.md, section 2).
+_LONG_PILOT_CONSTANT = 12.0
 # Two-sided level at which the largest cross-correlation of a pair over lags
 # -L..L counts as a relation, Bonferroni-corrected for the 2L + 1 lags searched.
 _LAG_ALPHA = 0.01
@@ -109,6 +116,84 @@ def andrews_bandwidth(series: ArrayLike) -> float:
     return _QS_CONSTANT * (alpha * x.size) ** 0.2
 
 
+# The Andrews bandwidth at |rho| = 0.97: alpha = 4 rho^2 / (1 - rho)^4.
+_MAX_ALPHA = 4.0 * _MAX_AR1**2 / (1.0 - _MAX_AR1) ** 4
+
+
+def _pilot_lags(n_obs: int) -> int:
+    return min(int(_PILOT_CONSTANT * (n_obs / 100.0) ** (2.0 / 25.0)), n_obs - 1)
+
+
+def _long_pilot_lags(n_obs: int) -> int:
+    return min(int(_LONG_PILOT_CONSTANT * (n_obs / 100.0) ** (2.0 / 9.0)), n_obs - 1)
+
+
+def newey_west_bandwidth(series: ArrayLike, *, pilot_lags: int | None = None) -> float:
+    """Newey & West's (1994) nonparametric bandwidth for the quadratic-spectral kernel.
+
+    Estimates ``alpha = (s2 / s0)^2`` from truncated sums of the sample
+    autocovariances, ``s0 = sum_|j|<=n sigma_j`` and
+    ``s2 = sum_|j|<=n j^2 sigma_j``, and returns ``1.3221 (alpha T)^(1/5)``.
+    Unlike :func:`andrews_bandwidth` it assumes no model for the series, so
+    autocorrelation that decays more slowly than an AR(1) fitted at lag one
+    (squared returns under GARCH) still lengthens the bandwidth; the price is
+    a noisier bandwidth (docs/design.md, section 2).
+
+    ``pilot_lags`` is the truncation ``n``. The default,
+    ``floor(12 (T / 100)^(2/9))`` (20 lags at ``T = 1,000``), is longer than
+    Newey & West's ``floor(4 (T / 100)^(2/25))`` for this kernel (4 lags),
+    which leaves the error of 20-bar overlapping returns 28% low at
+    ``T = 1,000`` and recovers little of the GARCH gap; pass that value to
+    reproduce their rule exactly. The bandwidth is
+    capped at the Andrews bandwidth of an AR(1) with coefficient 0.97, and is
+    0 when ``s0`` is not positive (the pilot sums cancel).
+    """
+    x = as_returns(series, min_obs=3, name="series")
+    t = x.size
+    if pilot_lags is None:
+        n = _long_pilot_lags(t)
+    elif (
+        isinstance(pilot_lags, (int, np.integer))
+        and not isinstance(pilot_lags, bool)
+        and 1 <= pilot_lags < t
+    ):
+        n = int(pilot_lags)
+    else:
+        raise ValueError(f"pilot_lags must be an integer in [1, {t - 1}], got {pilot_lags!r}")
+    if np.ptp(x) == 0.0:
+        raise ValueError("cannot estimate a bandwidth: the series is constant")
+    sigma = _autocovariances(x - x.mean())[: n + 1]
+    j = np.arange(1, n + 1)
+    s0 = float(sigma[0] + 2.0 * sigma[1:].sum())
+    s2 = float(2.0 * (j * j) @ sigma[1:])
+    if not s0 > 0.0:
+        return 0.0
+    alpha = min((s2 / s0) ** 2, _MAX_ALPHA)
+    return _QS_CONSTANT * (alpha * t) ** 0.2
+
+
+_BANDWIDTH_RULES = ("andrews", "newey_west")
+BandwidthRule = float | str | None
+
+
+def _check_bandwidth(bandwidth: BandwidthRule) -> None:
+    if bandwidth is None or bandwidth in _BANDWIDTH_RULES:
+        return
+    if isinstance(bandwidth, str) or not (bandwidth >= 0.0 and math.isfinite(bandwidth)):
+        raise ValueError(
+            "bandwidth must be finite and non-negative, 'andrews' or 'newey_west', "
+            f"got {bandwidth!r}"
+        )
+
+
+def _bandwidth(x: NDArray[np.float64], bandwidth: BandwidthRule) -> float:
+    if bandwidth is None or bandwidth == "andrews":
+        return andrews_bandwidth(x)
+    if bandwidth == "newey_west":
+        return newey_west_bandwidth(x)
+    return float(bandwidth)
+
+
 def _autocovariances(d: NDArray[np.float64]) -> NDArray[np.float64]:
     """All sample autocovariances (divisor ``T``) of a centered series, via the FFT."""
     n = d.size
@@ -125,7 +210,7 @@ def _kernel_long_run_variance(x: NDArray[np.float64], bandwidth: float) -> float
 
 
 def long_run_variance(
-    series: ArrayLike, *, prewhiten: bool = False, bandwidth: float | None = None
+    series: ArrayLike, *, prewhiten: bool = False, bandwidth: BandwidthRule = None
 ) -> float:
     """Kernel estimate of the long-run variance ``sum_k Gamma(k)`` of a series.
 
@@ -146,8 +231,9 @@ def long_run_variance(
         autocorrelation at the window length (docs/design.md, section 2).
     bandwidth:
         Kernel bandwidth (0 gives the variance of the series or of its
-        residuals). ``None`` estimates it with :func:`andrews_bandwidth`, on the
-        residuals when prewhitening.
+        residuals), or the rule that estimates it, on the residuals when
+        prewhitening: ``"andrews"`` (:func:`andrews_bandwidth`, also ``None``)
+        or ``"newey_west"`` (:func:`newey_west_bandwidth`).
 
     Returns
     -------
@@ -156,11 +242,9 @@ def long_run_variance(
         Always non-negative, as the QS kernel is positive definite.
     """
     x = as_returns(series, min_obs=3, name="series")
-    if bandwidth is not None and not (bandwidth >= 0.0 and math.isfinite(bandwidth)):
-        raise ValueError(f"bandwidth must be finite and non-negative, got {bandwidth}")
+    _check_bandwidth(bandwidth)
     if not prewhiten:
-        bw = andrews_bandwidth(x) if bandwidth is None else bandwidth
-        return _kernel_long_run_variance(x, bw)
+        return _kernel_long_run_variance(x, _bandwidth(x, bandwidth))
 
     a = _ar1_coefficient(x)
     a = min(max(a, -_MAX_AR1), _MAX_AR1)
@@ -168,7 +252,7 @@ def long_run_variance(
     if np.ptp(resid) == 0.0:
         # The AR(1) explains the series exactly: every kernel estimate is 0.
         return 0.0
-    bw = andrews_bandwidth(resid) if bandwidth is None else bandwidth
+    bw = _bandwidth(resid, bandwidth)
     # The kernel divides by the T - 1 residuals; rescale to a divisor of T,
     # as for the series itself.
     resid_lrv = _kernel_long_run_variance(resid, bw) * resid.size / x.size
@@ -249,7 +333,7 @@ def multivariate_bandwidth(trial_returns: ArrayLike) -> float:
     m = _validated_matrix(trial_returns)
     t = m.shape[0]
     z = (m - m.mean(axis=0)) / m.std(axis=0)
-    n_lags = min(int(_PILOT_CONSTANT * (t / 100.0) ** (2.0 / 25.0)), t - 1)
+    n_lags = _pilot_lags(t)
     s0 = z.T @ z / t
     s2 = np.zeros_like(s0)
     for j in range(1, n_lags + 1):
@@ -426,7 +510,11 @@ def _sharpe_influence(x: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def sharpe_hac_standard_error(
-    returns: ArrayLike, risk_free: float = 0.0, *, prewhiten: bool = False
+    returns: ArrayLike,
+    risk_free: float = 0.0,
+    *,
+    prewhiten: bool = False,
+    bandwidth: BandwidthRule = None,
 ) -> float:
     """HAC standard error of the per-period Sharpe ratio (Ledoit & Wolf 2008).
 
@@ -449,9 +537,16 @@ def sharpe_hac_standard_error(
     prewhiten:
         AR(1) prewhitening of the influence series, as in Ledoit & Wolf; see
         :func:`long_run_variance` for when it helps.
+    bandwidth:
+        Bandwidth or bandwidth rule for the influence series, as in
+        :func:`long_run_variance`. ``"newey_west"`` sees part of the slowly
+        decaying autocorrelation that persistent volatility puts into the
+        variance term at large per-period Sharpe ratios, which the default
+        AR(1) plug-in misses (docs/design.md, section 2).
     """
     excess = as_returns(returns, min_obs=10) - risk_free
     if np.ptp(excess) == 0.0:
         raise ValueError("returns have zero variance: the Sharpe ratio is undefined")
     z = _sharpe_influence(excess)
-    return math.sqrt(long_run_variance(z, prewhiten=prewhiten) / excess.size)
+    lrv = long_run_variance(z, prewhiten=prewhiten, bandwidth=bandwidth)
+    return math.sqrt(lrv / excess.size)
