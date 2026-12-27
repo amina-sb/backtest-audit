@@ -15,12 +15,19 @@ namespace backtest_audit {
 
 // Sufficient statistics of S row blocks of an (T, N) trial matrix. `sum` and
 // `sum_sq` are row-major (S, N); `count` holds the S block lengths.
+//
+// `min` and `max`, also (S, N), are optional (both empty or both given). They
+// let the kernel detect exactly a half in which a trial is constant at any
+// value; without them only halves of all-zero blocks (sum of squares exactly
+// zero) are detected.
 struct BlockStats {
   std::span<const double> count;
   std::span<const double> sum;
   std::span<const double> sum_sq;
   std::size_t n_blocks = 0;
   std::size_t n_trials = 0;
+  std::span<const double> min = {};
+  std::span<const double> max = {};
 };
 
 // One entry per split, in the lexicographic order of the in-sample block sets
@@ -49,7 +56,8 @@ std::uint64_t n_combinations(std::size_t n_blocks);
 // not depend on the number of threads, bit for bit. Throws
 // std::invalid_argument on inconsistent sizes or a negative or non-finite
 // tolerance, and std::domain_error if a trial has zero variance inside an IS
-// or OOS half.
+// or OOS half: a non-finite Sharpe ratio, or a half in which the trial is
+// constant (see BlockStats).
 void cscv_sharpe(const BlockStats& stats, const SplitResults& out, TieTolerance tol = {},
                  std::size_t n_threads = 1);
 

@@ -38,19 +38,25 @@ struct Trials {
 };
 
 struct Stats {
-  std::vector<double> count, sum, sum_sq;
+  std::vector<double> count, sum, sum_sq, min, max;
 };
 
 Stats block_stats(const Trials& m, std::size_t n_blocks) {
   const auto starts = m.block_starts(n_blocks);
-  Stats s{std::vector<double>(n_blocks), std::vector<double>(n_blocks * m.n_trials, 0.0),
-          std::vector<double>(n_blocks * m.n_trials, 0.0)};
+  const std::size_t size = n_blocks * m.n_trials;
+  Stats s{std::vector<double>(n_blocks), std::vector<double>(size, 0.0),
+          std::vector<double>(size, 0.0),
+          std::vector<double>(size, std::numeric_limits<double>::infinity()),
+          std::vector<double>(size, -std::numeric_limits<double>::infinity())};
   for (std::size_t b = 0; b < n_blocks; ++b) {
     s.count[b] = static_cast<double>(starts[b + 1] - starts[b]);
     for (std::size_t t = starts[b]; t < starts[b + 1]; ++t) {
       for (std::size_t j = 0; j < m.n_trials; ++j) {
-        s.sum[b * m.n_trials + j] += m.at(t, j);
-        s.sum_sq[b * m.n_trials + j] += m.at(t, j) * m.at(t, j);
+        const std::size_t i = b * m.n_trials + j;
+        s.sum[i] += m.at(t, j);
+        s.sum_sq[i] += m.at(t, j) * m.at(t, j);
+        s.min[i] = std::min(s.min[i], m.at(t, j));
+        s.max[i] = std::max(s.max[i], m.at(t, j));
       }
     }
   }
@@ -66,12 +72,28 @@ struct Output {
   SplitResults view() { return {logit, is_perf, oos_perf, selected}; }
 };
 
+// Runs the kernel with block minima and maxima, as the Python package does.
 Output run(const Trials& m, std::size_t n_blocks, double tol = 0.0, std::size_t n_threads = 1) {
   const Stats s = block_stats(m, n_blocks);
   Output out(n_combinations(n_blocks));
-  cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, n_blocks, m.n_trials}, out.view(),
+  cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, n_blocks, m.n_trials, s.min, s.max}, out.view(),
               TieTolerance{tol}, n_threads);
   return out;
+}
+
+// Same without minima and maxima: only all-zero halves are detected exactly.
+Output run_without_range(const Trials& m, std::size_t n_blocks) {
+  const Stats s = block_stats(m, n_blocks);
+  Output out(n_combinations(n_blocks));
+  cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, n_blocks, m.n_trials}, out.view());
+  return out;
+}
+
+// Sets trial j to `value` on rows [first, last).
+void set_rows(Trials& m, std::size_t j, std::size_t first, std::size_t last, double value) {
+  for (std::size_t t = first; t < last; ++t) {
+    m.values[t * m.n_trials + j] = value;
+  }
 }
 
 Trials random_trials(std::size_t n_obs, std::size_t n_trials, std::uint64_t seed) {
@@ -324,13 +346,58 @@ TEST(CscvSharpe, ZeroVarianceIsAnError) {
 TEST(CscvSharpe, FlatHalfIsAnErrorWhateverTheUpdateRoundOff) {
   // A trial that does not trade on blocks 3-8 of 12 has zero variance when
   // those blocks form one half. Its IS sums there come from block swaps, which
-  // need not cancel to exactly zero, so the check cannot rely on them.
+  // need not cancel to exactly zero, so the check cannot rely on them. The
+  // sums of squares alone identify all-zero blocks.
   for (std::uint64_t seed = 0; seed < 20; ++seed) {
     Trials m = random_trials(120, 4, seed);
-    for (std::size_t t = 30; t < 90; ++t) {
-      m.values[t * m.n_trials + 2] = 0.0;
-    }
+    set_rows(m, 2, 30, 90, 0.0);
     EXPECT_THROW(run(m, 12), std::domain_error) << "seed " << seed;
+    EXPECT_THROW(run_without_range(m, 12), std::domain_error) << "seed " << seed;
+  }
+}
+
+TEST(CscvSharpe, HalfConstantAtANonZeroValueIsAnError) {
+  // A fixed rate on blocks 3-8 of 12: the variance from the sums is round-off
+  // of either sign, and without minima and maxima the kernel returned Sharpe
+  // ratios near 1e7 for 11 of 20 seeds at 0.1.
+  for (const double value : {0.003, -0.0007, 0.1, 1.0 / 3.0}) {
+    for (std::uint64_t seed = 0; seed < 20; ++seed) {
+      Trials m = random_trials(120, 4, seed);
+      set_rows(m, 2, 30, 90, value);
+      for (const std::size_t n_threads : {1u, 4u}) {
+        EXPECT_THROW(run(m, 12, 0.0, n_threads), std::domain_error)
+            << value << ", seed " << seed << ", " << n_threads << " threads";
+      }
+    }
+  }
+}
+
+TEST(CscvSharpe, HalvesMixingConstantValuesMatchTheReference) {
+  // Constant on every block at three values in rotation, and on 5 of 12
+  // blocks at one value: no half is constant, so the results are the
+  // reference's.
+  Trials m = random_trials(120, 4, 5);
+  for (std::size_t b = 0; b < 12; ++b) {
+    set_rows(m, 1, 10 * b, 10 * (b + 1), 0.001 * static_cast<double>(b % 3));
+  }
+  set_rows(m, 3, 0, 50, 0.002);
+  const Output got = run(m, 12);
+  const Output want = reference(m, 12);
+  for (std::size_t i = 0; i < got.logit.size(); ++i) {
+    ASSERT_EQ(got.selected[i], want.selected[i]) << "split " << i;
+    ASSERT_NEAR(got.is_perf[i], want.is_perf[i], 1e-9) << "split " << i;
+    ASSERT_NEAR(got.oos_perf[i], want.oos_perf[i], 1e-9) << "split " << i;
+  }
+}
+
+TEST(CscvSharpe, TwoConstantGroupsOfHalfTheBlocksAreAnError) {
+  // 6 blocks at one value and 6 at another: the split with the first six IS
+  // is constant on both sides, whichever group the kernel marks.
+  for (const auto& [first, second] : {std::pair{0.002, -0.001}, std::pair{-0.001, 0.002}}) {
+    Trials m = random_trials(120, 3, 2);
+    set_rows(m, 0, 0, 60, first);
+    set_rows(m, 0, 60, 120, second);
+    EXPECT_THROW(run(m, 12), std::domain_error) << first << ", " << second;
   }
 }
 
@@ -375,6 +442,12 @@ TEST(CscvSharpe, RejectsInconsistentSizes) {
   EXPECT_THROW(cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, 4, 3}, short_out.view()),
                std::invalid_argument);
   EXPECT_THROW(cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, 3, 3}, out.view()),
+               std::invalid_argument);
+  const std::vector<double> short_min(s.min.begin(), s.min.end() - 1);
+  EXPECT_THROW(
+      cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, 4, 3, short_min, s.max}, out.view()),
+      std::invalid_argument);
+  EXPECT_THROW(cscv_sharpe(BlockStats{s.count, s.sum, s.sum_sq, 4, 3, s.min, {}}, out.view()),
                std::invalid_argument);
 }
 
