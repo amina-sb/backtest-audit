@@ -10,6 +10,7 @@ from backtest_audit.hac import (
     long_run_correlation,
     long_run_variance,
     multivariate_bandwidth,
+    newey_west_bandwidth,
     quadratic_spectral_kernel,
     sharpe_hac_standard_error,
 )
@@ -76,6 +77,61 @@ def test_long_run_variance_matches_reference_values(phi, n, bw, lrv, lrv_pw):
     assert andrews_bandwidth(x) == pytest.approx(bw, rel=1e-12)
     assert long_run_variance(x, prewhiten=False) == pytest.approx(lrv, rel=1e-12)
     assert long_run_variance(x, prewhiten=True) == pytest.approx(lrv_pw, rel=1e-12)
+
+
+# (phi, n, Newey-West bandwidth, long-run variance, prewhitened long-run variance)
+# from `arch` 9.0: QuadraticSpectral(x, bandwidth_method="newey-west") and
+# PreWhitenedRecolored(x, lags=1, kernel="QuadraticSpectral", bandwidth_method="newey-west").
+_ARCH_NEWEY_WEST = [
+    (0.0, 500, 11.615732243532316, 0.04590587592426743, 0.04539068821380704),
+    (0.5, 500, 4.448130890815193, 0.17603957678996013, 0.19026120054822712),
+    (0.9, 300, 8.318923654338617, 1.9361217342380999, 2.5736990926381096),
+    (-0.5, 400, 6.953971041332098, 0.024517536023887954, 0.02215953704338714),
+]
+
+
+@pytest.mark.parametrize(("phi", "n", "bw", "lrv", "lrv_pw"), _ARCH_NEWEY_WEST)
+def test_newey_west_matches_reference_values(phi, n, bw, lrv, lrv_pw):
+    x = _logistic_ar1(phi, n)
+    assert newey_west_bandwidth(x) == pytest.approx(bw, rel=1e-12)
+    assert long_run_variance(x, bandwidth="newey_west") == pytest.approx(lrv, rel=1e-12)
+    got = long_run_variance(x, prewhiten=True, bandwidth="newey_west")
+    assert got == pytest.approx(lrv_pw, rel=1e-12)
+
+
+def test_newey_west_is_the_multivariate_bandwidth_of_copies():
+    x = _ar1(0.5, 1_000, 9)
+    copies = np.column_stack([x, 2.0 * x])
+    assert newey_west_bandwidth(x) == pytest.approx(multivariate_bandwidth(copies), rel=1e-12)
+
+
+def test_newey_west_pilot_lags():
+    x = _ar1(0.3, 1_000, 4)
+    assert newey_west_bandwidth(x, pilot_lags=4) == newey_west_bandwidth(x)
+    assert newey_west_bandwidth(x, pilot_lags=20) != newey_west_bandwidth(x)
+    for bad in (0, 1_000, 2.5, True):
+        with pytest.raises(ValueError, match="pilot_lags"):
+            newey_west_bandwidth(x, pilot_lags=bad)
+
+
+def test_newey_west_bandwidth_is_capped():
+    # Alternating blocks of a deterministic series: the pilot sums nearly cancel.
+    x = np.tile([1.0, 1.0, 1.0, -1.0, -1.0, -1.0], 50) + 1e-3 * _ar1(0.0, 300, 2)
+    cap = andrews_bandwidth(_ar1(0.999, 300, 3))  # rho is capped at 0.97
+    assert newey_west_bandwidth(x) <= cap * (1 + 1e-12)
+
+
+def test_newey_west_bandwidth_rejects_a_constant_series():
+    with pytest.raises(ValueError, match="constant"):
+        newey_west_bandwidth(np.ones(50))
+
+
+def test_unknown_bandwidth_rule_is_an_error():
+    x = _ar1(0.5, 300, seed=0)
+    assert long_run_variance(x, bandwidth="andrews") == long_run_variance(x)
+    for bad in ("nw", -1.0, math.inf):
+        with pytest.raises(ValueError, match="bandwidth"):
+            long_run_variance(x, bandwidth=bad)
 
 
 def test_fixed_bandwidth_matches_reference_value():
@@ -194,6 +250,33 @@ def test_autocorrelation_raises_the_standard_error(phi):
         lo = sharpe_standard_error(sharpe_ratio(x), x.size)
         ratios.append(sharpe_hac_standard_error(x) / lo)
     assert np.median(ratios) == pytest.approx(math.sqrt((1 + phi) / (1 - phi)), rel=0.1)
+
+
+def _garch(rng: np.random.Generator, t: int) -> np.ndarray:
+    # GARCH(1, 1) with omega = 0.05, alpha = 0.1, beta = 0.85: unit variance.
+    e = rng.standard_normal(t)
+    x = np.empty(t)
+    h = 1.0
+    for i in range(t):
+        if i:
+            h = 0.05 + 0.1 * x[i - 1] ** 2 + 0.85 * h
+        x[i] = math.sqrt(h) * e[i]
+    return x
+
+
+def test_newey_west_sees_persistent_volatility_at_large_sharpe_ratios():
+    # At a per-period Sharpe ratio of 0.5 the variance term of the influence
+    # series matters, and GARCH autocorrelates it beyond lag one, which the
+    # AR(1) plug-in does not see. Over 400 paths the Andrews error is 0.76 and
+    # the Newey-West error 0.81 of the simulated one (docs/design.md, section 2).
+    rng = np.random.default_rng(21)
+    ratios = []
+    for _ in range(12):
+        x = _garch(rng, 5_000) + 0.5
+        andrews = sharpe_hac_standard_error(x)
+        assert sharpe_hac_standard_error(x, bandwidth="andrews") == andrews
+        ratios.append(sharpe_hac_standard_error(x, bandwidth="newey_west") / andrews)
+    assert np.median(ratios) > 1.03
 
 
 def test_risk_free_rate_is_subtracted():
