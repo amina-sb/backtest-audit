@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- CSCV rejects a configuration that is constant at a non-zero value in one
+  half of a split (a fixed rate on half of the blocks), in both backends. Its
+  variance from the block sums was round-off, so the split could return a
+  Sharpe ratio near `1e7` instead of the zero-variance error. Decided once
+  from per-block minima and maxima: some split is constant exactly when a
+  configuration has `S / 2` blocks constant at one value (docs/design.md,
+  section 3, "Constant halves").
+
+### Changed
+
+- The compiled kernel takes optional block minima and maxima
+  (`BlockStats::min`, `max`) and checks for constant halves before the split
+  loop. The per-split counters for flat blocks are gone, so an input with a
+  single flat block no longer runs 12-14% slower at `S = 20`.
+
 ## [0.7.0] - 2026-12-25
 
 pandas accessors, an opt-in correction of the CPCV ensemble PSR, capacity
