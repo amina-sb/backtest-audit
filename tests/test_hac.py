@@ -93,22 +93,37 @@ _ARCH_NEWEY_WEST = [
 @pytest.mark.parametrize(("phi", "n", "bw", "lrv", "lrv_pw"), _ARCH_NEWEY_WEST)
 def test_newey_west_matches_reference_values(phi, n, bw, lrv, lrv_pw):
     x = _logistic_ar1(phi, n)
-    assert newey_west_bandwidth(x) == pytest.approx(bw, rel=1e-12)
-    assert long_run_variance(x, bandwidth="newey_west") == pytest.approx(lrv, rel=1e-12)
-    got = long_run_variance(x, prewhiten=True, bandwidth="newey_west")
+    # arch uses Newey & West's own pilot for the QS kernel, floor(4 (T / 100)^(2/25))
+    pilot = int(4 * (n / 100) ** (2 / 25))
+    got_bw = newey_west_bandwidth(x, pilot_lags=pilot)
+    assert got_bw == pytest.approx(bw, rel=1e-12)
+    assert long_run_variance(x, bandwidth=got_bw) == pytest.approx(lrv, rel=1e-12)
+    resid = x[1:] - x[1:].mean()
+    a = float(resid @ (x[:-1] - x[:-1].mean()) / ((x[:-1] - x[:-1].mean()) ** 2).sum())
+    resid -= a * (x[:-1] - x[:-1].mean())
+    pw_bw = newey_west_bandwidth(resid, pilot_lags=int(4 * (resid.size / 100) ** (2 / 25)))
+    got = long_run_variance(x, prewhiten=True, bandwidth=pw_bw)
     assert got == pytest.approx(lrv_pw, rel=1e-12)
+
+
+def test_newey_west_rule_uses_the_long_pilot():
+    x = _logistic_ar1(0.5, 1_000)
+    assert newey_west_bandwidth(x) == newey_west_bandwidth(x, pilot_lags=20)
+    expected = long_run_variance(x, bandwidth=newey_west_bandwidth(x))
+    assert long_run_variance(x, bandwidth="newey_west") == expected
 
 
 def test_newey_west_is_the_multivariate_bandwidth_of_copies():
     x = _ar1(0.5, 1_000, 9)
     copies = np.column_stack([x, 2.0 * x])
-    assert newey_west_bandwidth(x) == pytest.approx(multivariate_bandwidth(copies), rel=1e-12)
+    got = newey_west_bandwidth(x, pilot_lags=4)
+    assert got == pytest.approx(multivariate_bandwidth(copies), rel=1e-12)
 
 
 def test_newey_west_pilot_lags():
     x = _ar1(0.3, 1_000, 4)
-    assert newey_west_bandwidth(x, pilot_lags=4) == newey_west_bandwidth(x)
-    assert newey_west_bandwidth(x, pilot_lags=20) != newey_west_bandwidth(x)
+    assert newey_west_bandwidth(x, pilot_lags=20) == newey_west_bandwidth(x)
+    assert newey_west_bandwidth(x, pilot_lags=4) != newey_west_bandwidth(x)
     for bad in (0, 1_000, 2.5, True):
         with pytest.raises(ValueError, match="pilot_lags"):
             newey_west_bandwidth(x, pilot_lags=bad)
@@ -267,8 +282,8 @@ def _garch(rng: np.random.Generator, t: int) -> np.ndarray:
 def test_newey_west_sees_persistent_volatility_at_large_sharpe_ratios():
     # At a per-period Sharpe ratio of 0.5 the variance term of the influence
     # series matters, and GARCH autocorrelates it beyond lag one, which the
-    # AR(1) plug-in does not see. Over 400 paths the Andrews error is 0.76 and
-    # the Newey-West error 0.81 of the simulated one (docs/design.md, section 2).
+    # AR(1) plug-in does not see. Over 1,000 paths the Andrews error is 0.69
+    # and the Newey-West error 0.85 of the simulated one (docs/design.md, section 2).
     rng = np.random.default_rng(21)
     ratios = []
     for _ in range(12):
@@ -276,7 +291,7 @@ def test_newey_west_sees_persistent_volatility_at_large_sharpe_ratios():
         andrews = sharpe_hac_standard_error(x)
         assert sharpe_hac_standard_error(x, bandwidth="andrews") == andrews
         ratios.append(sharpe_hac_standard_error(x, bandwidth="newey_west") / andrews)
-    assert np.median(ratios) > 1.03
+    assert np.median(ratios) > 1.1
 
 
 def test_risk_free_rate_is_subtracted():

@@ -61,6 +61,11 @@ _MAX_AR1 = 0.97
 # Pilot truncation of the Newey-West and multivariate bandwidths: n = 4 (T / 100)^(2/25), the
 # growth rate Newey & West (1994) derive for the QS kernel; 4 lags at T = 1,000.
 _PILOT_CONSTANT = 4.0
+# Pilot truncation of the univariate Newey-West bandwidth: n = 12 (T / 100)^(2/9),
+# the faster growth rate Newey & West give for the Bartlett kernel; 20 lags at
+# T = 1,000. The QS pilot above is too short for 20-bar overlapping returns and
+# for persistent volatility (docs/design.md, section 2).
+_LONG_PILOT_CONSTANT = 12.0
 # Two-sided level at which the largest cross-correlation of a pair over lags
 # -L..L counts as a relation, Bonferroni-corrected for the 2L + 1 lags searched.
 _LAG_ALPHA = 0.01
@@ -119,6 +124,10 @@ def _pilot_lags(n_obs: int) -> int:
     return min(int(_PILOT_CONSTANT * (n_obs / 100.0) ** (2.0 / 25.0)), n_obs - 1)
 
 
+def _long_pilot_lags(n_obs: int) -> int:
+    return min(int(_LONG_PILOT_CONSTANT * (n_obs / 100.0) ** (2.0 / 9.0)), n_obs - 1)
+
+
 def newey_west_bandwidth(series: ArrayLike, *, pilot_lags: int | None = None) -> float:
     """Newey & West's (1994) nonparametric bandwidth for the quadratic-spectral kernel.
 
@@ -130,15 +139,19 @@ def newey_west_bandwidth(series: ArrayLike, *, pilot_lags: int | None = None) ->
     (squared returns under GARCH) still lengthens the bandwidth; the price is
     a noisier bandwidth (docs/design.md, section 2).
 
-    ``pilot_lags`` is the truncation ``n``; the default is Newey & West's
-    ``floor(4 (T / 100)^(2/25))``, 4 lags at ``T = 1,000``. The bandwidth is
+    ``pilot_lags`` is the truncation ``n``. The default,
+    ``floor(12 (T / 100)^(2/9))`` (20 lags at ``T = 1,000``), is longer than
+    Newey & West's ``floor(4 (T / 100)^(2/25))`` for this kernel (4 lags),
+    which leaves the error of 20-bar overlapping returns 28% low at
+    ``T = 1,000`` and recovers little of the GARCH gap; pass that value to
+    reproduce their rule exactly. The bandwidth is
     capped at the Andrews bandwidth of an AR(1) with coefficient 0.97, and is
     0 when ``s0`` is not positive (the pilot sums cancel).
     """
     x = as_returns(series, min_obs=3, name="series")
     t = x.size
     if pilot_lags is None:
-        n = _pilot_lags(t)
+        n = _long_pilot_lags(t)
     elif (
         isinstance(pilot_lags, (int, np.integer))
         and not isinstance(pilot_lags, bool)
