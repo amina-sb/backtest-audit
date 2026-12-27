@@ -15,8 +15,8 @@ combinatorial purged cross-validation and grades its paths; 0.7.0 adds pandas
 accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
 other impact coefficients.
 
-**Next up:** CSCV halves that are constant at a non-zero value (Ideas), in
-the NumPy path and the kernel.
+**Next up:** a bandwidth for the HAC error that sees GARCH persistence in
+squared returns (Ideas).
 
 **Pending:** the release tags v0.1.0 to v0.7.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
@@ -202,6 +202,13 @@ Given the returns of every strategy variant that was tried:
       (docs/design.md, section 2)
 - [x] Release 0.7.0 (pandas accessors, CPCV correction, impact sensitivity)
 
+## After 0.7.0
+
+- [x] Reject CSCV halves constant at a non-zero value in both backends,
+      decided once before the split loop from per-block minima and maxima;
+      the per-split flat-block counters are gone (docs/design.md, section 3,
+      "Constant halves")
+
 ## Ideas (post-MVP)
 
 - Configurations related at several lags at once (holding periods): one offset
@@ -210,8 +217,6 @@ Given the returns of every strategy variant that was tried:
   on consecutive bars
 - Sensitivity of capacity to per-asset errors in `sigma` and `V` (a common
   scale error is already covered through `Y`, docs/design.md section 8)
-- Detect halves that are constant at a non-zero value (see docs/design.md,
-  section 13), e.g. from per-block min/max passed alongside the sums
 - Bandwidth that sees slowly decaying autocorrelation in squared returns (e.g.
   Newey-West 1994 nonparametric selection on the influence series): the AR(1)
   plug-in misses GARCH persistence at large per-period Sharpe ratios by about a

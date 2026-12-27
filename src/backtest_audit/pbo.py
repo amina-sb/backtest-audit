@@ -166,20 +166,25 @@ def _sharpe_from_sums(
     with np.errstate(divide="ignore", invalid="ignore"):
         sr = mean / np.sqrt(var)
     if np.any(~np.isfinite(sr)):
-        raise ValueError(
-            "a configuration has zero variance inside an IS/OOS split; "
-            "Sharpe ratio is undefined - drop constant columns or use fewer splits"
-        )
+        raise ValueError(_ZERO_VARIANCE)
     return sr
+
+
+_ZERO_VARIANCE = (
+    "a configuration has zero variance inside an IS/OOS split; "
+    "Sharpe ratio is undefined - drop constant columns or use fewer splits"
+)
 
 
 @dataclass(frozen=True)
 class _BlockStats:
-    """Row count, column sums and column sums of squares of each row block."""
+    """Row count, column sums, sums of squares, minima and maxima of each row block."""
 
     count: NDArray[np.float64]  # (S,)
     sum: NDArray[np.float64]  # (S, N)
     sum_sq: NDArray[np.float64]  # (S, N)
+    min: NDArray[np.float64]  # (S, N)
+    max: NDArray[np.float64]  # (S, N)
 
 
 def _block_stats(m: NDArray[np.float64], blocks: list[NDArray[np.int64]]) -> _BlockStats:
@@ -187,7 +192,32 @@ def _block_stats(m: NDArray[np.float64], blocks: list[NDArray[np.int64]]) -> _Bl
         count=np.array([b.size for b in blocks], dtype=np.float64),
         sum=np.stack([m[b].sum(axis=0) for b in blocks]),
         sum_sq=np.stack([(m[b] ** 2).sum(axis=0) for b in blocks]),
+        min=np.stack([m[b].min(axis=0) for b in blocks]),
+        max=np.stack([m[b].max(axis=0) for b in blocks]),
     )
+
+
+def _largest_constant_group(stats: _BlockStats) -> NDArray[np.int64]:
+    """Per trial, the number of blocks in its largest group constant at one value."""
+    constant = stats.min == stats.max
+    sizes = np.zeros(constant.shape[1], dtype=np.int64)
+    for j in np.flatnonzero(constant.any(axis=0)):
+        _, counts = np.unique(stats.min[constant[:, j], j], return_counts=True)
+        sizes[j] = counts.max()
+    return sizes
+
+
+def _check_constant_halves(stats: _BlockStats) -> None:
+    """Reject trials that are constant in some half of some split.
+
+    A constant half is ``S / 2`` blocks constant at one value, and a trial
+    with that many such blocks has a split with ``S / 2`` of them on one
+    side, so this is decided once from the block minima and maxima. The sums
+    cannot decide it: round-off leaves a constant half with a variance of
+    either sign, and the Sharpe ratio may come out finite.
+    """
+    if np.any(_largest_constant_group(stats) >= stats.count.size // 2):
+        raise ValueError(_ZERO_VARIANCE)
 
 
 def _split_performance_sharpe(
@@ -269,6 +299,8 @@ def _cscv_numpy(
     n_trials = m.shape[1]
     all_combos = itertools.combinations(range(len(blocks)), len(blocks) // 2)
     stats = _block_stats(m, blocks) if metric is None else None
+    if stats is not None:
+        _check_constant_halves(stats)
     start = 0
     while start < logits.size:
         chunk = np.array(list(itertools.islice(all_combos, _CHUNK)), dtype=np.int64)
@@ -358,6 +390,8 @@ def probability_of_backtest_overfitting(
             stats.count,
             stats.sum,
             stats.sum_sq,
+            stats.min,
+            stats.max,
             logits,
             is_sel,
             oos_sel,

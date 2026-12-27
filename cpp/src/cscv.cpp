@@ -26,22 +26,14 @@ bool all_finite(const std::vector<double>& values) {
   return ok;
 }
 
-// True if some trial has only flat blocks in one half: none of its IS blocks
-// is active, or all of its active blocks are IS. Empty when there are no flat
-// blocks at all.
-bool has_flat_half(const std::vector<std::uint32_t>& is_active,
-                   const std::vector<std::uint32_t>& total_active) {
-  bool flat = false;
-  for (std::size_t j = 0; j < is_active.size(); ++j) {
-    flat |= (is_active[j] == 0) | (is_active[j] == total_active[j]);
-  }
-  return flat;
-}
-
 // The in-sample sums are updated with one block swap per split and rebuilt
 // from the blocks every kRefresh splits, which bounds the round-off a long
 // chain of updates can accumulate (docs/design.md, section 3).
 constexpr std::uint64_t kRefresh = 64;
+
+constexpr const char* kZeroVariance =
+    "a configuration has zero variance inside an IS/OOS split; "
+    "Sharpe ratio is undefined - drop constant columns or use fewer splits";
 
 void check_size(std::size_t actual, std::size_t expected, const char* name) {
   if (actual != expected) {
@@ -69,6 +61,46 @@ KeyBounds tie_bounds(double n, double key, double tol) {
   return {order_key_from_sharpe(n, sr - tol), order_key_from_sharpe(n, sr + tol)};
 }
 
+// Size of the largest group of blocks on which trial j is constant at one
+// value. Constant means min == max, or, without minima and maxima, a sum of
+// squares of exactly zero (only zeros; underflow below 1e-162 is ignored).
+// S is small (C(S, S / 2) must fit in 64 bits), so O(S^2) per trial is fine.
+std::size_t largest_constant_group(const BlockStats& s, std::size_t j) {
+  const std::size_t n = s.n_trials;
+  const bool have_range = !s.min.empty();
+  auto constant = [&](std::size_t b) {
+    const std::size_t i = b * n + j;
+    return have_range ? s.min[i] == s.max[i] : s.sum_sq[i] == 0.0;
+  };
+  auto value = [&](std::size_t b) { return have_range ? s.min[b * n + j] : 0.0; };
+  std::size_t largest = 0;
+  for (std::size_t b = 0; b < s.n_blocks; ++b) {
+    if (!constant(b)) {
+      continue;
+    }
+    std::size_t size = 0;
+    for (std::size_t c = 0; c < s.n_blocks; ++c) {
+      size += static_cast<std::size_t>(constant(c) && value(c) == value(b));
+    }
+    largest = std::max(largest, size);
+  }
+  return largest;
+}
+
+// True if a trial is constant in some half. A constant half is S / 2 blocks
+// constant at one value, and a trial with that many such blocks has a split
+// with S / 2 of them on one side, so this is decided once, before the splits:
+// the sums cannot decide it, since round-off leaves a constant half with a
+// variance of either sign (docs/design.md, section 3, "Constant halves").
+bool has_constant_half(const BlockStats& s) {
+  for (std::size_t j = 0; j < s.n_trials; ++j) {
+    if (largest_constant_group(s, j) >= s.n_blocks / 2) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Inputs shared by every range of splits.
 struct Problem {
   Problem(const BlockStats& s, double tol)
@@ -77,19 +109,13 @@ struct Problem {
         total_s1(s.n_trials, 0.0),
         total_s2(s.n_trials, 0.0),
         ranker(s.n_blocks, s.n_blocks / 2),
-        tie_tolerance(tol),
-        active(s.n_blocks * s.n_trials),
-        total_active(s.n_trials, 0) {
+        tie_tolerance(tol) {
     for (std::size_t b = 0; b < s.n_blocks; ++b) {
       for (std::size_t j = 0; j < s.n_trials; ++j) {
-        const std::size_t i = b * s.n_trials + j;
-        total_s1[j] += s.sum[i];
-        total_s2[j] += s.sum_sq[i];
-        active[i] = s.sum_sq[i] != 0.0 ? 1 : 0;
-        total_active[j] += active[i];
+        total_s1[j] += s.sum[b * s.n_trials + j];
+        total_s2[j] += s.sum_sq[b * s.n_trials + j];
       }
     }
-    has_flat_blocks = std::find(active.begin(), active.end(), 0) != active.end();
   }
 
   const BlockStats& stats;
@@ -98,14 +124,6 @@ struct Problem {
   std::vector<double> total_s2;
   LexRanker ranker;
   double tie_tolerance;
-  // A block whose sum of squares is exactly zero holds only zero returns (a
-  // trial that did not trade). A half made of such blocks has zero variance,
-  // but its sums, updated by block swaps, need not cancel to exactly zero, so
-  // the kernel counts the active blocks of each half instead. Counted only
-  // when some block is flat, which real return series rarely are.
-  std::vector<std::uint32_t> active;  // (S, N): 1 unless the block is all zeros
-  std::vector<std::uint32_t> total_active;
-  bool has_flat_blocks = false;
 };
 
 // Evaluate the splits at positions [begin, end) of the revolving-door order.
@@ -121,7 +139,6 @@ void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64
   std::vector<double> is_s2(n_trials);
   std::vector<double> is_key(n_trials);
   std::vector<double> oos_key(n_trials);
-  std::vector<std::uint32_t> is_active(problem.has_flat_blocks ? n_trials : 0);
   RevolvingDoor door(stats.n_blocks, stats.n_blocks / 2, begin);
   const double rank_scale = 1.0 / (static_cast<double>(n_trials) + 1.0);
   double n_is = 0.0;
@@ -133,7 +150,6 @@ void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64
     if (step == begin || step % kRefresh == 0) {
       std::fill(is_s1.begin(), is_s1.end(), 0.0);
       std::fill(is_s2.begin(), is_s2.end(), 0.0);
-      std::fill(is_active.begin(), is_active.end(), 0);
       n_is = 0.0;
       for (const std::size_t b : door.current()) {
         n_is += stats.count[b];
@@ -142,10 +158,6 @@ void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64
         for (std::size_t j = 0; j < n_trials; ++j) {
           is_s1[j] += s1[j];
           is_s2[j] += s2[j];
-        }
-        const std::uint32_t* a = problem.active.data() + b * n_trials;
-        for (std::size_t j = 0; j < is_active.size(); ++j) {
-          is_active[j] += a[j];
         }
       }
     } else {
@@ -160,11 +172,6 @@ void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64
         is_s1[j] += s1_in[j] - s1_out[j];
         is_s2[j] += s2_in[j] - s2_out[j];
       }
-      const std::uint32_t* a_in = problem.active.data() + added * n_trials;
-      const std::uint32_t* a_out = problem.active.data() + removed * n_trials;
-      for (std::size_t j = 0; j < is_active.size(); ++j) {
-        is_active[j] = is_active[j] + a_in[j] - a_out[j];  // never below zero
-      }
     }
     const double n_oos = problem.n_total - n_is;
 
@@ -173,11 +180,8 @@ void evaluate_range(const Problem& problem, const SplitResults& out, std::uint64
       oos_key[j] =
           sharpe_order_key(n_oos, problem.total_s1[j] - is_s1[j], problem.total_s2[j] - is_s2[j]);
     }
-    if (!all_finite(is_key) || !all_finite(oos_key) ||
-        has_flat_half(is_active, problem.total_active)) {
-      throw std::domain_error(
-          "a configuration has zero variance inside an IS/OOS split; "
-          "Sharpe ratio is undefined - drop constant columns or use fewer splits");
+    if (!all_finite(is_key) || !all_finite(oos_key)) {
+      throw std::domain_error(kZeroVariance);
     }
 
     // First maximum, like numpy.argmax; then the first trial tied with it.
@@ -257,11 +261,18 @@ void cscv_sharpe(const BlockStats& stats, const SplitResults& out, TieTolerance 
   check_size(stats.count.size(), n_blocks, "count");
   check_size(stats.sum.size(), n_blocks * n_trials, "sum");
   check_size(stats.sum_sq.size(), n_blocks * n_trials, "sum_sq");
+  if (!stats.min.empty() || !stats.max.empty()) {
+    check_size(stats.min.size(), n_blocks * n_trials, "min");
+    check_size(stats.max.size(), n_blocks * n_trials, "max");
+  }
   check_size(out.logit.size(), n_splits, "logit");
   check_size(out.is_performance.size(), n_splits, "is_performance");
   check_size(out.oos_performance.size(), n_splits, "oos_performance");
   check_size(out.selected.size(), n_splits, "selected");
 
+  if (has_constant_half(stats)) {
+    throw std::domain_error(kZeroVariance);
+  }
   const Problem problem(stats, tol.sharpe);
 
   // Ranges are whole runs of kRefresh splits, so every split is computed as in

@@ -1178,29 +1178,55 @@ Alternatives considered:
 - *Rounding Sharpe ratios to a grid.* Ties would depend on where the grid
   lines fall: two values `1e-15` apart on either side of one never tie.
 
-**Flat halves.** A configuration that does not trade on some blocks has
-exactly zero returns there, and zero variance in a split where those blocks
-make up one half. The NumPy path adds the half's block sums from scratch, so
-its sums are exactly zero and the split is rejected. The kernel's IS sums
-come from block swaps, `s + (a - b)`, which need not cancel to exactly zero
-(and the OOS sums are totals minus IS sums), so the variance could come out
-as a tiny positive number and the Sharpe ratio as a finite value made of
-round-off. With `T = 120`, `N = 4`, `S = 12` and one trial zeroed on blocks
-3-8, the kernel returned a result for 3 of 20 seeds while NumPy raised.
+**Constant halves.** A configuration that does not trade on some blocks has
+exactly zero returns there, and one that earns a fixed rate (a cash leg, a
+capped carry) is constant at a non-zero value. In a split where such blocks
+make up one half, the half's variance is zero, but neither backend computes it
+exactly. Its variance is `s2 - n * mean^2`, a difference of two sums that
+round-off leaves at a tiny value of either sign, and the kernel's IS sums come
+from block swaps, `s + (a - b)`, which need not cancel even for zeros. A
+negative value is clamped and rejected; a positive one gives a finite Sharpe
+ratio made of round-off. With `T = 120`, `N = 4`, `S = 12` and one column fixed
+at 0.1 on blocks 3-8, NumPy returned Sharpe ratios near `7e7` for 16 of 20
+seeds and the kernel for 11. Zeros failed the same way in the kernel, for 3
+of 20 seeds, until the per-split counters described below.
 
-The fix does not look at the sums. A block whose sum of squares is exactly
-zero holds only zeros (squares are non-negative; underflow below `1e-162` is
-ignored), so the kernel marks such blocks as flat per trial and keeps, next
-to the IS sums, an integer count of the IS half's active blocks, updated by
-the same swaps and exact. A half with no active blocks, IS or OOS, is
-rejected. The counts are kept only when some block is flat, which real
-return series rarely are; other inputs pay nothing measurable (`S = 20`,
-same timings within run-to-run noise). With one flat block in one column the
-kernel is 6-15% slower, the extra pass over `N` counters per split.
+The fix decides it from the blocks, not from the sums. A half is constant
+exactly when all of its `S / 2` blocks are constant at the same value, and a
+trial with `S / 2` blocks constant at one value always has a split with `S / 2`
+of them on one side. So it is enough to know, per trial, the size of the
+largest group of blocks constant at one value: if it reaches `S / 2`, some
+split is undefined and CSCV raises, as it does for any zero-variance split;
+otherwise no split can be constant. The block statistics carry each block's
+minimum and maximum (`O(T N)` once); a block with `min == max` is constant at
+that value, compared exactly, `0.0` and `-0.0` alike. The check is
+`O(S^2 N)` before the split loop, so the loop itself pays nothing.
 
-A half that is constant at a non-zero value (a configuration earning a fixed
-rate) is still not detected exactly, in either backend: its variance is a
-difference of sums that round-off leaves at a tiny value of either sign.
+Without minima and maxima (the C++ API leaves them optional) the kernel falls
+back to all-zero blocks, those whose sum of squares is exactly zero (squares
+are non-negative; underflow below `1e-162` is ignored).
+
+Alternatives considered:
+
+- *Per-split counters.* The first fix for flat blocks counted, next to the IS
+  sums, the active (non-flat) blocks of each half, updated by the same swaps
+  and exact, and the first version of this one generalised the counts to any
+  constant value. Correct, but redundant given the argument above, and it cost
+  12-14% at `S = 20` whenever a single block was flat (0.149 s to 0.169 s at
+  `N = 100`, 1.23 s to 1.40 s at `N = 1,000`, 2.1 GHz Xeon), a block that can
+  never fill a half. The check before the loop runs those inputs at the
+  plain-input time.
+- *A relative threshold on the variance* (`v < eps * mean^2`). Catches constant
+  halves but also rejects real halves with a high per-period Sharpe ratio, and
+  the threshold would need tuning against `T` and the magnitude of returns.
+- *Rejecting constant blocks.* Simpler, but a strategy that is flat for one
+  block out of 16 is common (a filter that kept it out of the market) and has a
+  perfectly defined Sharpe ratio in every split.
+
+Values equal only up to round-off (a fixed rate computed in two ways that
+differ in the last bit) are not constant to this check: such a half has a tiny
+but real variance and a very large Sharpe ratio, which CSCV ranks like any
+other.
 
 **Threads.** `cscv_sharpe(..., n_threads)` splits the `C(S, S/2)` splits
 into contiguous ranges of the revolving-door order, one per thread; Python
@@ -2738,10 +2764,9 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
   with per-period Sharpe ratios far above 1, or more than about `10^5`
   observations with heavy cancellation, may need a larger value (section 3,
   "Tie tolerance").
-- CSCV rejects a split where a configuration has only zero returns in one
-  half, but not one where it is constant at a non-zero value there: such a
-  variance is round-off of either sign, so the Sharpe ratio may come out
-  finite and meaningless (section 3, "Flat halves").
+- CSCV detects a constant half only when values are exactly equal; a rate
+  that differs in the last bit between blocks counts as a tiny real variance
+  and a very large Sharpe ratio (section 3, "Constant halves").
 - CPCV paths share training data, so the spread of their Sharpe ratios is not
   a standard error, and the ensemble PSR passes about 6% of models without an
   edge; the opt-in Nadeau-Bengio correction brings that to 3-4% but not for
