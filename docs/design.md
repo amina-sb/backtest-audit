@@ -638,6 +638,61 @@ On the deterministic test series the bandwidth and the estimate agree with the
 significant digits, and the prewhitened variant with
 `PreWhitenedRecolored(lags=1, kernel="QuadraticSpectral")`.
 
+**Newey-West bandwidth (opt-in).** `bandwidth="newey_west"` replaces the AR(1)
+model in `alpha` by truncated sums of the sample autocovariances (Newey &
+West 1994):
+
+```
+s0 = sum_{|j|<=n} R(j),   s2 = sum_{|j|<=n} j^2 R(j),   alpha = (s2 / s0)^2
+```
+
+with the same `S_T = 1.3221 (alpha T)^(1/5)`. Nothing is assumed about the
+shape of the autocorrelation, so the slowly decaying autocorrelation of
+squared returns under GARCH, which the AR(1) fitted at lag one summarises as
+almost nothing, still lengthens the bandwidth. The cost is variance: `s2`
+weights lag `j` by `j^2`, so the bandwidth is as noisy as the high-lag
+autocovariances. `alpha` is capped at the Andrews value for `rho = 0.97`, and
+the bandwidth is 0 if `s0 <= 0`.
+
+The pilot `n` is the real choice. Newey & West's rate for the QS kernel,
+`n = floor(4 (T / 100)^(2/25))`, gives 4 lags at `T = 1,000` and 5 at
+`T = 5,000`; it reproduces `arch`'s `bandwidth_method="newey-west"` to 12
+digits (tested), but it is too short to see either a 20-bar overlap or GARCH
+persistence. The default here is `n = floor(12 (T / 100)^(2/9))`, the faster
+rate Newey & West give for the Bartlett kernel with a larger constant: 20
+lags at `T = 1,000`, 29 at `T = 5,000`. `newey_west_bandwidth(..., pilot_lags=)`
+takes any other. Median estimated standard error over the simulated one, with
+the 10th-90th percentiles, 1,000 paths per row
+(`benchmarks/hac_bandwidth.py`):
+
+| Returns | SR per period | T | Andrews | Newey-West, QS pilot | Newey-West |
+| --- | --- | --- | --- | --- | --- |
+| i.i.d. normal | 0.05 | 250 | 0.96 (0.90-1.00) | 0.94 (0.81-1.04) | 0.90 (0.65-1.09) |
+| i.i.d. normal | 0.05 | 1,000 | 0.99 (0.97-1.02) | 0.99 (0.92-1.05) | 0.97 (0.82-1.10) |
+| i.i.d. normal | 0.05 | 5,000 | 1.00 (0.99-1.02) | 1.00 (0.97-1.03) | 1.00 (0.92-1.07) |
+| AR(1), 0.5 | 0.05 | 1,000 | 0.93 (0.87-1.00) | 0.92 (0.87-0.99) | 0.93 (0.80-1.06) |
+| MA 5 | 0.05 | 1,000 | 0.98 (0.87-1.09) | 0.96 (0.91-1.02) | 0.97 (0.84-1.08) |
+| MA 20 | 0.05 | 250 | 0.78 (0.54-1.04) | 0.62 (0.57-0.68) | 0.80 (0.70-0.91) |
+| MA 20 | 0.05 | 1,000 | 0.90 (0.72-1.09) | 0.72 (0.69-0.74) | 0.89 (0.81-0.98) |
+| MA 20 | 0.05 | 5,000 | 0.94 (0.84-1.05) | 0.84 (0.83-0.86) | 0.93 (0.87-1.00) |
+| GARCH(1, 1) | 0.05 | 1,000 | 0.97 (0.94-1.01) | 0.97 (0.90-1.04) | 0.94 (0.78-1.09) |
+| GARCH(1, 1) | 0.5 | 250 | 0.75 (0.69-0.83) | 0.75 (0.64-0.89) | 0.75 (0.55-0.99) |
+| GARCH(1, 1) | 0.5 | 1,000 | 0.75 (0.71-0.80) | 0.77 (0.70-0.87) | 0.84 (0.70-1.05) |
+| GARCH(1, 1) | 0.5 | 5,000 | 0.69 (0.67-0.73) | 0.74 (0.69-0.82) | 0.85 (0.75-1.01) |
+
+(The script also prints `T = 250` and `5,000` for AR(1), MA 5 and GARCH at
+0.05; they show the same pattern.) GARCH is `alpha = 0.1`, `beta = 0.85`.
+The long pilot recovers a third to a half of the GARCH gap at `T >= 1,000`
+and matches the Andrews rule on overlapping returns, where the QS pilot
+leaves the error of 20-bar overlaps 16 to 38% short. It is not the default because it widens the spread: on 250
+i.i.d. bars the 10th percentile drops from 0.90 to 0.65, so one series in
+ten has its error understated by a third or more, and at daily Sharpe ratios
+(0.05-0.1) the Andrews rule is already within 7% everywhere except on
+20-bar overlaps. Use it for strategies with a large per-period
+Sharpe ratio (intraday bars, market making) and at least 1,000 bars. Nothing
+here fixes `T = 250`: 250 bars do not hold enough high-lag autocovariance to
+estimate persistence from.
+
 **No prewhitening by default.** Ledoit & Wolf prewhiten with a VAR(1)
 (Andrews & Monahan 1992): fit an AR(1), apply the kernel to its residuals and
 recolor by `1 / (1 - a)^2`. It removes most of the kernel's downward bias for
@@ -728,7 +783,10 @@ Limitations:
   simulated standard error was 0.0222; the HAC estimate (0.0155), Lo's and
   Mertens' formulas and the stationary bootstrap (all about 0.015) missed it by
   a third. The AR(1) plug-in sees only the small first-order autocorrelation
-  of `z_t`. At daily Sharpe ratios (0.05-0.1) the variance term is negligible.
+  of `z_t`. `bandwidth="newey_west"` closes about half of the gap (0.69 ->
+  0.85 of the simulated error over 1,000 paths, above), not all of it, and
+  is noisier. At
+  daily Sharpe ratios (0.05-0.1) the variance term is negligible.
 - The block length is a plug-in rule, not the calibrated choice of Ledoit &
   Wolf, and it inherits the rule's bias for very persistent series (AR(1) 0.8
   at `T = 250`: 88% coverage).
@@ -2750,9 +2808,10 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
   understate the Sharpe-ratio standard error. `audit_overfitting` measures by
   how much and warns (section 5, "Serial-dependence check"); the DSR, MinTRL
   and haircut grades use the HAC error only with `standard_error="hac"`.
-- No standard error here sees slowly decaying autocorrelation in squared
-  returns (GARCH) at large per-period Sharpe ratios (section 2, "Studentized
-  interval", limitations).
+- At large per-period Sharpe ratios, slowly decaying autocorrelation in
+  squared returns (GARCH) leaves every standard error here too small; the
+  opt-in Newey-West bandwidth closes a third to a half of the gap at
+  `T >= 1,000`, and the audit does not use it yet (section 2, "Studentized interval").
 - DSR and the haircut need an honest count of trials; the library cannot know
   how many were run. With every configuration in the matrix,
   `effective_number_of_trials` accounts for their correlation in the DSR, not
