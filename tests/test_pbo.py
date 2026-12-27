@@ -339,6 +339,51 @@ def test_backends_reject_a_flat_half_alike(n_splits):
                 probability_of_backtest_overfitting(m, n_splits=n_splits, backend=backend)
 
 
+@pytest.mark.parametrize("value", [0.003, -0.0007, 0.1, 1 / 3])
+def test_numpy_backend_rejects_a_half_constant_at_a_nonzero_value(value):
+    # A configuration earning a fixed rate on blocks 3-8 of 12. Its variance
+    # in the two splits with those blocks on one side is round-off of either
+    # sign; before the exact check, 0.1 returned Sharpe ratios near 7e7.
+    for seed in range(20):
+        m = np.random.default_rng(seed).normal(0.0, 0.01, size=(120, 4))
+        m[30:90, 2] = value
+        with pytest.raises(ValueError, match="zero variance"):
+            probability_of_backtest_overfitting(m, n_splits=12, backend="numpy")
+
+
+def test_halves_mixing_constant_values_are_accepted():
+    # Constant on every block, at three values in rotation: no half of 6
+    # blocks holds a single value, so every split has a real variance.
+    m = np.random.default_rng(0).normal(0.0, 0.01, size=(120, 4))
+    m[:, 3] = np.repeat(np.arange(12) % 3 * 0.001, 10)
+    res = probability_of_backtest_overfitting(m, n_splits=12, backend="numpy")
+    assert np.all(res.selected == 3)
+    assert np.all(np.abs(res.is_performance) < 10.0)
+    # Two values on 6 blocks each: the split with blocks 0-5 IS is constant
+    # on both sides.
+    m[:60, 1], m[60:, 1] = 0.002, -0.001
+    with pytest.raises(ValueError, match="zero variance"):
+        probability_of_backtest_overfitting(m, n_splits=12, backend="numpy")
+
+
+def test_active_blocks_marks_the_largest_constant_group():
+    m = np.random.default_rng(0).normal(size=(80, 4))
+    m[:30, 0] = 0.5  # blocks 0-2 of 8: too few for a constant half
+    m[:40, 1] = 0.25  # blocks 0-3: exactly half
+    m[:40, 2], m[40:, 2] = 0.0, 1.0  # two groups of 4 blocks
+    m[:, 3] = 0.0
+    m[:10, 3] = 0.5  # one block at 0.5, seven at 0
+    blocks = [np.asarray(b) for b in np.array_split(np.arange(80), 8)]
+    active = pbo_module._active_blocks(pbo_module._block_stats(m, blocks))
+    assert active is not None
+    np.testing.assert_array_equal(active[:, 0], 1.0)
+    np.testing.assert_array_equal(active[:, 1], [0, 0, 0, 0, 1, 1, 1, 1])
+    np.testing.assert_array_equal(active[:, 2], [0, 0, 0, 0, 1, 1, 1, 1])
+    np.testing.assert_array_equal(active[:, 3], [1, 0, 0, 0, 0, 0, 0, 0])
+    m[:, 1:] = np.random.default_rng(1).normal(size=(80, 3))
+    assert pbo_module._active_blocks(pbo_module._block_stats(m, blocks)) is None
+
+
 def test_auto_backend_uses_numpy_for_custom_metrics():
     m = np.random.default_rng(0).normal(size=(100, 4))
     res = probability_of_backtest_overfitting(m, n_splits=4, metric=lambda x: x.sum(axis=0))
