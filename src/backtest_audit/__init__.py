@@ -46,6 +46,7 @@ from backtest_audit.hac import (
     long_run_correlation,
     long_run_variance,
     multivariate_bandwidth,
+    newey_west_bandwidth,
     sharpe_hac_standard_error,
 )
 from backtest_audit.haircut import (
@@ -167,6 +168,7 @@ __all__ = [
     "maxt_adjusted_pvalues",
     "min_track_record_length",
     "multivariate_bandwidth",
+    "newey_west_bandwidth",
     "optimal_block_length",
     "probabilistic_sharpe_ratio",
     "probability_of_backtest_overfitting",
