@@ -16,7 +16,8 @@ accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
 other impact coefficients; 0.8.0 adds the Newey-West bandwidth for the HAC
 errors of the audit.
 
-**Next up:** the transient-impact (propagator) model (Ideas).
+**Next up:** name the impact half-life in the report card's capacity section
+and its JSON, then a power-law propagator as an alternative kernel.
 
 **Pending:** the release tags v0.1.0 to v0.8.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
@@ -220,12 +221,24 @@ Given the returns of every strategy variant that was tried:
       13.2% -> 8.6% (`T = 5,000`, docs/design.md, section 5)
 - [x] Release 0.8.0 (Newey-West bandwidth in the audit, constant halves)
 
+## After 0.8.0
+
+- [x] Exponentially decaying market impact (`impact_half_life=`,
+      `--impact-half-life`): each trade executed against what earlier trades
+      left; capacity stays exact. Decay is not conservative: flipping
+      strategies gain capacity, one that builds positions over ten bars keeps
+      0.23-0.45 of it (docs/design.md, section 8)
+- [x] Infinite break-even capital when decaying concave impact pays the
+      strategy on average, instead of a power of a negative number
+- [ ] Record `impact_half_life` in `CapacityCurve`, the report card's capacity
+      checks and the JSON report
+- [ ] Power-law propagator `(1 + tau) ** -gamma` (`O(T^2 N)` or FFT), the
+      kernel Gatheral (2010) allows with concave impact
+
 ## Ideas (post-MVP)
 
 - Configurations related at several lags at once (holding periods): one offset
   per column cannot line them up; measure whether a per-component bandwidth helps
-- Transient-impact (propagator) model for strategies that trade the same names
-  on consecutive bars
 - Sensitivity of capacity to per-asset errors in `sigma` and `V` (a common
   scale error is already covered through `Y`, docs/design.md section 8)
 - Close the rest of the GARCH gap (0.85 of the simulated error with the

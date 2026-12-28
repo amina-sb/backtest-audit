@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `SlippageModel(..., impact_half_life=h)`: the price displacement of a
+  trade decays by half every `h` bars instead of vanishing by the next bar,
+  so a trade is executed against what earlier trades in the asset left
+  (exponential propagator, Obizhaeva & Wang 2013). `SlippageModel.decay`
+  gives the share left after one bar. The cost still scales like
+  `K ** beta`, so the capacity curve, break-even capital and
+  `with_impact_coef` stay exact.
+- `--impact-half-life BARS` on the command line.
+- `benchmarks/transient_impact.py`: capacity by half-life for three trading
+  styles. Strategies whose trades flip sign gain 1.1-3.3 times the one-bar
+  capacity; one that builds positions over about ten bars keeps 0.23-0.45 of
+  it (docs/design.md, section 8).
+
+### Fixed
+
+- `capacity_curve` reports an infinite break-even capital when the mean
+  impact cost is negative, which decaying concave impact allows (Gatheral
+  2010), instead of raising a negative number to the power `1 / beta` (a
+  `TypeError` at `beta = 0.3`, a wrong finite capital at `beta = 0.5`).
+
 ## [0.8.0] - 2026-12-28
 
 The Newey-West bandwidth for every HAC error in the audit, and constant CSCV
