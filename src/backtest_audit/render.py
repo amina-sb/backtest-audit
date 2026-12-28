@@ -217,6 +217,12 @@ def _assumptions(report: AuditReport) -> list[str]:
     hac = [a.standard_error == "hac" for a in (report.overfitting, report.cpcv) if a is not None]
     if any(hac):
         out.append("HAC Sharpe-ratio standard errors")
+    o, cv = report.overfitting, report.cpcv
+    nw = (o is not None and o.hac_bandwidth == "newey_west" and not math.isnan(o.se_ratio)) or (
+        cv is not None and cv.standard_error == "hac" and cv.hac_bandwidth == "newey_west"
+    )
+    if nw:
+        out.append("Newey-West bandwidth for the HAC errors")
     if report.cpcv is not None and report.cpcv.correction == "nadeau_bengio":
         out.append("CPCV ensemble error widened for shared training data (Nadeau-Bengio)")
     if report.overfitting is not None and report.overfitting.effective_trials is not None:

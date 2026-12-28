@@ -277,6 +277,64 @@ def test_hac_grading_validation():
         audit_overfitting(rng.normal(0.001, 0.01, size=(50, 4)), standard_error="nw")
 
 
+def _garch_trials(rng, t, n, edge):
+    """GARCH(1, 1) trials with unit variance; column 0 has a per-period mean of ``edge``."""
+    e = rng.standard_normal((t, n))
+    x = np.empty((t, n))
+    h = np.ones(n)
+    for i in range(t):
+        if i:
+            h = 0.05 + 0.1 * x[i - 1] ** 2 + 0.85 * h
+        x[i] = np.sqrt(h) * e[i]
+    x[:, 0] += edge
+    return x
+
+
+def test_newey_west_bandwidth_in_the_audit():
+    rng = np.random.default_rng(23)
+    m = _garch_trials(rng, 3_000, 6, edge=0.5)
+    andrews = audit_overfitting(m, standard_error="hac")
+    nw = audit_overfitting(m, standard_error="hac", hac_bandwidth="newey_west")
+    assert andrews.hac_bandwidth == "andrews" and nw.hac_bandwidth == "newey_west"
+    assert andrews.sharpe_se_hac == sharpe_hac_standard_error(m[:, 0])
+    assert nw.sharpe_se_hac == sharpe_hac_standard_error(m[:, 0], bandwidth="newey_west")
+    # Persistent volatility at a large Sharpe ratio: the Newey-West error is larger.
+    assert nw.sharpe_se_hac > andrews.sharpe_se_hac
+    assert nw.min_track_record_length > andrews.min_track_record_length
+    assert nw.psr == pytest.approx(
+        probabilistic_sharpe_ratio(nw.sharpe, nw.n_obs, standard_error=nw.sharpe_se_hac)
+    )
+    (check,) = [c for c in nw.checks() if c.name == "serial_dependence"]
+    assert check.detail.startswith("HAC standard error (Newey-West bandwidth) is")
+    assert json.loads(json.dumps(nw.to_dict()))["hac_bandwidth"] == "newey_west"
+
+
+def test_newey_west_bandwidth_with_iid_grading():
+    rng = np.random.default_rng(23)
+    m = _garch_trials(rng, 3_000, 6, edge=0.5)
+    iid = audit_overfitting(m)
+    nw = audit_overfitting(m, hac_bandwidth="newey_west")
+    # The graded numbers keep the i.i.d. error; only the comparison moves.
+    assert nw.psr == iid.psr and nw.dsr == iid.dsr
+    assert nw.haircut_adjusted_p_value == iid.haircut_adjusted_p_value
+    assert nw.se_ratio > iid.se_ratio
+    assert nw.dsr_hac <= iid.dsr_hac
+
+
+def test_bootstrap_haircut_ignores_the_hac_bandwidth(edge_trials):
+    m = edge_trials[:500, :8]
+    kw = dict(haircut_method="bootstrap_maxt", seed=3)
+    andrews = audit_overfitting(m, **kw)
+    nw = audit_overfitting(m, hac_bandwidth="newey_west", **kw)
+    assert nw.haircut_adjusted_p_value == andrews.haircut_adjusted_p_value
+
+
+def test_hac_bandwidth_validation():
+    rng = np.random.default_rng(4)
+    with pytest.raises(ValueError, match="'andrews' or 'newey_west'"):
+        audit_overfitting(rng.normal(0.001, 0.01, size=(50, 4)), hac_bandwidth="bartlett")
+
+
 def test_effective_trials_in_the_audit(shared_edge_trials):
     eff = effective_number_of_trials(shared_edge_trials)
     plain = audit_overfitting(shared_edge_trials)

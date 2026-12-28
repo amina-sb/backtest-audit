@@ -20,6 +20,13 @@ All notable changes to this project are documented here. The format follows
   GARCH(1, 1) returns the Newey-West error is 0.85 of the simulated one at
   `T = 5,000`, the Andrews error 0.69 (`benchmarks/hac_bandwidth.py`,
   docs/design.md, section 2).
+- `hac_bandwidth=` in `audit_overfitting`, `audit_backtest` and
+  `CPCVAudit.from_paths`, and `--hac-bandwidth` on the command line: the
+  bandwidth rule of every HAC error in the audit (the bootstrap max-T keeps
+  the Andrews rule). Recorded in the JSON report and named in the checks.
+  The PSR against the true Sharpe ratio exceeds 0.95 on 8.6% of GARCH paths
+  with it, 13.2% with the Andrews rule (per-period Sharpe ratio 0.5,
+  `T = 5,000`; `benchmarks/psr_size.py`, docs/design.md, section 5).
 
 ### Fixed
 

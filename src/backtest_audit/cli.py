@@ -127,6 +127,14 @@ def _parser() -> argparse.ArgumentParser:
         "(default: %(default)s)",
     )
     g.add_argument(
+        "--hac-bandwidth",
+        choices=("andrews", "newey_west"),
+        default="andrews",
+        help="bandwidth rule of the HAC standard errors; newey_west also sees persistent "
+        "volatility, for large per-period Sharpe ratios on 1,000 bars or more "
+        "(default: %(default)s)",
+    )
+    g.add_argument(
         "--interval",
         choices=("percentile", "studentized"),
         help="also report a 95%% block-bootstrap interval of the selected Sharpe ratio; "
@@ -265,6 +273,11 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
         )
     if args.trial_max_lag != 0 and args.trial_correlation != "long_run":
         parser.error("--trial-max-lag needs --trial-correlation long_run")
+    hac_cpcv = args.cpcv_paths is not None and args.standard_error == "hac"
+    if args.hac_bandwidth != "andrews" and args.trials is None and not hac_cpcv:
+        parser.error(
+            "--hac-bandwidth is used with --trials, or with --cpcv-paths and --standard-error hac"
+        )
     market = (args.volatility, args.dollar_volume)
     if args.capital is not None:
         if args.positions is None:
@@ -336,6 +349,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             haircut_method=args.haircut_method,
             n_jobs=args.jobs,
             standard_error=args.standard_error,
+            hac_bandwidth=args.hac_bandwidth,
             interval=args.interval,
             seed=args.seed,
             trial_correlation=args.trial_correlation,

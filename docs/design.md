@@ -1932,6 +1932,53 @@ Decisions:
   length `2T` each, 0.18 s for 1,000 configurations of 2,000 observations
   (the CSCV in the same audit takes 0.08 s with the compiled kernel). A
   plain loop is enough for an opt-in mode.
+- *Bandwidth rule.* `hac_bandwidth` (`"andrews"` by default, or
+  `"newey_west"`, section 2) applies to every HAC error the audit computes: the
+  selected configuration's, which the serial-dependence check compares in both
+  modes, and each configuration's for the haircut. The bootstrap max-T keeps
+  the Andrews rule for its observed statistics, because its resampled
+  statistics are studentized with block sums (section 4) and switching only
+  one side would compare two different errors. `audit_backtest` passes the
+  rule to the CPCV ensemble as well.
+
+  What it changes for grading: `benchmarks/psr_size.py` takes the PSR of the
+  estimated Sharpe ratio against its own true value, which should exceed 0.95
+  on 5% of paths; the excess is how often the audit is more certain than it
+  should be (2,000 paths per row, seed 11, Monte Carlo error about 0.5 points):
+
+  | Returns | SR per period | T | i.i.d. | HAC, Andrews | HAC, Newey-West |
+  | --- | --- | --- | --- | --- | --- |
+  | i.i.d. normal | 0.05 | 1,000 | 4.8% | 4.9% | 5.7% |
+  | MA 20 | 0.05 | 1,000 | 36.8% | 7.8% | 7.8% |
+  | GARCH(1, 1) | 0.05 | 1,000 | 5.0% | 5.1% | 6.2% |
+  | GARCH(1, 1) | 0.5 | 1,000 | 13.1% | 12.7% | 10.8% |
+  | GARCH(1, 1) | 0.5 | 5,000 | 13.7% | 13.2% | 8.6% |
+
+  At a per-period Sharpe ratio of 0.5 under GARCH the Andrews HAC error is no
+  better than the i.i.d. one with skew and kurtosis: the AR(1) at lag one sees
+  almost none of the volatility persistence, so the HAC grading of
+  `standard_error="hac"` alone does not help there. The Newey-West rule brings
+  the size from 13% to 9% at `T = 5,000` and costs about one point on
+  independent returns. The rule also decides whether the serial-dependence
+  check sees the problem under the default i.i.d. grading. The same script
+  gives the median ratio of the HAC error to the i.i.d. one, and in brackets
+  the share of paths where it exceeds 1.2 and the check warns:
+
+  | Returns | SR per period | T | Andrews | Newey-West |
+  | --- | --- | --- | --- | --- |
+  | i.i.d. normal | 0.05 | 1,000 | 1.00 (0.0%) | 0.97 (1.9%) |
+  | MA 20 | 0.05 | 1,000 | 4.15 (100.0%) | 4.14 (100.0%) |
+  | GARCH(1, 1) | 0.05 | 1,000 | 1.00 (0.0%) | 0.97 (4.2%) |
+  | GARCH(1, 1) | 0.5 | 1,000 | 1.01 (0.4%) | 1.14 (36.3%) |
+  | GARCH(1, 1) | 0.5 | 5,000 | 1.02 (0.1%) | 1.26 (69.5%) |
+
+  With the Andrews rule the check practically never warns on GARCH returns,
+  even where the graded PSR is overconfident on 13% of paths; with the
+  Newey-West rule it warns on 70% of them at `T = 5,000`, and on 2-4% of
+  paths whose i.i.d. error is right. The audit does not choose the rule
+  itself: that trade-off depends on what the strategy trades (intraday bars
+  and market making have large per-period Sharpe ratios, daily strategies
+  do not), which the returns alone do not reveal.
 - *Lo's (2002) q-lag adjustment* of the annualised Sharpe ratio was
   considered as the estimate of `r`; it needs a choice of `q` and sees only
   autocorrelation of the returns, while the HAC error of the Sharpe ratio's

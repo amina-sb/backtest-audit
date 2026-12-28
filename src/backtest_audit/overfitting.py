@@ -52,6 +52,7 @@ from backtest_audit.trials import EffectiveTrials, TrialCorrelation, null_correl
 __all__ = [
     "Check",
     "Grade",
+    "HACBandwidth",
     "IntervalMethod",
     "OverfittingAudit",
     "StandardError",
@@ -61,6 +62,7 @@ __all__ = [
 
 Grade = Literal["pass", "warn", "fail"]
 StandardError = Literal["iid", "hac"]
+HACBandwidth = Literal["andrews", "newey_west"]
 IntervalMethod = Literal["percentile", "studentized"]
 
 _METHOD_LABELS = {
@@ -134,6 +136,7 @@ class OverfittingAudit:
     than 10 observations). ``dsr_hac`` and ``min_track_record_length_hac`` are
     always computed with the HAC error, so they equal ``dsr.dsr`` and
     ``min_track_record_length`` when ``standard_error == "hac"``.
+    ``hac_bandwidth`` names the bandwidth rule of every HAC error in the audit.
 
     ``sharpe_interval`` is the bootstrap confidence interval of the selected
     Sharpe ratio when one was requested; it is reported, not graded.
@@ -169,6 +172,7 @@ class OverfittingAudit:
     effective_trials: EffectiveTrials | None = None
     trial_correlation: TrialCorrelation = "returns"
     trial_max_lag: int = 0
+    hac_bandwidth: HACBandwidth = "andrews"
 
     @property
     def haircut(self) -> float:
@@ -247,15 +251,18 @@ class OverfittingAudit:
         out.append(Check("min_track_record_length", mtrl, grade, detail))
 
         r = self.se_ratio
+        hac = "HAC standard error"
+        if self.hac_bandwidth == "newey_west":
+            hac += " (Newey-West bandwidth)"
         if self.standard_error == "hac":
             detail = (
-                f"HAC standard error is {r:.2f}x the i.i.d. one; PSR, DSR, MinTRL and "
+                f"{hac} is {r:.2f}x the i.i.d. one; PSR, DSR, MinTRL and "
                 "the haircut use the HAC error"
             )
             out.append(Check("serial_dependence", r, "pass", detail))
         elif not math.isnan(r):
             grade = "warn" if r > th.se_ratio_warn else "pass"
-            detail = f"HAC standard error is {r:.2f}x the i.i.d. one used by PSR, DSR and MinTRL"
+            detail = f"{hac} is {r:.2f}x the i.i.d. one used by PSR, DSR and MinTRL"
             if grade == "warn":
                 detail += f"; with it DSR = {self.dsr_hac:.3f}"
                 mtrl_hac = self.min_track_record_length_hac
@@ -322,6 +329,7 @@ class OverfittingAudit:
             "dsr_hac": self.dsr_hac,
             "min_track_record_length_hac": self.min_track_record_length_hac,
             "standard_error": self.standard_error,
+            "hac_bandwidth": self.hac_bandwidth,
             "sharpe_interval": None
             if self.sharpe_interval is None
             else asdict(self.sharpe_interval),
@@ -353,6 +361,7 @@ def audit_overfitting(
     seed: int | None = 0,
     trial_correlation: TrialCorrelation = "returns",
     trial_max_lag: int = 0,
+    hac_bandwidth: HACBandwidth = "andrews",
 ) -> OverfittingAudit:
     """Audit a strategy search for backtest overfitting.
 
@@ -405,6 +414,14 @@ def audit_overfitting(
         configuration; needs at least 10 observations). Use ``"hac"`` for
         autocorrelated returns, e.g. overlapping holding periods; it is noisier
         on short series (docs/design.md, section 5).
+    hac_bandwidth:
+        Bandwidth rule of the HAC errors: ``"andrews"`` (AR(1) plug-in) or
+        ``"newey_west"`` (nonparametric, sees persistent volatility at large
+        per-period Sharpe ratios; see
+        :func:`~backtest_audit.hac.newey_west_bandwidth`). Applies to the
+        serial-dependence check in both modes. The bootstrap max-T haircuts
+        keep the Andrews rule: their resampled statistics are studentized with
+        block sums, and the observed ones must match them.
     interval:
         Also compute a 95% block-bootstrap confidence interval of the selected
         Sharpe ratio with :func:`~backtest_audit.bootstrap.sharpe_confidence_interval`:
@@ -457,6 +474,8 @@ def audit_overfitting(
         raise ValueError(f"standard_error must be 'iid' or 'hac', got {standard_error!r}")
     if standard_error == "hac" and t < 10:
         raise ValueError(f"standard_error='hac' needs at least 10 observations, got {t}")
+    if hac_bandwidth not in ("andrews", "newey_west"):
+        raise ValueError(f"hac_bandwidth must be 'andrews' or 'newey_west', got {hac_bandwidth!r}")
     if trial_correlation not in ("returns", "long_run"):
         raise ValueError(
             f"trial_correlation must be 'returns' or 'long_run', got {trial_correlation!r}"
@@ -471,7 +490,7 @@ def audit_overfitting(
 
     mom = return_moments(m[:, sel])
     se_iid = sharpe_standard_error(mom.sharpe, mom.n_obs, skew=mom.skew, kurtosis=mom.kurtosis)
-    se_hac = sharpe_hac_standard_error(m[:, sel]) if t >= 10 else math.nan
+    se_hac = sharpe_hac_standard_error(m[:, sel], bandwidth=hac_bandwidth) if t >= 10 else math.nan
     se = se_hac if standard_error == "hac" else None
 
     if effective is None:
@@ -522,7 +541,7 @@ def audit_overfitting(
     )
 
     trial_se = (
-        np.array([sharpe_hac_standard_error(m[:, j]) for j in range(n)])
+        np.array([sharpe_hac_standard_error(m[:, j], bandwidth=hac_bandwidth) for j in range(n)])
         if standard_error == "hac"
         else None
     )
@@ -580,4 +599,5 @@ def audit_overfitting(
         effective_trials=effective,
         trial_correlation=trial_correlation,
         trial_max_lag=trial_max_lag,
+        hac_bandwidth=hac_bandwidth,
     )

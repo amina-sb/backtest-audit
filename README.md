@@ -353,7 +353,9 @@ Its bandwidth comes from an AR(1) fitted to the series, which misses slowly
 decaying volatility clustering; for strategies with a large per-period Sharpe
 ratio (intraday bars) and at least 1,000 bars,
 `sharpe_hac_standard_error(returns, bandwidth="newey_west")` sees about half of
-what it misses (docs/design.md, section 2).
+what it misses (docs/design.md, section 2). `audit_overfitting(...,
+hac_bandwidth="newey_west")` and `--hac-bandwidth newey_west` use it for every HAC
+error in the audit.
 
 The max-T haircuts above assume normal t-statistics with the per-bar correlation
 of the returns. Overlapping returns break both: the i.i.d. standard error is too
@@ -899,7 +901,8 @@ text) or `--format`. The exit status is `1` when the overall grade reaches
 the command can gate a research pipeline. `--jobs N` runs the PBO on `N`
 threads. `--standard-error hac` grades the overfitting and CPCV sections with
 HAC standard errors, for strategies with overlapping holding periods or other
-autocorrelated returns. `--interval percentile|studentized` adds a 95%
+autocorrelated returns; `--hac-bandwidth newey_west` chooses their bandwidth
+with Newey & West's rule. `--interval percentile|studentized` adds a 95%
 block-bootstrap interval of the selected Sharpe ratio to the report (reported,
 not graded; `--seed` fixes its resamples). `--effective-trials` deflates the
 Sharpe ratio against the expected best of the correlated configurations.
@@ -995,7 +998,7 @@ this exact command and checks that the output above is current.
 | `effective_number_of_trials(returns_matrix, n_draws=10_000, seed=0, correlation="returns", max_lag=0)` | Expected best Sharpe ratio of correlated unskilled trials and the equivalent number of independent ones; `correlation="long_run"` for lagged or autocorrelated configurations, `max_lag` to align copies several bars apart |
 | `deflated_sharpe_ratio_effective(sr, T, trials)` / `expected_max_normal(n)` | Building blocks: DSR against that benchmark; expected maximum of `n` independent normals |
 | `probability_of_backtest_overfitting(returns_matrix, n_splits=16, metric=None, backend="auto", tie_tolerance=1e-9, n_jobs=1)` | PBO via CSCV, with IS/OOS performance, logits and degradation fit |
-| `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL, with a serial-dependence check; `standard_error="hac"` grades with HAC errors, `n_trials=effective_number_of_trials(...)` deflates against correlated trials |
+| `audit_overfitting(returns_matrix, selected=None, n_trials=None, ...)` | Graded audit combining DSR, PBO, haircut and MinTRL, with a serial-dependence check; `standard_error="hac"` grades with HAC errors (`hac_bandwidth="newey_west"` for their bandwidth), `n_trials=effective_number_of_trials(...)` deflates against correlated trials |
 | `future_perturbation_test(signal_fn, data, n_cutoffs=10, n_trials=2)` | Detect look-ahead in a signal pipeline and measure its horizon |
 | `signal_delay_profile(signal, returns, max_delay=5)` | Sharpe ratio vs execution delay, with timing warnings |
 | `CombinatorialPurgedCV(n_groups=6, n_test_groups=2, horizon=0, embargo=0)` | Purged and embargoed combinatorial splits (`.splits(T, label_end=None)`, scikit-learn `.split(X)`) and their recombination into backtest paths (`.paths(T, test_returns)`, or `CPCVPaths.from_returns(matrix)` for saved paths) |

@@ -15,8 +15,8 @@ combinatorial purged cross-validation and grades its paths; 0.7.0 adds pandas
 accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
 other impact coefficients.
 
-**Next up:** let the audit and the CLI grade with the Newey-West HAC error
-(Ideas).
+**Next up:** release 0.8.0 (Newey-West bandwidth in the audit, constant-half
+fix), then the transient-impact model (Ideas).
 
 **Pending:** the release tags v0.1.0 to v0.7.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
@@ -214,6 +214,10 @@ Given the returns of every strategy variant that was tried:
       per-period Sharpe ratio of 0.5 from 0.69 to 0.85 of the simulated one
       (`T = 5,000`) and keeps the Andrews accuracy on overlapping returns
       (docs/design.md, section 2)
+- [x] `hac_bandwidth=` in `audit_overfitting` / `audit_backtest` and
+      `--hac-bandwidth`, so the report card can grade with the Newey-West
+      error; PSR size on GARCH returns at a per-period Sharpe ratio of 0.5
+      13.2% -> 8.6% (`T = 5,000`, docs/design.md, section 5)
 
 ## Ideas (post-MVP)
 
@@ -223,8 +227,6 @@ Given the returns of every strategy variant that was tried:
   on consecutive bars
 - Sensitivity of capacity to per-asset errors in `sigma` and `V` (a common
   scale error is already covered through `Y`, docs/design.md section 8)
-- `hac_bandwidth=` in `audit_overfitting` / `audit_backtest` and on the
-  command line, so the report card can grade with the Newey-West error
 - Close the rest of the GARCH gap (0.85 of the simulated error with the
   Newey-West bandwidth at `T = 5,000`): e.g. a separate bandwidth for the mean
   and variance terms of the influence series
