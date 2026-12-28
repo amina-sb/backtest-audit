@@ -2154,6 +2154,88 @@ is accepted where nothing trades (a delisted asset, a pre-IPO bar) and is an
 error where something does: silently treating NaN volume as zero cost would be
 the worst possible default.
 
+### Decaying impact
+
+By default the impact of a rebalance is gone by the next bar: every trade is
+priced against the unaffected price. That is optimistic for a strategy that
+builds a position over several bars, because each later buy is executed
+against what the earlier buys left, and pessimistic for one that reverses,
+which trades back against its own displacement. `impact_half_life=h` models
+this with an exponentially decaying propagator (Bouchaud et al. 2004;
+Obizhaeva & Wang 2013). A trade of `dw` in an asset shifts its price by
+
+```
+shift[t] = sign(dw[t]) * Y * sigma[t] * (K |dw[t]| / V[t]) ** beta
+```
+
+and the shift left at bar `t` by all earlier trades is
+
+```
+left[t] = sum over s < t of rho ** (t - s) * shift[s],   rho = 2 ** (-1 / h)
+```
+
+The trade at `t` pays its own shift, as in the one-bar model, plus the
+displacement it is executed against, per unit of capital:
+
+```
+impact[t] = |dw[t]| * |shift[t]| + dw[t] * left[t]
+```
+
+`left` is the first-order recursion `left[t] = rho (left[t - 1] + shift[t - 1])`,
+computed per asset with `scipy.signal.lfilter` in `O(T N)`. Both terms are
+proportional to `Y K ** beta`, so `b[t]` (below) keeps its form, and the
+capacity curve, the break-even capital and `with_impact_coef` stay exact. As
+`h -> 0` the model is the one-bar model (tested to `1e-12`). Accounting is
+implementation shortfall: positions are marked at the unaffected price (the
+backtest's returns), and the difference between the execution price and the
+unaffected price is the cost. Impact that has not decayed by the end of the
+sample is not marked; with `h` much shorter than the sample this is
+negligible. Permanent impact (`rho = 1`) is rejected because that term would
+not be.
+
+*Sign of the cost.* For linear impact (`beta = 1`) with constant `sigma` and
+`V`, write `lam = Y sigma K / V` and `x[t] = dw[t]`. The total impact cost is
+
+```
+lam * (sum x[t]^2 + sum over s < t of rho ** (t - s) x[s] x[t])
+  = lam / 2 * (x'x + x'Gx),   G[t, s] = rho ** |t - s|
+```
+
+and `G` (the covariance matrix of an AR(1)) is positive definite, so no
+sequence of trades has a negative impact cost. The tests check the identity
+and the sign on random sequences. For `beta < 1` there is no such guarantee:
+Gatheral (2010) shows that exponential decay is free of price manipulation
+only with linear impact. Here, 20 sells of 5% of a position followed by one
+buy of the whole position costs `-1.0e-4` at `beta = 0.3` and `h = 20` bars
+(about `-5e-7` at `beta = 0.5`): the small sells push the price down more per
+unit than the large buy pushes it up. The audit prices given positions and
+does not search for such sequences, but a strategy whose mean impact term is
+at or below zero gets an infinite break-even capital instead of the formula
+below (which would take a power of a negative number). With decay, use
+`beta = 1` if the strategy trades in many small clips followed by large
+blocks.
+
+*How much it matters* (`benchmarks/transient_impact.py`): ten assets with 2%
+daily volatility and $50m of daily volume, returns partly predicted by an
+AR(1) signal (`phi = 0.9`), ten years of daily bars, medians over 10 seeds.
+The capacity at a Sharpe ratio of 1, as a multiple of the one-bar figure:
+
+| strategy                          | one-bar capacity | h = 1 | h = 5 | h = 20 |
+|-----------------------------------|------------------|-------|-------|--------|
+| sign of the signal                | 1.3m             | 1.45  | 2.43  | 3.29   |
+| signal, unit gross exposure       | 3.9m             | 1.11  | 1.61  | 2.52   |
+| 10-day average of the signal      | 67.7m            | 0.43  | 0.23  | 0.45   |
+
+Break-even capitals move by nearly the same multiples (within 0.01). Decay
+is not a conservative setting: the two strategies whose trades flip sign from
+bar to bar recover their own displacement and gain capacity, while the
+smoothed one, which builds and unwinds positions over about ten bars, keeps a
+quarter to a half of it. The effect is not monotone in `h` for the smoothed
+strategy: a longer half-life charges more for the build-up and also returns
+more on the unwind. The smoothed strategy still has by far the largest
+capacity because its trades are smaller (mean daily turnover 0.15, against
+0.28 and 0.46) and impact grows faster than linearly in the trade size.
+
 ### Exact Sharpe ratio at any capital
 
 Write the per-bar cost as `a[t] + s b[t]` with `s = K ** beta`, `a` the linear
@@ -2258,14 +2340,20 @@ million twice.
   several bars and lower the cost. It changes the strategy, so it belongs in
   the user's backtest, not the audit; the audit reports participation instead
   so the user can see when one-bar execution is unrealistic.
-- *A transient-impact (propagator) model* where impact decays over time would
-  capture the extra cost of trading the same name on consecutive bars. It
-  needs a decay kernel that is hard to calibrate without trade data.
+- *A power-law propagator* `G(tau) = (1 + tau) ** -gamma` with `gamma`
+  near 0.5 fits order-flow data better than an exponential (Bouchaud et al.
+  2004), and with nonlinear impact it is the form Gatheral (2010) allows.
+  It has no first-order recursion, so it costs `O(T^2 N)` (or an FFT) instead
+  of `O(T N)`, and its exponent is as hard to calibrate without trade data as
+  the half-life. The exponential kernel was implemented first because the
+  half-life is easy to state and its one-bar limit is the existing model.
 
 ### Limitations
 
-- Impact is temporary and independent across bars; permanent impact and
-  impact decay are not modelled.
+- By default impact is temporary and independent across bars. With
+  `impact_half_life` it decays exponentially; permanent impact is not
+  modelled, and the half-life is an input that needs trade data to
+  calibrate.
 - Participation is reported, not enforced. Above about 10% of bar volume the
   square-root law is an extrapolation and the true cost is likely higher.
 - Volume and volatility are exogenous: the model does not account for other
@@ -2903,11 +2991,16 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
   of K-Fold Cross-Validation. *Journal of Machine Learning Research* 5.
 - Benjamini, Y. and Yekutieli, D. (2001). The Control of the False Discovery
   Rate in Multiple Testing under Dependency. *Annals of Statistics* 29(4).
+- Bouchaud, J.-P., Gefen, Y., Potters, M. and Wyart, M. (2004). Fluctuations
+  and Response in Financial Markets: The Subtle Nature of 'Random' Price
+  Changes. *Quantitative Finance* 4(2).
 - Bouchaud, J.-P., Bonart, J., Donier, J. and Gould, M. (2018). *Trades,
   Quotes and Prices: Financial Markets Under the Microscope*. Cambridge
   University Press.
 - Davison, A. C. and Hinkley, D. V. (1997). *Bootstrap Methods and their
   Application*. Cambridge University Press.
+- Gatheral, J. (2010). No-Dynamic-Arbitrage and Market Impact. *Quantitative
+  Finance* 10(7).
 - Gotze, F. and Kunsch, H. R. (1996). Second-Order Correctness of the
   Blockwise Bootstrap for Stationary Observations. *Annals of Statistics* 24(5).
 - Hall, P. (1988). On Symmetric Bootstrap Confidence Intervals. *Journal of the
@@ -2958,6 +3051,8 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
 - Nyholt, D. R. (2004). A Simple Correction for Multiple Testing for
   Single-Nucleotide Polymorphisms in Linkage Disequilibrium with Each Other.
   *American Journal of Human Genetics* 74(4).
+- Obizhaeva, A. A. and Wang, J. (2013). Optimal Trading Strategy and
+  Supply/Demand Dynamics. *Journal of Financial Markets* 16(1).
 - Patton, A., Politis, D. N. and White, H. (2009). Correction to "Automatic
   Block-Length Selection for the Dependent Bootstrap". *Econometric Reviews*
   28(4).
