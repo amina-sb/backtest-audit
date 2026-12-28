@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
+The Newey-West bandwidth for every HAC error in the audit, and constant CSCV
+halves rejected in both backends.
+
 ### Added
 
 - `newey_west_bandwidth`: Newey & West's (1994) nonparametric bandwidth for
@@ -421,7 +426,8 @@ First release: the MVP (stages A-D of the roadmap).
 - The PBO check and the report's overfitting table show how often the in-sample winner
   loses money out of sample, next to PBO.
 
-[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/amina-sb/backtest-audit/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/amina-sb/backtest-audit/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/amina-sb/backtest-audit/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/amina-sb/backtest-audit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/amina-sb/backtest-audit/compare/v0.4.0...v0.5.0

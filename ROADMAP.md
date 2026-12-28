@@ -13,12 +13,12 @@ long-run correlation of the trials and charts in the HTML report; 0.5.0 aligns
 configurations that trade the same signal at different delays; 0.6.0 adds
 combinatorial purged cross-validation and grades its paths; 0.7.0 adds pandas
 accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
-other impact coefficients.
+other impact coefficients; 0.8.0 adds the Newey-West bandwidth for the HAC
+errors of the audit.
 
-**Next up:** release 0.8.0 (Newey-West bandwidth in the audit, constant-half
-fix), then the transient-impact model (Ideas).
+**Next up:** the transient-impact (propagator) model (Ideas).
 
-**Pending:** the release tags v0.1.0 to v0.7.0 and their GitHub releases. The
+**Pending:** the release tags v0.1.0 to v0.8.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
 compare links stay broken until the tags are created by hand on the
 `Release x.y.z` commits.
@@ -218,6 +218,7 @@ Given the returns of every strategy variant that was tried:
       `--hac-bandwidth`, so the report card can grade with the Newey-West
       error; PSR size on GARCH returns at a per-period Sharpe ratio of 0.5
       13.2% -> 8.6% (`T = 5,000`, docs/design.md, section 5)
+- [x] Release 0.8.0 (Newey-West bandwidth in the audit, constant halves)
 
 ## Ideas (post-MVP)
 
