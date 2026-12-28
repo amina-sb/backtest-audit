@@ -14,6 +14,11 @@ where ``sigma`` is the asset's volatility over the same horizon as ``V`` and
 the amount traded, net performance depends on the capital deployed, and every
 strategy has a capacity beyond which its edge is consumed by its own trading.
 
+By default the impact of a trade is gone by the next bar. With
+``impact_half_life`` it decays exponentially instead (Obizhaeva & Wang 2013),
+so a trade in the direction of the previous bars' trades pays for the impact
+they left behind, and one against them recovers part of it.
+
 Timing, turnover and units follow :mod:`backtest_audit.costs`: weights
 ``w[t]`` are set at the close of bar ``t`` and earn ``returns[t + 1]``, the
 cost of the trade made at ``t`` is charged to bar ``t + 1``, and every cost is
@@ -29,6 +34,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.signal import lfilter
 
 from backtest_audit.costs import BPS, _as_positions, _held_returns, _PnlMoments
 
@@ -93,6 +99,13 @@ class SlippageModel:
     impact_exponent:
         ``0.5`` is the square-root law; ``1`` gives linear impact (Kyle
         lambda), which is more punitive for large trades.
+    impact_half_life:
+        ``None`` (the default): the impact of a trade is gone by the next bar.
+        A number of bars ``h``: the price displacement a trade leaves,
+        ``sign(dw) * impact_coef * volatility * (K * |dw| / dollar_volume) **
+        impact_exponent``, decays by half every ``h`` bars, and every later
+        trade in the asset is executed against what is left of it. A buy
+        after buys pays more, a sell after buys recovers part of it.
     """
 
     fixed_bps: float = 0.0
@@ -101,6 +114,7 @@ class SlippageModel:
     dollar_volume: Any = None
     impact_coef: float = 1.0
     impact_exponent: float = 0.5
+    impact_half_life: float | None = None
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.fixed_bps) and self.fixed_bps >= 0):
@@ -111,6 +125,9 @@ class SlippageModel:
             raise ValueError("impact_coef must be a non-negative number")
         if not (0 < self.impact_exponent <= 1):
             raise ValueError("impact_exponent must be in (0, 1]")
+        h = self.impact_half_life
+        if h is not None and not (math.isfinite(h) and h > 0):
+            raise ValueError("impact_half_life must be a positive number of bars, or None")
         spread = np.asarray(self.spread, dtype=np.float64)
         if np.any(spread < 0) or np.any(np.isinf(spread)):
             raise ValueError("spread must be non-negative and finite")
@@ -120,21 +137,30 @@ class SlippageModel:
         """Whether the model includes a size-dependent impact term."""
         return self.volatility is not None and self.impact_coef > 0
 
+    @property
+    def decay(self) -> float:
+        """Share of a trade's impact left one bar later: ``2 ** (-1 / impact_half_life)``."""
+        if self.impact_half_life is None:
+            return 0.0
+        return float(2.0 ** (-1.0 / self.impact_half_life))
+
     def _trades(
         self, positions: Any, initial: Any
     ) -> tuple[NDArray[np.float64], tuple[int, int], bool]:
+        """Signed weight changes, shape ``(T, N)``."""
         w = _as_positions(positions)
         single = w.ndim == 1
         w2 = w.reshape(w.shape[0], -1)
         w0 = np.broadcast_to(np.asarray(initial, dtype=np.float64), w2.shape[1:])
-        dw = np.abs(np.diff(np.vstack([w0[None, :], w2]), axis=0))
+        dw = np.diff(np.vstack([w0[None, :], w2]), axis=0)
         return dw, (w2.shape[0], w2.shape[1]), single
 
     def _components(
         self, positions: Any, initial: Any = 0.0
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Per-bar cost split as ``linear[t] + K ** impact_exponent * impact[t]``."""
-        dw, shape, single = self._trades(positions, initial)
+        signed, shape, single = self._trades(positions, initial)
+        dw = np.abs(signed)
         traded = dw > 0
         spread = _broadcast("spread", self.spread, shape, single)
         if np.any(np.isnan(spread[traded])):
@@ -149,8 +175,16 @@ class SlippageModel:
             _check_where_traded("dollar_volume", adv, traded)
             beta = self.impact_exponent
             with np.errstate(divide="ignore", invalid="ignore"):
-                per_asset = self.impact_coef * vol * dw ** (1.0 + beta) / adv**beta
-            impact = np.where(traded, per_asset, 0.0).sum(axis=1)
+                # price displacement of each trade per unit of K ** beta
+                shift = np.where(traded, self.impact_coef * vol * (dw / adv) ** beta, 0.0)
+            per_asset = dw * shift
+            rho = self.decay
+            if rho > 0:
+                # left[t] = rho * (left[t - 1] + shift[t - 1]): what is left at
+                # bar t of the impact of every earlier trade
+                left = lfilter([0.0, rho], [1.0, -rho], np.sign(signed) * shift, axis=0)
+                per_asset = per_asset + signed * left
+            impact = per_asset.sum(axis=1)
         return linear, impact
 
     def cost(
@@ -178,7 +212,8 @@ class SlippageModel:
             raise ValueError("participation needs dollar_volume")
         if not (math.isfinite(capital) and capital > 0):
             raise ValueError("capital must be a positive number")
-        dw, shape, single = self._trades(positions, initial)
+        signed, shape, single = self._trades(positions, initial)
+        dw = np.abs(signed)
         adv = _broadcast("dollar_volume", self.dollar_volume, shape, single)
         _check_where_traded("dollar_volume", adv, dw > 0)
         with np.errstate(divide="ignore", invalid="ignore"):
