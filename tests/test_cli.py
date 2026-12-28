@@ -203,6 +203,26 @@ def test_hac_standard_error_matches_python_api(files, data, capsys):
     assert "the haircut use the HAC error" in out
 
 
+def test_hac_bandwidth_matches_python_api(files, data, capsys):
+    argv = ["--trials", files["trials"], "--standard-error", "hac", "--hac-bandwidth"]
+    code, out, _ = run([*argv, "newey_west", "-f", "json"], capsys)
+    expected = audit_backtest(
+        trials=data["trials"], standard_error="hac", hac_bandwidth="newey_west"
+    )
+    assert code == 0
+    d = json.loads(out)
+    assert d == json.loads(json.dumps(expected.to_dict()))
+    assert d["overfitting"]["hac_bandwidth"] == "newey_west"
+
+
+def test_hac_bandwidth_needs_a_hac_error(files, capsys):
+    argv = ["--positions", files["positions"], "--returns", files["returns"]]
+    with pytest.raises(SystemExit) as exc:
+        run([*argv, "--hac-bandwidth", "newey_west"], capsys)
+    assert exc.value.code == 2
+    assert "--hac-bandwidth is used with --trials" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("fmt", ["text", "markdown"])
 def test_interval_matches_python_api(files, data, capsys, fmt):
     argv = ["--trials", files["trials"], "--interval", "studentized", "--seed", "4", "-f", fmt]
