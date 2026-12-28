@@ -538,3 +538,18 @@ def test_capacity_with_transient_impact_matches_explicit_net_returns(panel):
 def test_half_life_validation(half_life):
     with pytest.raises(ValueError, match="impact_half_life"):
         _transient(half_life)
+
+
+def test_impact_that_pays_on_average_has_no_break_even():
+    # With concave impact and slow decay, small sells followed by one large
+    # buy earn more from the decaying displacement than they pay (Gatheral
+    # 2010). Repeated, the impact term is negative on average.
+    model = _transient(20.0, impact_exponent=0.3)
+    cycle = np.r_[np.cumsum(np.r_[np.full(20, -0.05), 1.0]), np.zeros(200)]  # then flat
+    w = np.tile(cycle, 10)
+    _, impact = model._components(w)
+    assert impact[:-1].mean() < 0
+    r = np.r_[0.0, 1e-4 * np.sign(w[:-1])]  # a small gross edge on every held bar
+    res = capacity_curve(w, r, model, capitals=[1e6])
+    assert res.break_even_capital == np.inf
+    assert res.profit_maximizing_capital == np.inf

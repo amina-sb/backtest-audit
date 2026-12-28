@@ -555,7 +555,10 @@ def _curve_from_moments(
     beta = impact_exponent
     if moments.mean_g <= 0:
         break_even = 0.0
-    elif moments.mean_u == 0:
+    elif moments.mean_u <= 0:
+        # No impact term, or decaying impact that pays the strategy on average
+        # (possible for impact_exponent < 1, docs/design.md section 8): the
+        # mean net return never falls to zero.
         break_even = math.inf
     else:
         break_even = (moments.mean_g / moments.mean_u) ** (1.0 / beta)
