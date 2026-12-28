@@ -148,6 +148,23 @@ def test_capacity_from_per_asset_files(files, data, capsys):
     assert got["sections"][-1]["key"] == "capacity"
 
 
+def test_capacity_with_decaying_impact(files, data, capsys):
+    argv = ["--positions", files["positions"], "--returns", files["returns"], "-f", "json"]
+    argv += ["--capital", "1e6", "--volatility", files["vol"], "--dollar-volume", files["adv"]]
+    _, out, _ = run([*argv, "--impact-half-life", "5"], capsys)
+    model = SlippageModel(
+        volatility=np.array([0.01, 0.02, 0.015]),
+        dollar_volume=np.array([5e7, 2e8, 1e8]),
+        impact_half_life=5.0,
+    )
+    expected = audit_backtest(
+        positions=data["positions"], returns=data["returns"], slippage=model, capital=1e6
+    )
+    assert json.loads(out) == json.loads(json.dumps(expected.to_dict()))
+    _, one_bar, _ = run(argv, capsys)
+    assert out != one_bar
+
+
 def test_blank_returns_for_an_unlisted_asset(files, data, tmp_path, capsys):
     w = data["positions"].copy()
     w[1_500:, 2] = 0.0
@@ -399,6 +416,21 @@ def test_library_validation_errors_exit_2(files, capsys):
         ["--trials", "t.csv", "--capital", "1e6"],
         ["--positions", "p.csv", "--returns", "r.csv", "--capital", "1e6"],
         ["--positions", "p.csv", "--returns", "r.csv", "--volatility", "v.csv"],
+        ["--positions", "p.csv", "--returns", "r.csv", "--impact-half-life", "5"],
+        [
+            "--positions",
+            "p.csv",
+            "--returns",
+            "r.csv",
+            "--capital",
+            "1e6",
+            "--volatility",
+            "v.csv",
+            "--dollar-volume",
+            "a.csv",
+            "--impact-half-life",
+            "0",
+        ],
         ["--universe", "u.csv", "--selected", "0"],
         ["--universe", "u.csv", "--effective-trials"],
         ["--trials", "t.csv", "--n-trials", "5", "--effective-trials"],

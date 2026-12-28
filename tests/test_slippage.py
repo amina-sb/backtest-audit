@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -441,3 +443,113 @@ def test_capacity_ignores_nan_returns_of_unheld_assets():
     w[299, 1] = 0.5
     with pytest.raises(ValueError, match="NaN at bar 300, asset 1"):
         capacity_curve(w, r, model, capitals=[1e6])
+
+
+# --------------------------------------------------------- transient impact
+
+
+def _transient(half_life, **kwargs):
+    return SlippageModel(volatility=0.02, dollar_volume=1e8, impact_half_life=half_life, **kwargs)
+
+
+def test_transient_impact_by_hand():
+    # Each trade is 1% of volume and moves the price by 0.002; with a half-life
+    # of one bar half of the displacement is left at the next bar.
+    cost = _transient(1.0).cost(np.array([1.0, 2.0, 1.0]), capital=1e6)
+    # bar 1 buys into 0.001 left by bar 0; bar 2 sells into 0.5 * (0.001 + 0.002)
+    np.testing.assert_allclose(cost, [0.002, 0.002 + 0.001, 0.002 - 0.0015])
+
+
+def test_decay_from_half_life():
+    assert _transient(1.0).decay == 0.5
+    assert _transient(3.0).decay ** 3 == pytest.approx(0.5)
+    assert SlippageModel(volatility=0.02, dollar_volume=1e8).decay == 0.0
+
+
+def test_short_half_life_is_the_one_bar_model():
+    rng = np.random.default_rng(4)
+    w = rng.normal(0.0, 0.3, size=(50, 3))
+    one_bar = SlippageModel(volatility=0.02, dollar_volume=1e8)
+    np.testing.assert_allclose(_transient(1e-3).cost(w, 1e7), one_bar.cost(w, 1e7), rtol=1e-12)
+
+
+def test_trading_with_the_last_trades_costs_more_than_against_them():
+    building = np.cumsum(np.full(20, 0.1))  # buys 0.1 on every bar
+    flipping = 0.1 * ((np.arange(20) + 1) % 2)  # buys and sells 0.1 in turn
+    one_bar = SlippageModel(volatility=0.02, dollar_volume=1e8)
+    for w in (building, flipping):
+        np.testing.assert_allclose(one_bar.cost(w, 1e7).sum(), 20 * one_bar.cost(w, 1e7)[0])
+    model = _transient(2.0)
+    assert model.cost(building, 1e7).sum() > one_bar.cost(building, 1e7).sum()
+    assert model.cost(flipping, 1e7).sum() < one_bar.cost(flipping, 1e7).sum()
+
+
+def test_steady_buying_converges_to_the_geometric_sum():
+    # The displacement left before each buy tends to rho / (1 - rho) shifts.
+    model = _transient(2.0)
+    cost = model.cost(np.cumsum(np.full(200, 0.1)), 1e7)
+    rho = model.decay
+    np.testing.assert_allclose(cost[-1], cost[0] * (1.0 + rho / (1.0 - rho)))
+
+
+def test_linear_transient_impact_is_a_positive_quadratic_form():
+    # With linear impact and constant sigma and V the total impact cost of
+    # trades x is lam * (x'x / 2 + x'Gx / 2) with G[t, s] = rho ** |t - s|, a
+    # positive-definite kernel: no sequence of trades earns from its impact.
+    rng = np.random.default_rng(9)
+    model = _transient(4.0, impact_exponent=1.0)
+    rho = model.decay
+    lags = np.abs(np.subtract.outer(np.arange(40), np.arange(40)))
+    for _ in range(20):
+        x = rng.normal(0.0, 0.2, size=40)
+        lam = 0.02 * 1e7 / 1e8
+        total = model.cost(np.cumsum(x), 1e7).sum()
+        assert total == pytest.approx(lam * 0.5 * (x @ x + x @ rho**lags @ x), rel=1e-12)
+        assert total > 0
+
+
+def test_transient_impact_does_not_cross_assets():
+    w = np.array([[0.5, 0.0], [0.5, 0.5], [0.5, 1.0]])
+    both = _transient(1.0).cost(w, 1e6)
+    each = sum(_transient(1.0).cost(w[:, i], 1e6) for i in range(2))
+    np.testing.assert_allclose(both, each)
+
+
+def test_transient_impact_still_scales_with_a_power_of_capital():
+    w = np.array([0.3, 0.5, 0.1, -0.4, -0.4, 0.2])
+    model = _transient(3.0)
+    np.testing.assert_allclose(model.cost(w, 4e6), 2.0 * model.cost(w, 1e6))
+
+
+def test_capacity_with_transient_impact_matches_explicit_net_returns(panel):
+    w, r, one_bar = panel
+    model = replace(one_bar, impact_half_life=2.0)
+    capitals = [1e5, 1e7, 1e9]
+    res = capacity_curve(w, r, model, capitals=capitals)
+    for k, sr in zip(capitals, res.sharpe, strict=True):
+        assert sr == pytest.approx(_explicit(w, r, model, k)[0], rel=1e-9)
+    # the momentum signal flips often, so decaying impact is partly recovered
+    assert (
+        res.break_even_capital > capacity_curve(w, r, one_bar, capitals=capitals).break_even_capital
+    )
+
+
+@pytest.mark.parametrize("half_life", [0.0, -1.0, np.inf, np.nan])
+def test_half_life_validation(half_life):
+    with pytest.raises(ValueError, match="impact_half_life"):
+        _transient(half_life)
+
+
+def test_impact_that_pays_on_average_has_no_break_even():
+    # With concave impact and slow decay, small sells followed by one large
+    # buy earn more from the decaying displacement than they pay (Gatheral
+    # 2010). Repeated, the impact term is negative on average.
+    model = _transient(20.0, impact_exponent=0.3)
+    cycle = np.r_[np.cumsum(np.r_[np.full(20, -0.05), 1.0]), np.zeros(200)]  # then flat
+    w = np.tile(cycle, 10)
+    _, impact = model._components(w)
+    assert impact[:-1].mean() < 0
+    r = np.r_[0.0, 1e-4 * np.sign(w[:-1])]  # a small gross edge on every held bar
+    res = capacity_curve(w, r, model, capitals=[1e6])
+    assert res.break_even_capital == np.inf
+    assert res.profit_maximizing_capital == np.inf
