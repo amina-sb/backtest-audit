@@ -293,6 +293,34 @@ def test_cpcv_section_uses_the_report_standard_error():
     assert "HAC standard error" in audit_backtest(cpcv_paths=m, standard_error="hac").summary()
 
 
+def test_hac_bandwidth_reaches_both_sections(edge_trials):
+    m = _paths([0.0005, 0.0006, 0.0004])
+    kw = dict(standard_error="hac", hac_bandwidth="newey_west")
+    rep = audit_backtest(trials=edge_trials[:, :10], cpcv_paths=m, **kw)  # type: ignore[arg-type]
+    direct = audit_overfitting(edge_trials[:, :10], **kw)  # type: ignore[arg-type]
+    assert rep.overfitting is not None and rep.cpcv is not None
+    assert rep.overfitting.sharpe_se_hac == direct.sharpe_se_hac
+    assert rep.overfitting.haircut_adjusted_p_value == direct.haircut_adjusted_p_value
+    assert rep.cpcv.sharpe_se == sharpe_hac_standard_error(m.mean(axis=1), bandwidth="newey_west")
+    d = json.loads(json.dumps(rep.to_dict()))
+    assert d["overfitting"]["hac_bandwidth"] == d["cpcv"]["hac_bandwidth"] == "newey_west"
+    assert "HAC standard error (Newey-West bandwidth)" in rep.summary()
+    assert "Newey-West bandwidth for the HAC errors" in rep.to_markdown()
+    plain = audit_backtest(trials=edge_trials[:, :10], cpcv_paths=m, standard_error="hac")
+    assert "Newey-West" not in plain.to_markdown()
+
+
+def test_hac_bandwidth_validation_in_the_report(momentum):
+    pos, ret = momentum
+    with pytest.raises(ValueError, match="'andrews' or 'newey_west'"):
+        audit_backtest(positions=pos, returns=ret, hac_bandwidth="nw")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="'andrews' or 'newey_west'"):
+        CPCVAudit.from_paths(
+            CPCVPaths.from_returns(_paths([0.0005, 0.0004])),
+            hac_bandwidth="nw",  # type: ignore[arg-type]
+        )
+
+
 def test_cpcv_paths_object_and_matrix_agree():
     t = 600
     cv = CombinatorialPurgedCV(n_groups=6, n_test_groups=2)

@@ -40,6 +40,7 @@ from backtest_audit.overfitting import (
     _SEVERITY,
     Check,
     Grade,
+    HACBandwidth,
     IntervalMethod,
     OverfittingAudit,
     StandardError,
@@ -137,6 +138,9 @@ class CPCVAudit:
         Probability that the ensemble's true Sharpe ratio is above zero.
     standard_error:
         ``"iid"`` (with skew and kurtosis) or ``"hac"``.
+    hac_bandwidth:
+        Bandwidth rule of the HAC error, ``"andrews"`` or ``"newey_west"``;
+        only read when ``standard_error == "hac"``.
     correction:
         ``"nadeau_bengio"`` when the standard error was widened for the
         training data the splits share, else ``None``.
@@ -153,6 +157,7 @@ class CPCVAudit:
     standard_error: StandardError
     correction: CPCVCorrection | None = None
     correction_factor: float = math.nan
+    hac_bandwidth: HACBandwidth = "andrews"
 
     @classmethod
     def from_paths(
@@ -161,14 +166,19 @@ class CPCVAudit:
         *,
         standard_error: StandardError = "iid",
         correction: CPCVCorrection | None = None,
+        hac_bandwidth: HACBandwidth = "andrews",
     ) -> CPCVAudit:
         ensemble = paths.mean_returns
+        if hac_bandwidth not in ("andrews", "newey_west"):
+            raise ValueError(
+                f"hac_bandwidth must be 'andrews' or 'newey_west', got {hac_bandwidth!r}"
+            )
         mo = return_moments(ensemble)
         iid = sharpe_standard_error(mo.sharpe, mo.n_obs, skew=mo.skew, kurtosis=mo.kurtosis)
         if standard_error == "hac":
             if mo.n_obs < 10:
                 raise ValueError("the HAC standard error needs at least 10 rows of CPCV paths")
-            se = sharpe_hac_standard_error(ensemble)
+            se = sharpe_hac_standard_error(ensemble, bandwidth=hac_bandwidth)
         elif standard_error == "iid":
             se = iid
         else:
@@ -180,7 +190,7 @@ class CPCVAudit:
         elif correction is not None:
             raise ValueError(f"correction must be None or 'nadeau_bengio', got {correction!r}")
         psr = probabilistic_sharpe_ratio(mo.sharpe, mo.n_obs, standard_error=se)
-        return cls(paths, mo.sharpe, se, psr, standard_error, correction, factor)
+        return cls(paths, mo.sharpe, se, psr, standard_error, correction, factor, hac_bandwidth)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -191,6 +201,7 @@ class CPCVAudit:
             "standard_error": self.standard_error,
             "correction": self.correction,
             "correction_factor": self.correction_factor,
+            "hac_bandwidth": self.hac_bandwidth,
         }
 
 
@@ -304,8 +315,11 @@ def _cpcv_section(audit: CPCVAudit, ppy: float, th: ReportThresholds) -> Section
         psr_grade = "fail"
     else:
         psr_grade = "warn"
-    error = "HAC" if audit.standard_error == "hac" else "i.i.d."
-    error += " standard error"
+    error = "i.i.d. standard error"
+    if audit.standard_error == "hac":
+        error = "HAC standard error"
+        if audit.hac_bandwidth == "newey_west":
+            error += " (Newey-West bandwidth)"
     if audit.correction == "nadeau_bengio":
         error += f", Nadeau-Bengio factor {audit.correction_factor:.2f}"
     psr = Check(
@@ -459,6 +473,7 @@ def audit_backtest(
     thresholds: ReportThresholds | None = None,
     n_jobs: int = 1,
     standard_error: StandardError = "iid",
+    hac_bandwidth: HACBandwidth = "andrews",
     interval: IntervalMethod | None = None,
     seed: int | None = 0,
     trial_correlation: TrialCorrelation = "returns",
@@ -504,6 +519,9 @@ def audit_backtest(
     standard_error:
         Sharpe-ratio standard error for the overfitting section, ``"iid"`` or
         ``"hac"`` (see :func:`audit_overfitting`).
+    hac_bandwidth:
+        Bandwidth rule of the HAC errors in the overfitting and CPCV sections,
+        ``"andrews"`` or ``"newey_west"`` (see :func:`audit_overfitting`).
     interval, seed:
         Bootstrap confidence interval of the selected Sharpe ratio for the
         overfitting section, ``"percentile"`` or ``"studentized"``, and the seed
@@ -544,6 +562,8 @@ def audit_backtest(
         raise ValueError("capital must be a positive number")
     if not (math.isfinite(th.impact_margin) and th.impact_margin >= 1):
         raise ValueError("thresholds.impact_margin must be a number >= 1")
+    if hac_bandwidth not in ("andrews", "newey_west"):
+        raise ValueError(f"hac_bandwidth must be 'andrews' or 'newey_west', got {hac_bandwidth!r}")
     if cpcv_correction is not None and cpcv_paths is None:
         raise ValueError("cpcv_correction needs cpcv_paths")
     if trials is None and positions is None and universe is None and cpcv_paths is None:
@@ -562,6 +582,7 @@ def audit_backtest(
             thresholds=th.overfitting,
             n_jobs=n_jobs,
             standard_error=standard_error,
+            hac_bandwidth=hac_bandwidth,
             interval=interval,
             seed=seed,
             trial_correlation=trial_correlation,
@@ -573,7 +594,10 @@ def audit_backtest(
             cpcv_paths if isinstance(cpcv_paths, CPCVPaths) else CPCVPaths.from_returns(cpcv_paths)
         )
         cpcv = CPCVAudit.from_paths(
-            paths, standard_error=standard_error, correction=cpcv_correction
+            paths,
+            standard_error=standard_error,
+            correction=cpcv_correction,
+            hac_bandwidth=hac_bandwidth,
         )
         sections.append(_cpcv_section(cpcv, periods_per_year, th))
     if positions is not None:
