@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -198,6 +199,13 @@ def _parser() -> argparse.ArgumentParser:
         metavar="Y",
         help="square-root impact coefficient (default: %(default)s)",
     )
+    g.add_argument(
+        "--impact-half-life",
+        type=float,
+        metavar="BARS",
+        help="let the impact of a trade decay by half every BARS bars instead of vanishing "
+        "by the next bar, so later trades are executed against what is left of it",
+    )
 
     g = p.add_argument_group("universe")
     g.add_argument(
@@ -286,6 +294,12 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
             parser.error("--capital needs --volatility and --dollar-volume for market impact")
     elif any(m is not None for m in market):
         parser.error("--volatility and --dollar-volume are only used with --capital")
+    h = args.impact_half_life
+    if h is not None:
+        if args.capital is None:
+            parser.error("--impact-half-life is only used with --capital")
+        if not (math.isfinite(h) and h > 0):
+            parser.error(f"--impact-half-life must be a positive number of bars, got {h:g}")
 
     kw: dict[str, Any] = {}
     if args.trials is not None:
@@ -317,6 +331,7 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
                 volatility=_aligned(args.volatility, positions, allow_single_row=True).values,
                 dollar_volume=_aligned(args.dollar_volume, positions, allow_single_row=True).values,
                 impact_coef=args.impact_coef,
+                impact_half_life=args.impact_half_life,
             )
             kw["capital"] = args.capital
     if args.universe is not None:
