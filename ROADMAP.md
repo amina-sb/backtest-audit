@@ -14,11 +14,12 @@ configurations that trade the same signal at different delays; 0.6.0 adds
 combinatorial purged cross-validation and grades its paths; 0.7.0 adds pandas
 accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
 other impact coefficients; 0.8.0 adds the Newey-West bandwidth for the HAC
-errors of the audit.
+errors of the audit; 0.9.0 adds market impact that decays over time.
 
-**Next up:** release 0.9.0 (decaying impact kernels), then the ideas below.
+**Next up:** sensitivity of capacity to per-asset errors in `sigma` and `V`
+(Ideas).
 
-**Pending:** the release tags v0.1.0 to v0.8.0 and their GitHub releases. The
+**Pending:** the release tags v0.1.0 to v0.9.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
 compare links stay broken until the tags are created by hand on the
 `Release x.y.z` commits.
@@ -236,7 +237,7 @@ Given the returns of every strategy variant that was tried:
       Gatheral (2010) allows with concave impact; at `gamma = 0.5` flipping
       strategies gain 1.6-2.0x the one-bar capacity, a position builder keeps
       0.43 of it (docs/design.md, section 8)
-- [ ] Release 0.9.0 (decaying impact, impact model in the JSON report)
+- [x] Release 0.9.0 (decaying impact, impact model in the JSON report)
 
 ## Ideas (post-MVP)
 
