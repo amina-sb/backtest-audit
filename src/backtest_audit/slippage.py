@@ -455,6 +455,28 @@ class CapacityCurve:
         )
         return f"{law} impact, Y = {self.impact_coef:g}, {decay}"
 
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-friendly dictionary of the grid, both capacities and the impact model.
+
+        Infinite capacities stay ``inf`` here; :meth:`AuditReport.to_dict
+        <backtest_audit.report.AuditReport.to_dict>` writes them as ``None``.
+        """
+        return {
+            "capitals": self.capitals.tolist(),
+            "sharpe_annualized": self.sharpe_annualized.tolist(),
+            "mean_return_annualized": self.mean_return_annualized.tolist(),
+            "cost_annualized": self.cost_annualized.tolist(),
+            "max_participation": self.max_participation.tolist(),
+            "gross_sharpe_annualized": self.gross_sharpe_annualized,
+            "break_even_capital": self.break_even_capital,
+            "profit_maximizing_capital": self.profit_maximizing_capital,
+            "n_obs": self.n_obs,
+            "periods_per_year": self.periods_per_year,
+            "impact_coef": self.impact_coef,
+            "impact_exponent": self.impact_exponent,
+            "impact_half_life": self.impact_half_life,
+        }
+
     def summary(self) -> str:
         """Human-readable table of net performance against capital."""
         lines = [

@@ -581,3 +581,14 @@ def test_impact_model_description(panel):
     no_impact = SlippageModel(fixed_bps=2.0)
     assert capacity_curve(w, r, no_impact, capitals=capitals).impact_model == "no market impact"
 
+
+def test_capacity_curve_to_dict(panel):
+    w, r, one_bar = panel
+    res = capacity_curve(w, r, replace(one_bar, impact_half_life=3.0), capitals=[1e6, 1e8])
+    d = res.to_dict()
+    assert d["capitals"] == [1e6, 1e8]
+    assert d["sharpe_annualized"] == pytest.approx(res.sharpe_annualized.tolist())
+    assert d["profit_maximizing_capital"] == pytest.approx(res.profit_maximizing_capital)
+    assert d["impact_half_life"] == 3.0
+    assert d["impact_exponent"] == 0.5
+    assert all(isinstance(v, list) for k, v in d.items() if k in ("capitals", "cost_annualized"))
