@@ -16,8 +16,7 @@ accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
 other impact coefficients; 0.8.0 adds the Newey-West bandwidth for the HAC
 errors of the audit.
 
-**Next up:** a power-law propagator as an alternative to the exponential
-impact kernel.
+**Next up:** release 0.9.0 (decaying impact kernels), then the ideas below.
 
 **Pending:** the release tags v0.1.0 to v0.8.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
@@ -232,8 +231,12 @@ Given the returns of every strategy variant that was tried:
       strategy on average, instead of a power of a negative number
 - [x] Record `impact_half_life` in `CapacityCurve`, the report's assumptions and
       the JSON report, which now carries the whole capacity curve (#11)
-- [ ] Power-law propagator `(1 + tau) ** -gamma` (`O(T^2 N)` or FFT), the
-      kernel Gatheral (2010) allows with concave impact
+- [x] Power-law propagator `(1 + lag) ** -gamma` by FFT convolution
+      (`impact_decay_exponent=`, `--impact-decay-exponent`), the kernel
+      Gatheral (2010) allows with concave impact; at `gamma = 0.5` flipping
+      strategies gain 1.6-2.0x the one-bar capacity, a position builder keeps
+      0.43 of it (docs/design.md, section 8)
+- [ ] Release 0.9.0 (decaying impact, impact model in the JSON report)
 
 ## Ideas (post-MVP)
 
