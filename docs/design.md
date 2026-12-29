@@ -2589,6 +2589,28 @@ depending on `Y` being right. It is capped at `warn` because the error in `Y`
 can go either way, and `m = 1` reduces it to the deployed-capital check. The
 HTML chart shades the Sharpe-ratio curve between `Y / m` and `m Y`.
 
+With `volatility_error` or `volume_error` (`--volatility-error`,
+`--volume-error`) a third check draws per-asset errors in `sigma` and `V`
+(section 8, 1,000 draws from the audit's `seed`) and warns when `K` is above
+the P&L-maximising capital in more than `1 - capacity_confidence` of the draws
+(5% by default). Its value is that share, and the JSON report carries the
+nominal value, median and 90% interval of each capacity.
+
+- *Same yardstick as the coefficient check.* Both ask whether `K` stays below
+  the P&L-maximising capital when an input is wrong, so a report reads the
+  same way whichever input is in doubt. Grading on the break-even capital was
+  rejected for the same reason as above: below break-even is not a bar anyone
+  should aim at.
+- *Capped at `warn`.* The error sizes are the user's assumption, not an
+  estimate, so they qualify the capacity grade rather than fail a strategy
+  by themselves.
+- *Off by default.* There is no default error that fits every data source,
+  and an implicit one would move the capacity numbers in every report:
+  mean-one volume errors lower the median capacity by
+  `exp(-(1 + beta) s_V^2 / 2)` (17% at `s_V = 0.5`).
+- The check is skipped when the model has no impact term: nothing depends on
+  `sigma` or `V` then.
+
 A separate check warns when peak single-bar participation at `K` exceeds 10%,
 the range the square-root law is fitted on (Almgren et al. 2005). Its value is
 exact because participation is linear in capital.

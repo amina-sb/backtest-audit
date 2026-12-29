@@ -771,6 +771,10 @@ The median is 15% below the nominal capacity even though every error has mean
 one: impact is convex in `1 / V`, so unbiased volume estimates understate the
 expected cost. On a wide universe the spread shrinks with the number of assets
 the cost is spread over, the shift does not (docs/design.md, section 8).
+`audit_backtest(..., volatility_error=0.25, volume_error=0.5)` (or
+`--volatility-error 0.25 --volume-error 0.5`) adds a capacity check that warns
+when the deployed capital is above the P&L-maximising capital in more than 5%
+of the draws.
 
 ### pandas
 
@@ -1049,7 +1053,7 @@ this exact command and checks that the output above is current.
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume, impact_half_life=None, impact_decay_exponent=None)` | Commission + half-spread + square-root impact, optionally decaying over bars (exponentially or as a power law); `.cost()` and `.participation()` per bar |
 | `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)`, `.impact_sensitivity()` across impact coefficients, `.to_dict()` |
 | `capacity_uncertainty(positions, returns, model, volatility_error=0.0, volume_error=0.0, n_draws=1000, capital=None, target_sharpe=None, seed=None)` | Capacities under random per-asset errors in `sigma` and `V`, exact in each draw; `.interval(level)`, `.summary()`, `.break_even_approximation()` for wide universes |
-| `audit_backtest(trials=..., cpcv_paths=..., cpcv_correction=None, positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
+| `audit_backtest(trials=..., cpcv_paths=..., cpcv_correction=None, positions=..., returns=..., universe=..., slippage=..., capital=..., volatility_error=0.0, volume_error=0.0)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
 | `df.audit` / `s.audit` (after `import backtest_audit.accessor`) | pandas accessors: labelled Sharpe ratios, PSR, MinTRL and haircuts per column, `pbo()`, `overfitting(selected=label)`; `periods_per_year` inferred by `infer_periods_per_year(index)` |
 | `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error |
 | `sharpe_hac_standard_error(returns, prewhiten=False, bandwidth=None)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio; `bandwidth="newey_west"` for persistent volatility at large per-period Sharpe ratios |
