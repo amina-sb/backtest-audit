@@ -166,6 +166,22 @@ def test_capacity_with_decaying_impact(files, data, capsys):
     assert json.loads(one_bar)["capacity"]["impact_half_life"] is None
 
 
+def test_capacity_with_power_law_impact(files, data, capsys):
+    argv = ["--positions", files["positions"], "--returns", files["returns"], "-f", "json"]
+    argv += ["--capital", "1e6", "--volatility", files["vol"], "--dollar-volume", files["adv"]]
+    _, out, _ = run([*argv, "--impact-decay-exponent", "0.5"], capsys)
+    model = SlippageModel(
+        volatility=np.array([0.01, 0.02, 0.015]),
+        dollar_volume=np.array([5e7, 2e8, 1e8]),
+        impact_decay_exponent=0.5,
+    )
+    expected = audit_backtest(
+        positions=data["positions"], returns=data["returns"], slippage=model, capital=1e6
+    )
+    assert json.loads(out) == json.loads(json.dumps(expected.to_dict()))
+    assert json.loads(out)["capacity"]["impact_decay_exponent"] == 0.5
+
+
 def test_blank_returns_for_an_unlisted_asset(files, data, tmp_path, capsys):
     w = data["positions"].copy()
     w[1_500:, 2] = 0.0
@@ -431,6 +447,37 @@ def test_library_validation_errors_exit_2(files, capsys):
             "a.csv",
             "--impact-half-life",
             "0",
+        ],
+        ["--positions", "p.csv", "--returns", "r.csv", "--impact-decay-exponent", "0.5"],
+        [
+            "--positions",
+            "p.csv",
+            "--returns",
+            "r.csv",
+            "--capital",
+            "1e6",
+            "--volatility",
+            "v.csv",
+            "--dollar-volume",
+            "a.csv",
+            "--impact-decay-exponent",
+            "-1",
+        ],
+        [
+            "--positions",
+            "p.csv",
+            "--returns",
+            "r.csv",
+            "--capital",
+            "1e6",
+            "--volatility",
+            "v.csv",
+            "--dollar-volume",
+            "a.csv",
+            "--impact-half-life",
+            "5",
+            "--impact-decay-exponent",
+            "0.5",
         ],
         ["--universe", "u.csv", "--selected", "0"],
         ["--universe", "u.csv", "--effective-trials"],

@@ -740,9 +740,12 @@ each trade is executed against what earlier trades left. In the example the
 capacity at a Sharpe ratio of 1 rises to 6.4 million: the forecast's daily
 changes are mostly noise, so its trades often reverse and buy back part of
 their own impact. A strategy that builds positions over several bars loses
-capacity instead (docs/design.md, section 8). The curve keeps the half-life
-(`curve.impact_half_life`), and the report lists the impact model among its
-assumptions.
+capacity instead (docs/design.md, section 8). Measured order flow fits a
+power law better than an exponential: `impact_decay_exponent=0.5` leaves
+`(1 + lag) ** -0.5` of a trade's displacement `lag` bars later, and in the
+example gives 7.0 million. The curve keeps either parameter
+(`curve.impact_half_life`, `curve.impact_decay_exponent`), and the report
+lists the impact model among its assumptions.
 
 ### pandas
 
@@ -876,7 +879,8 @@ the Sharpe ratio against execution delay, cost and capital, with the assumed cos
 break-even marked. `report.to_dict()` is strict JSON and carries the numbers
 behind the grades: the overfitting audit, the CPCV ensemble and the capacity
 curve with the impact model it assumed (`impact_coef`, `impact_exponent`,
-`impact_half_life`). Thresholds live in `ReportThresholds`.
+`impact_half_life`, `impact_decay_exponent`). Thresholds live in
+`ReportThresholds`.
 
 ### Command line
 
@@ -1017,7 +1021,7 @@ this exact command and checks that the output above is current.
 | `survivorship_hints(panel, periods_per_year=252)` | Universe entries/exits, gaps and survivorship-bias warnings |
 | `turnover(positions, initial=0.0)` | Traded fraction of capital per bar |
 | `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
-| `SlippageModel(fixed_bps, spread, volatility, dollar_volume, impact_half_life=None)` | Commission + half-spread + square-root impact, optionally decaying over bars; `.cost()` and `.participation()` per bar |
+| `SlippageModel(fixed_bps, spread, volatility, dollar_volume, impact_half_life=None, impact_decay_exponent=None)` | Commission + half-spread + square-root impact, optionally decaying over bars (exponentially or as a power law); `.cost()` and `.participation()` per bar |
 | `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)`, `.impact_sensitivity()` across impact coefficients, `.to_dict()` |
 | `audit_backtest(trials=..., cpcv_paths=..., cpcv_correction=None, positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
 | `df.audit` / `s.audit` (after `import backtest_audit.accessor`) | pandas accessors: labelled Sharpe ratios, PSR, MinTRL and haircuts per column, `pbo()`, `overfitting(selected=label)`; `periods_per_year` inferred by `infer_periods_per_year(index)` |

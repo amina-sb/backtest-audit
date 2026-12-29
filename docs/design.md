@@ -2236,6 +2236,74 @@ more on the unwind. The smoothed strategy still has by far the largest
 capacity because its trades are smaller (mean daily turnover 0.15, against
 0.28 and 0.46) and impact grows faster than linearly in the trade size.
 
+### Power-law decay
+
+Empirical propagators decay as a power of the lag rather than exponentially
+(Bouchaud et al. 2004): order signs are long-memory, and a kernel that kept
+prices diffusive under them must decay slowly. `impact_decay_exponent=gamma`
+replaces `rho ** (t - s)` above with
+
+```
+G(lag) = (1 + lag) ** -gamma,   lag = t - s >= 1
+left[t] = sum over s < t of G(t - s) * shift[s]
+```
+
+The `1 +` keeps `G` finite at the first lag, and makes `gamma = 1` leave half
+of a trade's displacement after one bar, like `h = 1`; the two differ in the
+tail (after 21 bars, 1/22 against `2 ** -21`). The two options are exclusive.
+
+*Computation.* `G` has no finite recursion, so `left` is a causal convolution
+along time, done per asset with `scipy.signal.fftconvolve` in
+`O(N T log T)`. It is tested against the direct sum to `1e-10`. Measured on
+one machine (`cost()` with random positions, best of three):
+
+| bars x assets | one-bar | exponential | power law (FFT) | direct `O(T^2 N)` matmul |
+|---------------|---------|-------------|-----------------|--------------------------|
+| 2,520 x 10    | 0.6 ms  | 0.8 ms      | 1.4 ms          | 6.7 ms (51 MB kernel)    |
+| 5,040 x 100   | 7.2 ms  | 10.3 ms     | 23 ms           | 115 ms (203 MB kernel)   |
+| 5,040 x 500   | 43 ms   | 65 ms       | 169 ms          | -                        |
+
+A capacity curve calls `cost()`'s components once, so the kernel does not
+matter for speed in practice; the FFT matters for memory, since the direct
+form needs a `T x T` matrix.
+
+*Sign of the cost.* With linear impact the total cost is again
+`lam / 2 * (x'x + x'Gx)`, now with the Toeplitz matrix `G[t, s] = (1 + |t -
+s|) ** -gamma`. A sequence that is non-negative, decreasing and convex is
+positive definite (Polya's criterion, in its form for sequences), so this
+`G` is too, and linear impact again admits no trade sequence that earns from
+its impact; the tests check the identity and the sign at `gamma = 0.4`. For
+concave impact `f(v) ~ v ** beta`, Gatheral (2010) shows that power-law decay
+`lag ** -gamma` is free of price manipulation only if `gamma >= 1 - beta`:
+`gamma >= 0.5` under the square-root law. The model does not enforce this,
+for the same reason as above (it prices given positions), but the docstring
+states it, and the infinite break-even guard applies.
+
+*Not marked at the end.* The tail is long: at `gamma = 0.5`, a trade still
+weighs `1 / sqrt(T)` of its displacement `T` bars later (2% after ten years
+of daily bars). The displacement left by the last trades of the sample is
+not charged, as with exponential decay, but this is now a slower-shrinking
+effect. It touches only the trades near the end, so its weight in the mean
+cost falls like `1 / T`.
+
+*How much it matters* (`benchmarks/transient_impact.py --kernel power`, same
+market and strategies as the table above, medians over 10 seeds). Capacity
+at a Sharpe ratio of 1 as a multiple of the one-bar figure:
+
+| strategy                          | one-bar capacity | gamma = 0.5 | gamma = 1 | gamma = 2 |
+|-----------------------------------|------------------|-------------|-----------|-----------|
+| sign of the signal                | 1.3m             | 2.02        | 1.52      | 1.19      |
+| signal, unit gross exposure       | 3.9m             | 1.55        | 1.21      | 1.06      |
+| 10-day average of the signal      | 67.7m            | 0.43        | 0.44      | 0.64      |
+
+Break-even capitals move by the same multiples to two decimals. The
+direction is the same as with exponential decay: reversing strategies gain,
+the position builder loses. Against `h = 1`, which leaves the same share
+after one bar, `gamma = 1` gives 1.52 instead of 1.45 for the sign strategy
+and 0.44 instead of 0.43 for the smoothed one: the tail adds little here,
+because these strategies' trades decorrelate within a few bars. A strategy
+with long runs of same-signed trades would see more of it.
+
 ### Exact Sharpe ratio at any capital
 
 Write the per-bar cost as `a[t] + s b[t]` with `s = K ** beta`, `a` the linear
@@ -2340,13 +2408,15 @@ million twice.
   several bars and lower the cost. It changes the strategy, so it belongs in
   the user's backtest, not the audit; the audit reports participation instead
   so the user can see when one-bar execution is unrealistic.
-- *A power-law propagator* `G(tau) = (1 + tau) ** -gamma` with `gamma`
-  near 0.5 fits order-flow data better than an exponential (Bouchaud et al.
-  2004), and with nonlinear impact it is the form Gatheral (2010) allows.
-  It has no first-order recursion, so it costs `O(T^2 N)` (or an FFT) instead
-  of `O(T N)`, and its exponent is as hard to calibrate without trade data as
-  the half-life. The exponential kernel was implemented first because the
-  half-life is easy to state and its one-bar limit is the existing model.
+- *Only one decay kernel.* The exponential kernel was implemented first
+  because the half-life is easy to state and its one-bar limit is the
+  existing model. The power-law kernel followed ("Power-law decay" above)
+  because it fits order-flow data better (Bouchaud et al. 2004) and is the
+  form Gatheral (2010) allows with nonlinear impact. Both parameters are hard
+  to calibrate without trade data, so the report treats them as assumptions
+  to vary, not estimates. A user-supplied kernel array would cover both, but
+  would make the JSON report's impact model an array instead of one number,
+  and the two named parameters are what the literature reports.
 
 ### Limitations
 

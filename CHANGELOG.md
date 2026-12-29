@@ -16,6 +16,15 @@ All notable changes to this project are documented here. The format follows
   `K ** beta`, so the capacity curve, break-even capital and
   `with_impact_coef` stay exact.
 - `--impact-half-life BARS` on the command line.
+- `SlippageModel(..., impact_decay_exponent=gamma)`: power-law decay, a
+  trade's displacement weighs `(1 + lag) ** -gamma` `lag` bars later
+  (Bouchaud et al. 2004; Gatheral 2010). Computed by FFT convolution in
+  `O(N T log T)`; exclusive with `impact_half_life`. `--impact-decay-exponent
+  GAMMA` on the command line, `CapacityCurve.impact_decay_exponent`, and in
+  the JSON report.
+- `benchmarks/transient_impact.py --kernel power`: at `gamma = 0.5` the
+  flipping strategies gain 1.6-2.0 times the one-bar capacity and the
+  position builder keeps 0.43 of it (docs/design.md, section 8).
 - `CapacityCurve.impact_half_life` and `CapacityCurve.impact_model`, a
   one-line description of the impact model; the report lists it among its
   assumptions.

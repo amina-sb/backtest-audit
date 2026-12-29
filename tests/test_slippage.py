@@ -592,3 +592,102 @@ def test_capacity_curve_to_dict(panel):
     assert d["impact_half_life"] == 3.0
     assert d["impact_exponent"] == 0.5
     assert all(isinstance(v, list) for k, v in d.items() if k in ("capitals", "cost_annualized"))
+
+
+# ------------------------------------------------------- power-law impact
+
+
+def _power(gamma, **kwargs):
+    return SlippageModel(volatility=0.02, dollar_volume=1e8, impact_decay_exponent=gamma, **kwargs)
+
+
+def test_power_law_impact_by_hand():
+    # Shifts of 0.002 as in test_transient_impact_by_hand; with gamma = 1 a
+    # half is left after one bar and a third after two.
+    cost = _power(1.0).cost(np.array([1.0, 2.0, 1.0]), capital=1e6)
+    np.testing.assert_allclose(cost, [0.002, 0.002 + 0.001, 0.002 - 0.001 - 0.002 / 3])
+
+
+def test_power_law_matches_the_direct_sum():
+    rng = np.random.default_rng(12)
+    T, N = 300, 4
+    w = np.cumsum(rng.normal(0.0, 0.05, size=(T, N)), axis=0)
+    vol = rng.uniform(0.01, 0.03, size=(T, N))
+    adv = rng.lognormal(np.log(1e8), 0.5, size=(T, N))
+    model = SlippageModel(volatility=vol, dollar_volume=adv, impact_decay_exponent=0.6)
+    dw = np.diff(np.vstack([np.zeros((1, N)), w]), axis=0)
+    shift = np.sign(dw) * vol * (np.abs(dw) / adv) ** 0.5
+    lags = np.subtract.outer(np.arange(T), np.arange(T))
+    kernel = np.where(lags > 0, (1.0 + np.maximum(lags, 0)) ** -0.6, 0.0)
+    expected = (np.abs(dw) * np.abs(shift) + dw * (kernel @ shift)).sum(axis=1)
+    np.testing.assert_allclose(model.cost(w, 1.0), expected, rtol=1e-10, atol=1e-18)
+
+
+def test_steep_power_law_is_the_one_bar_model():
+    rng = np.random.default_rng(4)
+    w = rng.normal(0.0, 0.3, size=(50, 3))
+    one_bar = SlippageModel(volatility=0.02, dollar_volume=1e8)
+    np.testing.assert_allclose(_power(200.0).cost(w, 1e7), one_bar.cost(w, 1e7), rtol=1e-12)
+
+
+def test_linear_power_law_impact_is_a_positive_quadratic_form():
+    # (1 + lag) ** -gamma is convex and decreasing to zero, so the Toeplitz
+    # matrix it generates is positive definite (Polya): with linear impact no
+    # sequence of trades earns from its impact.
+    rng = np.random.default_rng(10)
+    model = _power(0.4, impact_exponent=1.0)
+    lags = np.abs(np.subtract.outer(np.arange(60), np.arange(60)))
+    G = (1.0 + lags) ** -0.4
+    lam = 0.02 * 1e7 / 1e8
+    for _ in range(20):
+        x = rng.normal(0.0, 0.2, size=60)
+        total = model.cost(np.cumsum(x), 1e7).sum()
+        assert total == pytest.approx(lam * 0.5 * (x @ x + x @ G @ x), rel=1e-10)
+        assert total > 0
+
+
+def test_power_law_has_a_longer_tail_than_the_exponential():
+    # Same share left after one bar, but 21 bars later the power law keeps
+    # 22 ** -1 = 4.5% of the displacement against 2 ** -21 for the exponential.
+    sell_late = np.r_[np.ones(21), 0.0]
+    exp_cost = _transient(1.0).cost(sell_late, 1e6)[-1]
+    pow_cost = _power(1.0).cost(sell_late, 1e6)[-1]
+    shift = 0.002
+    assert exp_cost == pytest.approx(shift - shift * 2.0**-21, rel=1e-9)
+    assert pow_cost == pytest.approx(shift - shift / 22.0, rel=1e-9)
+
+
+def test_power_law_impact_scales_with_a_power_of_capital():
+    w = np.array([0.3, 0.5, 0.1, -0.4, -0.4, 0.2])
+    np.testing.assert_allclose(_power(0.5).cost(w, 4e6), 2.0 * _power(0.5).cost(w, 1e6))
+
+
+def test_capacity_with_power_law_impact_matches_explicit_net_returns(panel):
+    w, r, one_bar = panel
+    model = replace(one_bar, impact_decay_exponent=0.5)
+    capitals = [1e5, 1e7, 1e9]
+    res = capacity_curve(w, r, model, capitals=capitals)
+    for k, sr in zip(capitals, res.sharpe, strict=True):
+        assert sr == pytest.approx(_explicit(w, r, model, k)[0], rel=1e-9)
+
+
+@pytest.mark.parametrize("gamma", [0.0, -0.5, np.inf, np.nan])
+def test_decay_exponent_validation(gamma):
+    with pytest.raises(ValueError, match="impact_decay_exponent"):
+        _power(gamma)
+
+
+def test_half_life_and_decay_exponent_are_exclusive():
+    with pytest.raises(ValueError, match="not both"):
+        _power(0.5, impact_half_life=3.0)
+
+
+def test_capacity_curve_records_the_decay_exponent(panel):
+    w, r, one_bar = panel
+    res = capacity_curve(w, r, replace(one_bar, impact_decay_exponent=0.7), capitals=[1e6])
+    assert res.impact_decay_exponent == 0.7
+    assert res.impact_half_life is None
+    assert res.with_impact_coef(2.0).impact_decay_exponent == 0.7
+    assert res.impact_model.endswith("decaying like (1 + lag) ** -0.7")
+    assert res.to_dict()["impact_decay_exponent"] == 0.7
+    assert capacity_curve(w, r, one_bar, capitals=[1e6]).to_dict()["impact_decay_exponent"] is None
