@@ -805,6 +805,27 @@ def test_effective_assets_counts_equally_costly_assets():
     assert capacity_uncertainty(w, r, model, n_draws=2).effective_assets == pytest.approx(4)
 
 
+@pytest.mark.parametrize("beta", [0.5, 1.0])
+def test_wide_universe_matches_the_approximation(beta):
+    rng = np.random.default_rng(7)
+    T, N = 500, 200
+    r = rng.normal(0.0, 0.01, size=(T, N)) + 0.002 * np.sign(rng.normal(size=(1, N)))
+    sign = np.sign(r.mean(axis=0))
+    w = sign * np.where(np.arange(T)[:, None] % 2 == 0, 1.0, 0.6) / N
+    model = SlippageModel(
+        volatility=0.01, dollar_volume=rng.lognormal(18.0, 0.3, size=N), impact_exponent=beta
+    )
+    res = capacity_uncertainty(
+        w, r, model, volatility_error=0.3, volume_error=0.5, n_draws=4_000, seed=4
+    )
+    center, log_sd = res.break_even_approximation()
+    log_be = np.log(res.break_even_capital)
+    assert np.exp(np.median(log_be)) == pytest.approx(center, rel=0.01)
+    assert log_be.std() == pytest.approx(log_sd, rel=0.05)
+    # volume errors with mean one still cost capacity: the median is below nominal
+    assert center < res.nominal_break_even_capital
+
+
 def test_interval_and_summary(panel):
     w, r, model = panel
     res = capacity_uncertainty(

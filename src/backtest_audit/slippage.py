@@ -606,6 +606,25 @@ class CapacityUncertainty:
         """Factor on each asset's impact cost, ``e * f ** -beta``, shape ``(n_draws, N)``."""
         return self.volatility_scale * self.volume_scale**-self.impact_exponent
 
+    def break_even_approximation(self) -> tuple[float, float]:
+        """Large-universe approximation: median break-even capital and sd of its log.
+
+        With many assets the impact factor averages to ``E[c] = exp(beta (1 +
+        beta) s_V ** 2 / 2)`` (volatility errors average out, volume errors do
+        not), which moves the median break-even capital by ``E[c] ** (-1 /
+        beta)``; the relative spread of the average is ``sqrt((exp(s ** 2) -
+        1) / effective_assets)`` with ``s ** 2 = s_sigma ** 2 + beta ** 2 *
+        s_V ** 2``, and the log break-even capital spreads ``1 / beta`` times
+        that (docs/design.md, section 8).
+        """
+        beta = self.impact_exponent
+        center = self.nominal_break_even_capital * math.exp(
+            -0.5 * (1.0 + beta) * self.volume_error**2
+        )
+        s2 = self.volatility_error**2 + beta**2 * self.volume_error**2
+        log_sd = math.sqrt(math.expm1(s2) / self.effective_assets) / beta
+        return center, log_sd
+
     def interval(self, level: float = 0.9) -> dict[str, tuple[float, float]]:
         """Central interval of each reported quantity across draws.
 
