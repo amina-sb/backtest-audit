@@ -16,8 +16,10 @@ strategy has a capacity beyond which its edge is consumed by its own trading.
 
 By default the impact of a trade is gone by the next bar. With
 ``impact_half_life`` it decays exponentially instead (Obizhaeva & Wang 2013),
-so a trade in the direction of the previous bars' trades pays for the impact
-they left behind, and one against them recovers part of it.
+and with ``impact_decay_exponent`` as a power law of the lag (Bouchaud et al.
+2004; Gatheral 2010), so a trade in the direction of the previous bars' trades
+pays for the impact they left behind, and one against them recovers part of
+it.
 
 Timing, turnover and units follow :mod:`backtest_audit.costs`: weights
 ``w[t]`` are set at the close of bar ``t`` and earn ``returns[t + 1]``, the
@@ -34,7 +36,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.signal import lfilter
+from scipy.signal import fftconvolve, lfilter
 
 from backtest_audit.costs import BPS, _as_positions, _held_returns, _PnlMoments
 
@@ -106,6 +108,12 @@ class SlippageModel:
         impact_exponent``, decays by half every ``h`` bars, and every later
         trade in the asset is executed against what is left of it. A buy
         after buys pays more, a sell after buys recovers part of it.
+    impact_decay_exponent:
+        ``None`` (the default) or ``gamma > 0``: the same displacement, but
+        ``(1 + lag) ** -gamma`` of it is left ``lag`` bars later, a power-law
+        propagator with a long tail. With concave impact, Gatheral (2010)
+        shows the model is free of price manipulation only if ``gamma >=
+        1 - impact_exponent``. Not combined with ``impact_half_life``.
     """
 
     fixed_bps: float = 0.0
@@ -115,6 +123,7 @@ class SlippageModel:
     impact_coef: float = 1.0
     impact_exponent: float = 0.5
     impact_half_life: float | None = None
+    impact_decay_exponent: float | None = None
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.fixed_bps) and self.fixed_bps >= 0):
@@ -128,6 +137,12 @@ class SlippageModel:
         h = self.impact_half_life
         if h is not None and not (math.isfinite(h) and h > 0):
             raise ValueError("impact_half_life must be a positive number of bars, or None")
+        g = self.impact_decay_exponent
+        if g is not None:
+            if not (math.isfinite(g) and g > 0):
+                raise ValueError("impact_decay_exponent must be a positive number, or None")
+            if h is not None:
+                raise ValueError("give impact_half_life or impact_decay_exponent, not both")
         spread = np.asarray(self.spread, dtype=np.float64)
         if np.any(spread < 0) or np.any(np.isinf(spread)):
             raise ValueError("spread must be non-negative and finite")
@@ -178,14 +193,27 @@ class SlippageModel:
                 # price displacement of each trade per unit of K ** beta
                 shift = np.where(traded, self.impact_coef * vol * (dw / adv) ** beta, 0.0)
             per_asset = dw * shift
-            rho = self.decay
-            if rho > 0:
-                # left[t] = rho * (left[t - 1] + shift[t - 1]): what is left at
-                # bar t of the impact of every earlier trade
-                left = lfilter([0.0, rho], [1.0, -rho], np.sign(signed) * shift, axis=0)
+            left = self._left(np.sign(signed) * shift)
+            if left is not None:
                 per_asset = per_asset + signed * left
             impact = per_asset.sum(axis=1)
         return linear, impact
+
+    def _left(self, shift: NDArray[np.float64]) -> NDArray[np.float64] | None:
+        """Displacement left at each bar by every earlier trade, or ``None`` if none is."""
+        rho = self.decay
+        if rho > 0:
+            # left[t] = rho * (left[t - 1] + shift[t - 1])
+            return np.asarray(lfilter([0.0, rho], [1.0, -rho], shift, axis=0))
+        gamma = self.impact_decay_exponent
+        if gamma is None or shift.shape[0] < 2:
+            return None
+        # left[t] = sum over s < t of (1 + t - s) ** -gamma * shift[s]: no
+        # recursion, so convolve along time by FFT in O(T log T) per asset
+        n = shift.shape[0]
+        kernel = np.zeros(n)
+        kernel[1:] = (1.0 + np.arange(1, n)) ** -gamma
+        return np.asarray(fftconvolve(shift, kernel[:, None], axes=0)[:n])
 
     def cost(
         self, positions: Any, capital: float = 1.0, *, initial: Any = 0.0
