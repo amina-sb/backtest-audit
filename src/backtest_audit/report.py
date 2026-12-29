@@ -49,7 +49,13 @@ from backtest_audit.overfitting import (
 )
 from backtest_audit.render import to_html, to_markdown
 from backtest_audit.sharpe import probabilistic_sharpe_ratio, sharpe_standard_error
-from backtest_audit.slippage import CapacityCurve, SlippageModel, capacity_curve
+from backtest_audit.slippage import (
+    CapacityCurve,
+    CapacityUncertainty,
+    SlippageModel,
+    capacity_curve,
+    capacity_uncertainty,
+)
 from backtest_audit.stats import annualize_sharpe, return_moments
 from backtest_audit.survivorship import SurvivorshipReport, survivorship_hints
 from backtest_audit.trials import EffectiveTrials, TrialCorrelation
@@ -82,6 +88,11 @@ class ReportThresholds:
         stays at or below the P&L-maximising capital when market impact is
         this many times the model's ``impact_coef``. Published estimates of
         the coefficient vary by about this much (docs/design.md, section 8).
+    capacity_confidence:
+        With per-asset errors in volatility and volume (``volatility_error``,
+        ``volume_error`` of :func:`audit_backtest`), the deployed capital
+        passes only if it is at or below the P&L-maximising capital in at
+        least this share of the draws.
     cpcv_psr_pass, cpcv_psr_fail:
         PSR vs 0 of the CPCV path ensemble at or above ``cpcv_psr_pass``
         passes; below ``cpcv_psr_fail`` fails.
@@ -94,6 +105,7 @@ class ReportThresholds:
     cost_margin: float = 2.0
     max_participation: float = 0.1
     impact_margin: float = 1.5
+    capacity_confidence: float = 0.95
     cpcv_psr_pass: float = 0.95
     cpcv_psr_fail: float = 0.5
     cpcv_loss_fail: float = 0.3
@@ -223,6 +235,7 @@ class AuditReport:
     survivorship: SurvivorshipReport | None = None
     costs: CostSensitivity | None = None
     capacity: CapacityCurve | None = None
+    capacity_uncertainty: CapacityUncertainty | None = None
     thresholds: ReportThresholds = field(default_factory=ReportThresholds)
 
     @property
@@ -265,9 +278,10 @@ class AuditReport:
     def to_dict(self) -> dict[str, Any]:
         """JSON-friendly dictionary of grades and checks.
 
-        ``overfitting``, ``cpcv`` and ``capacity`` hold
-        :meth:`OverfittingAudit.to_dict`, :meth:`CPCVAudit.to_dict` and
-        :meth:`CapacityCurve.to_dict` when those sections ran. Non-finite
+        ``overfitting``, ``cpcv``, ``capacity`` and ``capacity_uncertainty``
+        hold :meth:`OverfittingAudit.to_dict`, :meth:`CPCVAudit.to_dict`,
+        :meth:`CapacityCurve.to_dict` and :meth:`CapacityUncertainty.to_dict`
+        when those sections ran. Non-finite
         values (an infinite minimum track record, say) are written as ``None``
         so that the output is strict JSON.
         """
@@ -293,6 +307,9 @@ class AuditReport:
             else _finite(self.overfitting.to_dict()),
             "cpcv": None if self.cpcv is None else _finite(self.cpcv.to_dict()),
             "capacity": None if self.capacity is None else _finite(self.capacity.to_dict()),
+            "capacity_uncertainty": None
+            if self.capacity_uncertainty is None
+            else _finite(self.capacity_uncertainty.to_dict()),
             "thresholds": asdict(self.thresholds),
         }
 
@@ -405,7 +422,12 @@ def _cost_section(res: CostSensitivity, cost_bps: float, th: ReportThresholds) -
     return Section("costs", "Transaction costs", (break_even, net_check))
 
 
-def _capacity_section(curve: CapacityCurve, capital: float, th: ReportThresholds) -> Section:
+def _capacity_section(
+    curve: CapacityCurve,
+    capital: float,
+    th: ReportThresholds,
+    uncertainty: CapacityUncertainty | None = None,
+) -> Section:
     be, opt = curve.break_even_capital, curve.profit_maximizing_capital
     grade: Grade
     if capital >= be:
@@ -428,6 +450,8 @@ def _capacity_section(curve: CapacityCurve, capital: float, th: ReportThresholds
     ]
     if curve.impact_coef > 0:
         checks.append(_impact_check(curve, capital, th.impact_margin))
+    if uncertainty is not None:
+        checks.append(_market_data_check(uncertainty, capital, th.capacity_confidence))
     part = float(curve.max_participation[_CAPITAL_GRID.index(1.0)])
     if not math.isnan(part):
         pgrade: Grade = "pass" if part <= th.max_participation else "warn"
@@ -458,6 +482,22 @@ def _impact_check(curve: CapacityCurve, capital: float, margin: float) -> Check:
     )
 
 
+def _market_data_check(res: CapacityUncertainty, capital: float, confidence: float) -> Check:
+    above = float(np.mean(capital > res.profit_maximizing_capital))
+    grade: Grade = "pass" if above <= 1.0 - confidence else "warn"
+    lo, hi = res.interval(confidence)["profit_maximizing_capital"]
+    return Check(
+        "market_data_error",
+        above,
+        grade,
+        f"with per-asset errors of {res.volatility_error:.0%} on volatility and "
+        f"{res.volume_error:.0%} on volume ({res.effective_assets:.1f} effective assets), "
+        f"deployed capital is above the P&L-maximising capital in {above:.0%} of "
+        f"{res.break_even_capital.size:,} draws; {confidence:.0%} interval of the "
+        f"P&L-maximising capital {lo:,.0f} to {hi:,.0f}",
+    )
+
+
 def audit_backtest(
     *,
     trials: ArrayLike | None = None,
@@ -482,6 +522,8 @@ def audit_backtest(
     trial_max_lag: int = 0,
     cpcv_paths: CPCVPaths | ArrayLike | None = None,
     cpcv_correction: CPCVCorrection | None = None,
+    volatility_error: float = 0.0,
+    volume_error: float = 0.0,
 ) -> AuditReport:
     """Run every applicable check on a backtest and grade the result.
 
@@ -550,6 +592,12 @@ def audit_backtest(
         from 10% to 8% for one that only learns a direction. Needs
         ``cpcv_paths`` from :meth:`~backtest_audit.cpcv.CombinatorialPurgedCV.paths`,
         not a matrix.
+    volatility_error, volume_error:
+        Log standard deviations of per-asset errors in the model's
+        ``volatility`` and ``dollar_volume``. When either is positive the
+        capacity section draws them (:func:`capacity_uncertainty`, 1,000
+        draws from ``seed``) and checks the deployed capital against the
+        P&L-maximising capital across draws (``capacity_confidence``).
     """
     th = thresholds or ReportThresholds()
     if (positions is None) != (returns is None):
@@ -564,6 +612,14 @@ def audit_backtest(
         raise ValueError("capital must be a positive number")
     if not (math.isfinite(th.impact_margin) and th.impact_margin >= 1):
         raise ValueError("thresholds.impact_margin must be a number >= 1")
+    if not 0 < th.capacity_confidence < 1:
+        raise ValueError("thresholds.capacity_confidence must be in (0, 1)")
+    for name, err in (("volatility_error", volatility_error), ("volume_error", volume_error)):
+        if not (math.isfinite(err) and err >= 0):
+            raise ValueError(f"{name} must be a non-negative number")
+    market_error = volatility_error > 0 or volume_error > 0
+    if market_error and slippage is None:
+        raise ValueError("volatility_error and volume_error need slippage and capital")
     if hac_bandwidth not in ("andrews", "newey_west"):
         raise ValueError(f"hac_bandwidth must be 'andrews' or 'newey_west', got {hac_bandwidth!r}")
     if cpcv_correction is not None and cpcv_paths is None:
@@ -572,7 +628,7 @@ def audit_backtest(
         raise ValueError("nothing to audit: pass trials, cpcv_paths, positions/returns or universe")
 
     sections: list[Section] = []
-    overfit = timing = surv = costs = cap = None
+    overfit = timing = surv = costs = cap = unc = None
     cpcv: CPCVAudit | None = None
     if trials is not None:
         overfit = audit_overfitting(
@@ -622,7 +678,18 @@ def audit_backtest(
             capitals=[capital * f for f in _CAPITAL_GRID],
             periods_per_year=periods_per_year,
         )
-        sections.append(_capacity_section(cap, capital, th))
+        if market_error and slippage.has_impact:
+            unc = capacity_uncertainty(
+                positions,
+                returns,
+                slippage,
+                volatility_error=volatility_error,
+                volume_error=volume_error,
+                capital=capital,
+                seed=seed,
+                periods_per_year=periods_per_year,
+            )
+        sections.append(_capacity_section(cap, capital, th, unc))
 
     return AuditReport(
         sections=tuple(sections),
@@ -635,5 +702,6 @@ def audit_backtest(
         survivorship=surv,
         costs=costs,
         capacity=cap,
+        capacity_uncertainty=unc,
         thresholds=th,
     )
