@@ -311,6 +311,9 @@ class CapacityCurve:
     impact_coef:
         ``Y`` of the model the curve was computed with; ``0`` if the model has
         no impact term.
+    impact_half_life:
+        Half-life in bars of the model's impact, ``None`` if impact is gone by
+        the next bar or the model has no impact term.
     """
 
     capitals: NDArray[np.float64]
@@ -325,6 +328,7 @@ class CapacityCurve:
     periods_per_year: float
     impact_exponent: float
     impact_coef: float
+    impact_half_life: float | None
     _moments: _PnlMoments = field(repr=False, compare=False)
     _linear_cost: float = field(repr=False, compare=False)
 
@@ -401,6 +405,7 @@ class CapacityCurve:
             periods_per_year=self.periods_per_year,
             impact_exponent=self.impact_exponent,
             impact_coef=float(impact_coef),
+            impact_half_life=self.impact_half_life,
         )
 
     def impact_sensitivity(
@@ -436,12 +441,49 @@ class CapacityCurve:
             impact_exponent=self.impact_exponent,
         )
 
+    @property
+    def impact_model(self) -> str:
+        """One-line description of the impact model, e.g. for report assumptions."""
+        if self.impact_coef == 0:
+            return "no market impact"
+        beta = self.impact_exponent
+        law = {0.5: "square-root", 1.0: "linear"}.get(beta, f"power {beta:g}")
+        decay = (
+            "gone by the next bar"
+            if self.impact_half_life is None
+            else f"half-life {self.impact_half_life:g} bars"
+        )
+        return f"{law} impact, Y = {self.impact_coef:g}, {decay}"
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-friendly dictionary of the grid, both capacities and the impact model.
+
+        Infinite capacities stay ``inf`` here; :meth:`AuditReport.to_dict
+        <backtest_audit.report.AuditReport.to_dict>` writes them as ``None``.
+        """
+        return {
+            "capitals": self.capitals.tolist(),
+            "sharpe_annualized": self.sharpe_annualized.tolist(),
+            "mean_return_annualized": self.mean_return_annualized.tolist(),
+            "cost_annualized": self.cost_annualized.tolist(),
+            "max_participation": self.max_participation.tolist(),
+            "gross_sharpe_annualized": self.gross_sharpe_annualized,
+            "break_even_capital": self.break_even_capital,
+            "profit_maximizing_capital": self.profit_maximizing_capital,
+            "n_obs": self.n_obs,
+            "periods_per_year": self.periods_per_year,
+            "impact_coef": self.impact_coef,
+            "impact_exponent": self.impact_exponent,
+            "impact_half_life": self.impact_half_life,
+        }
+
     def summary(self) -> str:
         """Human-readable table of net performance against capital."""
         lines = [
             f"Capacity over {self.n_obs} periods: gross Sharpe {self.gross_sharpe_annualized:.2f}, "
             f"break-even capital {self.break_even_capital:,.0f}, "
             f"P&L-maximising capital {self.profit_maximizing_capital:,.0f}.",
+            f"Impact model: {self.impact_model}.",
             "         capital  Sharpe (ann.)  mean return (ann.)  cost (ann.)  max participation",
         ]
         for k, sr, mu, cost, part in zip(
@@ -538,6 +580,7 @@ def capacity_curve(
         periods_per_year=float(periods_per_year),
         impact_exponent=model.impact_exponent,
         impact_coef=model.impact_coef if model.has_impact else 0.0,
+        impact_half_life=model.impact_half_life if model.has_impact else None,
     )
 
 
@@ -551,6 +594,7 @@ def _curve_from_moments(
     periods_per_year: float,
     impact_exponent: float,
     impact_coef: float,
+    impact_half_life: float | None,
 ) -> CapacityCurve:
     beta = impact_exponent
     if moments.mean_g <= 0:
@@ -578,6 +622,7 @@ def _curve_from_moments(
         periods_per_year=periods_per_year,
         impact_exponent=beta,
         impact_coef=impact_coef,
+        impact_half_life=impact_half_life,
         _moments=moments,
         _linear_cost=linear_cost,
     )

@@ -265,8 +265,9 @@ class AuditReport:
     def to_dict(self) -> dict[str, Any]:
         """JSON-friendly dictionary of grades and checks.
 
-        ``overfitting`` and ``cpcv`` hold :meth:`OverfittingAudit.to_dict`
-        and :meth:`CPCVAudit.to_dict` when those sections ran. Non-finite
+        ``overfitting``, ``cpcv`` and ``capacity`` hold
+        :meth:`OverfittingAudit.to_dict`, :meth:`CPCVAudit.to_dict` and
+        :meth:`CapacityCurve.to_dict` when those sections ran. Non-finite
         values (an infinite minimum track record, say) are written as ``None``
         so that the output is strict JSON.
         """
@@ -291,6 +292,7 @@ class AuditReport:
             if self.overfitting is None
             else _finite(self.overfitting.to_dict()),
             "cpcv": None if self.cpcv is None else _finite(self.cpcv.to_dict()),
+            "capacity": None if self.capacity is None else _finite(self.capacity.to_dict()),
             "thresholds": asdict(self.thresholds),
         }
 

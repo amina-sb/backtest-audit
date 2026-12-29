@@ -740,7 +740,9 @@ each trade is executed against what earlier trades left. In the example the
 capacity at a Sharpe ratio of 1 rises to 6.4 million: the forecast's daily
 changes are mostly noise, so its trades often reverse and buy back part of
 their own impact. A strategy that builds positions over several bars loses
-capacity instead (docs/design.md, section 8).
+capacity instead (docs/design.md, section 8). The curve keeps the half-life
+(`curve.impact_half_life`), and the report lists the impact model among its
+assumptions.
 
 ### pandas
 
@@ -871,8 +873,10 @@ tables behind each section; the HTML is a single file with inline CSS and no
 scripts, and also charts, as inline SVG, the out-of-sample rank of the
 in-sample winner over the CSCV splits, the Sharpe ratios of the CPCV paths and
 the Sharpe ratio against execution delay, cost and capital, with the assumed cost, deployed capital and
-break-even marked. `report.to_dict()` is strict JSON. Thresholds live in
-`ReportThresholds`.
+break-even marked. `report.to_dict()` is strict JSON and carries the numbers
+behind the grades: the overfitting audit, the CPCV ensemble and the capacity
+curve with the impact model it assumed (`impact_coef`, `impact_exponent`,
+`impact_half_life`). Thresholds live in `ReportThresholds`.
 
 ### Command line
 
@@ -1014,7 +1018,7 @@ this exact command and checks that the output above is current.
 | `turnover(positions, initial=0.0)` | Traded fraction of capital per bar |
 | `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume, impact_half_life=None)` | Commission + half-spread + square-root impact, optionally decaying over bars; `.cost()` and `.participation()` per bar |
-| `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)`, `.impact_sensitivity()` across impact coefficients |
+| `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)`, `.impact_sensitivity()` across impact coefficients, `.to_dict()` |
 | `audit_backtest(trials=..., cpcv_paths=..., cpcv_correction=None, positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
 | `df.audit` / `s.audit` (after `import backtest_audit.accessor`) | pandas accessors: labelled Sharpe ratios, PSR, MinTRL and haircuts per column, `pbo()`, `overfitting(selected=label)`; `periods_per_year` inferred by `infer_periods_per_year(index)` |
 | `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error |

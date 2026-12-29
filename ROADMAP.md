@@ -16,8 +16,8 @@ accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
 other impact coefficients; 0.8.0 adds the Newey-West bandwidth for the HAC
 errors of the audit.
 
-**Next up:** name the impact half-life in the report card's capacity section
-and its JSON, then a power-law propagator as an alternative kernel.
+**Next up:** a power-law propagator as an alternative to the exponential
+impact kernel.
 
 **Pending:** the release tags v0.1.0 to v0.8.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
@@ -230,8 +230,8 @@ Given the returns of every strategy variant that was tried:
       0.23-0.45 of it (docs/design.md, section 8)
 - [x] Infinite break-even capital when decaying concave impact pays the
       strategy on average, instead of a power of a negative number
-- [ ] Record `impact_half_life` in `CapacityCurve`, the report card's capacity
-      checks and the JSON report
+- [x] Record `impact_half_life` in `CapacityCurve`, the report's assumptions and
+      the JSON report, which now carries the whole capacity curve (#11)
 - [ ] Power-law propagator `(1 + tau) ** -gamma` (`O(T^2 N)` or FFT), the
       kernel Gatheral (2010) allows with concave impact
 

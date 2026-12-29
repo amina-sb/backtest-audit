@@ -553,3 +553,42 @@ def test_impact_that_pays_on_average_has_no_break_even():
     res = capacity_curve(w, r, model, capitals=[1e6])
     assert res.break_even_capital == np.inf
     assert res.profit_maximizing_capital == np.inf
+
+
+def test_capacity_curve_records_the_half_life(panel):
+    w, r, one_bar = panel
+    capitals = [1e6, 1e8]
+    assert capacity_curve(w, r, one_bar, capitals=capitals).impact_half_life is None
+    res = capacity_curve(w, r, replace(one_bar, impact_half_life=5.0), capitals=capitals)
+    assert res.impact_half_life == 5.0
+    assert res.with_impact_coef(0.5).impact_half_life == 5.0
+    assert "half-life 5 bars" in res.summary()
+    # without an impact term the half-life has nothing to act on
+    linear = SlippageModel(fixed_bps=1.0, impact_half_life=5.0)
+    assert capacity_curve(w, r, linear, capitals=capitals).impact_half_life is None
+
+
+def test_impact_model_description(panel):
+    w, r, one_bar = panel
+    capitals = [1e6]
+    assert capacity_curve(w, r, one_bar, capitals=capitals).impact_model == (
+        f"square-root impact, Y = {one_bar.impact_coef:g}, gone by the next bar"
+    )
+    linear = replace(one_bar, impact_exponent=1.0, impact_coef=0.8, impact_half_life=2.5)
+    assert capacity_curve(w, r, linear, capitals=capitals).impact_model == (
+        "linear impact, Y = 0.8, half-life 2.5 bars"
+    )
+    no_impact = SlippageModel(fixed_bps=2.0)
+    assert capacity_curve(w, r, no_impact, capitals=capitals).impact_model == "no market impact"
+
+
+def test_capacity_curve_to_dict(panel):
+    w, r, one_bar = panel
+    res = capacity_curve(w, r, replace(one_bar, impact_half_life=3.0), capitals=[1e6, 1e8])
+    d = res.to_dict()
+    assert d["capitals"] == [1e6, 1e8]
+    assert d["sharpe_annualized"] == pytest.approx(res.sharpe_annualized.tolist())
+    assert d["profit_maximizing_capital"] == pytest.approx(res.profit_maximizing_capital)
+    assert d["impact_half_life"] == 3.0
+    assert d["impact_exponent"] == 0.5
+    assert all(isinstance(v, list) for k, v in d.items() if k in ("capitals", "cost_annualized"))

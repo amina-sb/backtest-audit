@@ -2470,8 +2470,12 @@ columns) and differ only in markup, so Markdown and HTML cannot drift apart.
 - *Strict JSON.* `to_dict()` writes non-finite values (an infinite MinTRL) as
   `null`, since `NaN` and `Infinity` are not JSON and break other parsers. It
   embeds the overfitting audit's own `to_dict()` (PBO, OOS loss probability,
-  standard errors, the interval) so that the JSON carries the numbers, not
-  only the grades.
+  standard errors, the interval), the CPCV ensemble's and the capacity
+  curve's, so that the JSON carries the numbers, not only the grades. The
+  capacity block names the impact model (coefficient, exponent, half-life):
+  a decaying-impact capacity can be several times the one-bar figure in
+  either direction (section 8), so a capacity without its model is not
+  comparable across runs. An infinite break-even capital becomes `null`.
 
 ### Charts
 
