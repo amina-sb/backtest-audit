@@ -2400,6 +2400,97 @@ capital at `Y`, because both are `K_be / 2.25` (`(1 + beta) ** (-1 / beta)` and
 `1.5 ** (-1 / beta)` agree at `beta = 0.5`). The README report shows it: 11.3
 million twice.
 
+### Per-asset errors in `sigma` and `V`
+
+A common scale error in `sigma` or `V` is a change in `Y` (above), but each
+asset's volatility and volume are estimated separately and their errors
+differ. `capacity_uncertainty` draws a factor `e_i` on asset `i`'s
+volatility and `f_i` on its volume, independent across assets and constant
+over time, and reports every capacity in each draw.
+
+**Exact per draw.** Asset `i`'s displacement per unit of `K ** beta` is
+`Y sigma_i (|dw_i| / V_i) ** beta`, so the factors scale it by
+`c_i = e_i f_i ** -beta`. The cost of the decay kernels is linear in the
+displacements and filtered asset by asset, so asset `i`'s impact column
+`b_i[t]` scales by `c_i` with or without decay, and a draw's impact series is
+`b[t] = sum_i c_i b_i[t]`. Its moments are
+
+```
+mean(b)    = c' m          (m_i = mean(b_i))
+var(b)     = c' S c        (S = covariance matrix of the b_i)
+cov(h, b)  = c' k          (k_i = cov(h, b_i))
+```
+
+so one pass over the data gives `m`, `S` and `k`, and each draw costs
+`O(N^2)` (or `O(T N)` through `b` directly when there are more assets than
+bars) instead of a re-run of the cost model. The tests check draws against
+`capacity_curve` with the scaled `volatility` and `dollar_volume`, with no
+decay, a half-life and a power law, and that one asset's break-even capital
+moves by exactly `c ** (-1 / beta)`.
+
+**Mean-one errors.** The factors are lognormal with `E[e] = E[f] = 1`: the
+inputs are taken as unbiased estimates, which is what a forecast of
+volatility or average volume aims for. The impact factor is then not mean
+one. With log standard deviations `s_sigma` and `s_V`,
+
+```
+log c ~ N(mu, s^2),   mu = -s_sigma^2 / 2 + beta s_V^2 / 2,   s^2 = s_sigma^2 + beta^2 s_V^2
+E[c]  = exp(mu + s^2 / 2) = exp(beta (1 + beta) s_V^2 / 2)
+```
+
+Volatility enters impact linearly, so its errors average out; volume enters
+as `V ** -beta`, which is convex, so unbiased volume estimates understate the
+expected impact (Jensen's inequality). Median-unbiased factors (`log e` and
+`log f` with mean zero) were considered: they make a single asset's capacity
+median-unbiased, but on a wide universe the impact averages to `E[c]` either
+way, and the mean-one convention states the assumption about the inputs
+rather than about the output.
+
+**Wide universes.** With weights `w_i = m_i / sum_j m_j`, the mean impact is
+`sum_j m_j * sum_i w_i c_i`. For independent factors the weighted average has
+mean `E[c]` and relative variance `(exp(s^2) - 1) sum_i w_i^2`. Writing
+`N_eff = 1 / sum_i w_i^2 = (sum m_i)^2 / sum m_i^2` (the inverse Herfindahl
+index of the impact cost, reported as `effective_assets`) and taking logs,
+
+```
+median K_be  ~ K_be E[c] ** (-1 / beta) = K_be exp(-(1 + beta) s_V^2 / 2)
+sd(log K_be) ~ sqrt((exp(s^2) - 1) / N_eff) / beta
+```
+
+since `K_be = (mean(h) / mean(b)) ** (1 / beta)` and `mean(h)` does not
+depend on the factors. `break_even_approximation()` returns both; on 200
+assets it agrees with 4,000 draws to 0.2% on the median and 1-2% on the
+spread for `beta` 0.5 and 1.
+
+`benchmarks/capacity_uncertainty.py` measures it on universes of 1 to 500
+assets (2,520 bars, volume spread lognormally with log sd 1 across assets,
+`s_sigma = 0.25`, `s_V = 0.5`, square-root law, 4,000 draws). Break-even
+capital as a multiple of the nominal one:
+
+| `N` | effective assets | median | 5-95% band | approximation |
+|----:|-----------------:|-------:|-----------:|--------------:|
+| 1   | 1.0   | 0.93 | 0.30 - 3.00 | 0.83, 0.25 - 2.75 |
+| 5   | 4.4   | 0.85 | 0.48 - 1.51 | 0.83, 0.47 - 1.47 |
+| 20  | 15.5  | 0.84 | 0.62 - 1.13 | 0.83, 0.61 - 1.12 |
+| 100 | 82.1  | 0.83 | 0.73 - 0.94 | 0.83, 0.73 - 0.95 |
+| 500 | 368.5 | 0.83 | 0.78 - 0.88 | 0.83, 0.78 - 0.88 |
+
+Two things follow. The band narrows like `1 / sqrt(N_eff)`, and `N_eff` is
+smaller than `N` when liquidity is spread out (82 of 100), because the
+illiquid names carry most of the cost. The shift does not narrow: with 50%
+volume errors a diversified strategy's capacity is 17% below its nominal
+value at any universe size. For a single asset the approximation is poor
+(the median there is `exp(-mu / beta)`, 0.94), which is expected of an
+average over one term.
+
+Errors that vary from bar to bar within an asset are not drawn. They would
+break the per-asset factorisation (each draw would need the cost model
+again, `O(T N)`), and an error that is independent across bars averages out
+over a long backtest faster than one that persists; a persistent per-asset
+error is the one that moves capacity. Errors correlated across assets (a
+whole sector's volume misestimated) sit between the two cases already
+covered: the common part acts like `Y`, the rest like independent factors.
+
 ### Alternatives considered
 
 - *Re-running the backtest at each capital* gives the same numbers on a grid at
@@ -2432,8 +2523,8 @@ million twice.
   their calibration. Uncertainty in `Y` is handled exactly (above). A scale
   error common to all of `sigma` acts exactly like one in `Y`, and one common
   to all of `V` moves every capacity by the same factor (capacity is
-  proportional to `V`); errors that differ across assets or bars are not
-  covered.
+  proportional to `V`); errors that differ across assets are drawn by
+  `capacity_uncertainty` (above), errors that vary from bar to bar are not.
 
 ## 9. Report card (`report.py`, `render.py`)
 

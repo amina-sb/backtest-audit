@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `capacity_uncertainty(positions, returns, model, volatility_error=...,
+  volume_error=...)`: break-even, P&L-maximising capacity, capacity at a
+  target Sharpe ratio and the Sharpe ratio at a capital under independent,
+  mean-one lognormal errors in each asset's `sigma` and `V`. Every draw is
+  exact (per-asset impact moments, no re-run), with or without decay.
+  `CapacityUncertainty.interval()`, `.summary()`, `.effective_assets` and
+  `.break_even_approximation()` for wide universes.
+- `benchmarks/capacity_uncertainty.py`: with 50% volume errors the median
+  break-even capital is 17% below nominal at any universe size; the 5-95%
+  band narrows from 0.30-3.00 times nominal on one asset to 0.78-0.88 on 500
+  (docs/design.md, section 8).
+
 ## [0.9.0] - 2026-12-29
 
 Market impact that decays over time instead of vanishing by the next bar,

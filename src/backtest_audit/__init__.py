@@ -93,9 +93,11 @@ from backtest_audit.sharpe import (
 )
 from backtest_audit.slippage import (
     CapacityCurve,
+    CapacityUncertainty,
     ImpactSensitivity,
     SlippageModel,
     capacity_curve,
+    capacity_uncertainty,
 )
 from backtest_audit.stats import (
     ReturnMoments,
@@ -123,6 +125,7 @@ __all__ = [
     "CPCVPaths",
     "CPCVSplit",
     "CapacityCurve",
+    "CapacityUncertainty",
     "Check",
     "CombinatorialPurgedCV",
     "CostSensitivity",
@@ -151,6 +154,7 @@ __all__ = [
     "bootstrap_haircut_sharpe_ratios",
     "bootstrap_maxt_adjusted_pvalues",
     "capacity_curve",
+    "capacity_uncertainty",
     "circular_block_bootstrap_indices",
     "cost_sensitivity",
     "deannualize_sharpe",

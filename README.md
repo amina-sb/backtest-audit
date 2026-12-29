@@ -672,7 +672,7 @@ and `capacity_curve` reports the net Sharpe ratio at each level of capital:
 
 ```python
 import numpy as np
-from backtest_audit import SlippageModel, capacity_curve
+from backtest_audit import SlippageModel, capacity_curve, capacity_uncertainty
 
 # 20 stocks, 6 years of daily data. A slow-moving forecast predicts next-day
 # returns weakly (information coefficient 0.02).
@@ -696,6 +696,10 @@ curve = capacity_curve(positions, returns, model, capitals=[1e6, 1e7, 1e8, 1e9])
 print(curve.summary())
 print(f"capital at which the net Sharpe ratio falls to 1: {curve.capacity(1.0):,.0f}")
 sensitivity = curve.impact_sensitivity(capital=1e7, target_sharpe=1.0)
+uncertainty = capacity_uncertainty(
+    positions, returns, model, volatility_error=0.25, volume_error=0.5,
+    capital=1e7, target_sharpe=1.0, seed=0,
+)
 ```
 
 ```text
@@ -746,6 +750,27 @@ power law better than an exponential: `impact_decay_exponent=0.5` leaves
 example gives 7.0 million. The curve keeps either parameter
 (`curve.impact_half_life`, `curve.impact_decay_exponent`), and the report
 lists the impact model among its assumptions.
+
+`sigma` and `V` are estimates too. A scale error common to every asset acts
+like a change in `Y`, but errors that differ across assets do not cancel:
+`capacity_uncertainty` draws mean-one lognormal errors per asset and gives
+every capacity exactly in each draw. With 25% errors on volatility and 50% on
+volume, `print(uncertainty.summary())` shows
+
+```text
+Capacity under per-asset errors, 1000 draws (log sd 0.25 on volatility, 0.5 on volume).
+Impact cost spread over 16.1 effective assets.
+                                   nominal          median                     90% interval
+  break-even capital            95,423,856      80,903,379      59,104,364 -    107,588,850
+  P&L-maximising capital        42,410,603      35,957,057      26,268,606 -     47,817,267
+  capacity at SR 1.00            5,594,567       4,743,170       3,465,148 -      6,307,793
+  Sharpe at 10,000,000                0.89            0.86            0.78 -           0.92
+```
+
+The median is 15% below the nominal capacity even though every error has mean
+one: impact is convex in `1 / V`, so unbiased volume estimates understate the
+expected cost. On a wide universe the spread shrinks with the number of assets
+the cost is spread over, the shift does not (docs/design.md, section 8).
 
 ### pandas
 
@@ -1023,6 +1048,7 @@ this exact command and checks that the output above is current.
 | `cost_sensitivity(positions, returns, costs_bps=...)` | Net Sharpe ratio vs one-way cost, turnover, holding period, break-even cost |
 | `SlippageModel(fixed_bps, spread, volatility, dollar_volume, impact_half_life=None, impact_decay_exponent=None)` | Commission + half-spread + square-root impact, optionally decaying over bars (exponentially or as a power law); `.cost()` and `.participation()` per bar |
 | `capacity_curve(positions, returns, model, capitals=...)` | Net Sharpe ratio vs capital, break-even and P&L-maximising capital, `.capacity(target_sharpe)`, `.impact_sensitivity()` across impact coefficients, `.to_dict()` |
+| `capacity_uncertainty(positions, returns, model, volatility_error=0.0, volume_error=0.0, n_draws=1000, capital=None, target_sharpe=None, seed=None)` | Capacities under random per-asset errors in `sigma` and `V`, exact in each draw; `.interval(level)`, `.summary()`, `.break_even_approximation()` for wide universes |
 | `audit_backtest(trials=..., cpcv_paths=..., cpcv_correction=None, positions=..., returns=..., universe=..., slippage=..., capital=...)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
 | `df.audit` / `s.audit` (after `import backtest_audit.accessor`) | pandas accessors: labelled Sharpe ratios, PSR, MinTRL and haircuts per column, `pbo()`, `overfitting(selected=label)`; `periods_per_year` inferred by `infer_periods_per_year(index)` |
 | `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error |
