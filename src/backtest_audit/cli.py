@@ -213,6 +213,21 @@ def _parser() -> argparse.ArgumentParser:
         help="let the impact of a trade decay like (1 + lag) ** -GAMMA instead (power-law "
         "propagator); not combined with --impact-half-life",
     )
+    g.add_argument(
+        "--volatility-error",
+        type=float,
+        default=0.0,
+        metavar="SD",
+        help="log standard deviation of each asset's error in --volatility; with "
+        "--volume-error, the capacity section checks the capital across draws of such errors",
+    )
+    g.add_argument(
+        "--volume-error",
+        type=float,
+        default=0.0,
+        metavar="SD",
+        help="log standard deviation of each asset's error in --dollar-volume",
+    )
 
     g = p.add_argument_group("universe")
     g.add_argument(
@@ -315,6 +330,14 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
             parser.error(f"--impact-decay-exponent must be a positive number, got {gamma:g}")
         if h is not None:
             parser.error("give --impact-half-life or --impact-decay-exponent, not both")
+    for flag, err in (
+        ("--volatility-error", args.volatility_error),
+        ("--volume-error", args.volume_error),
+    ):
+        if not (math.isfinite(err) and err >= 0):
+            parser.error(f"{flag} must be a non-negative number, got {err:g}")
+        if err > 0 and args.capital is None:
+            parser.error(f"{flag} is only used with --capital")
 
     kw: dict[str, Any] = {}
     if args.trials is not None:
@@ -350,6 +373,8 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
                 impact_decay_exponent=args.impact_decay_exponent,
             )
             kw["capital"] = args.capital
+            kw["volatility_error"] = args.volatility_error
+            kw["volume_error"] = args.volume_error
     if args.universe is not None:
         kw["universe"] = _read(args.universe).values
     return kw
