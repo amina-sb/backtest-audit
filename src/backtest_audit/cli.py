@@ -206,6 +206,13 @@ def _parser() -> argparse.ArgumentParser:
         help="let the impact of a trade decay by half every BARS bars instead of vanishing "
         "by the next bar, so later trades are executed against what is left of it",
     )
+    g.add_argument(
+        "--impact-decay-exponent",
+        type=float,
+        metavar="GAMMA",
+        help="let the impact of a trade decay like (1 + lag) ** -GAMMA instead (power-law "
+        "propagator); not combined with --impact-half-life",
+    )
 
     g = p.add_argument_group("universe")
     g.add_argument(
@@ -300,6 +307,14 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
             parser.error("--impact-half-life is only used with --capital")
         if not (math.isfinite(h) and h > 0):
             parser.error(f"--impact-half-life must be a positive number of bars, got {h:g}")
+    gamma = args.impact_decay_exponent
+    if gamma is not None:
+        if args.capital is None:
+            parser.error("--impact-decay-exponent is only used with --capital")
+        if not (math.isfinite(gamma) and gamma > 0):
+            parser.error(f"--impact-decay-exponent must be a positive number, got {gamma:g}")
+        if h is not None:
+            parser.error("give --impact-half-life or --impact-decay-exponent, not both")
 
     kw: dict[str, Any] = {}
     if args.trials is not None:
@@ -332,6 +347,7 @@ def _inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict[s
                 dollar_volume=_aligned(args.dollar_volume, positions, allow_single_row=True).values,
                 impact_coef=args.impact_coef,
                 impact_half_life=args.impact_half_life,
+                impact_decay_exponent=args.impact_decay_exponent,
             )
             kw["capital"] = args.capital
     if args.universe is not None:
