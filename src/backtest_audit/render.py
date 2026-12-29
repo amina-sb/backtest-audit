@@ -236,6 +236,8 @@ def _assumptions(report: AuditReport) -> list[str]:
         out.append(f"assumed one-way cost {report.cost_bps:g} bps")
     if report.capital is not None:
         out.append(f"deployed capital {report.capital:,.0f}")
+    if report.capacity is not None:
+        out.append(report.capacity.impact_model)
     return out
 
 

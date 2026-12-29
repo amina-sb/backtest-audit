@@ -97,7 +97,15 @@ def test_markdown_states_assumptions(full_report):
     md = full_report.to_markdown()
     assert "assumed one-way cost 5 bps" in md
     assert "deployed capital 10,000,000" in md
+    assert "square-root impact, Y = 1, gone by the next bar" in md
     assert "HAC Sharpe-ratio standard errors" not in md
+
+
+def test_assumptions_name_the_impact_half_life(full_report):
+    k = full_report.capacity
+    rep = replace(full_report, capacity=replace(k, impact_half_life=2.5))
+    assert "square-root impact, Y = 1, half-life 2.5 bars" in rep.to_markdown()
+    assert "square-root impact, Y = 1, half-life 2.5 bars" in rep.to_html()
 
 
 def test_footer_states_the_shared_edge_threshold(full_report):
