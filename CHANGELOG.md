@@ -19,6 +19,12 @@ All notable changes to this project are documented here. The format follows
   break-even capital is 17% below nominal at any universe size; the 5-95%
   band narrows from 0.30-3.00 times nominal on one asset to 0.78-0.88 on 500
   (docs/design.md, section 8).
+- `audit_backtest(..., volatility_error=..., volume_error=...)` and
+  `--volatility-error` / `--volume-error`: a `market_data_error` check in the
+  capacity section warns when the deployed capital is above the
+  P&L-maximising capital in more than 5% of the draws
+  (`ReportThresholds.capacity_confidence`); `capacity_uncertainty` in the
+  JSON report (`CapacityUncertainty.to_dict()`). Off by default.
 
 ## [0.9.0] - 2026-12-29
 
