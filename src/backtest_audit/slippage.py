@@ -342,6 +342,8 @@ class CapacityCurve:
     impact_half_life:
         Half-life in bars of the model's impact, ``None`` if impact is gone by
         the next bar or the model has no impact term.
+    impact_decay_exponent:
+        ``gamma`` of the model's power-law propagator, ``None`` without one.
     """
 
     capitals: NDArray[np.float64]
@@ -357,6 +359,7 @@ class CapacityCurve:
     impact_exponent: float
     impact_coef: float
     impact_half_life: float | None
+    impact_decay_exponent: float | None
     _moments: _PnlMoments = field(repr=False, compare=False)
     _linear_cost: float = field(repr=False, compare=False)
 
@@ -434,6 +437,7 @@ class CapacityCurve:
             impact_exponent=self.impact_exponent,
             impact_coef=float(impact_coef),
             impact_half_life=self.impact_half_life,
+            impact_decay_exponent=self.impact_decay_exponent,
         )
 
     def impact_sensitivity(
@@ -476,11 +480,12 @@ class CapacityCurve:
             return "no market impact"
         beta = self.impact_exponent
         law = {0.5: "square-root", 1.0: "linear"}.get(beta, f"power {beta:g}")
-        decay = (
-            "gone by the next bar"
-            if self.impact_half_life is None
-            else f"half-life {self.impact_half_life:g} bars"
-        )
+        if self.impact_half_life is not None:
+            decay = f"half-life {self.impact_half_life:g} bars"
+        elif self.impact_decay_exponent is not None:
+            decay = f"decaying like (1 + lag) ** -{self.impact_decay_exponent:g}"
+        else:
+            decay = "gone by the next bar"
         return f"{law} impact, Y = {self.impact_coef:g}, {decay}"
 
     def to_dict(self) -> dict[str, Any]:
@@ -503,6 +508,7 @@ class CapacityCurve:
             "impact_coef": self.impact_coef,
             "impact_exponent": self.impact_exponent,
             "impact_half_life": self.impact_half_life,
+            "impact_decay_exponent": self.impact_decay_exponent,
         }
 
     def summary(self) -> str:
@@ -609,6 +615,7 @@ def capacity_curve(
         impact_exponent=model.impact_exponent,
         impact_coef=model.impact_coef if model.has_impact else 0.0,
         impact_half_life=model.impact_half_life if model.has_impact else None,
+        impact_decay_exponent=model.impact_decay_exponent if model.has_impact else None,
     )
 
 
@@ -623,6 +630,7 @@ def _curve_from_moments(
     impact_exponent: float,
     impact_coef: float,
     impact_half_life: float | None,
+    impact_decay_exponent: float | None,
 ) -> CapacityCurve:
     beta = impact_exponent
     if moments.mean_g <= 0:
@@ -651,6 +659,7 @@ def _curve_from_moments(
         impact_exponent=beta,
         impact_coef=impact_coef,
         impact_half_life=impact_half_life,
+        impact_decay_exponent=impact_decay_exponent,
         _moments=moments,
         _linear_cost=linear_cost,
     )

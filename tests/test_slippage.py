@@ -680,3 +680,14 @@ def test_decay_exponent_validation(gamma):
 def test_half_life_and_decay_exponent_are_exclusive():
     with pytest.raises(ValueError, match="not both"):
         _power(0.5, impact_half_life=3.0)
+
+
+def test_capacity_curve_records_the_decay_exponent(panel):
+    w, r, one_bar = panel
+    res = capacity_curve(w, r, replace(one_bar, impact_decay_exponent=0.7), capitals=[1e6])
+    assert res.impact_decay_exponent == 0.7
+    assert res.impact_half_life is None
+    assert res.with_impact_coef(2.0).impact_decay_exponent == 0.7
+    assert res.impact_model.endswith("decaying like (1 + lag) ** -0.7")
+    assert res.to_dict()["impact_decay_exponent"] == 0.7
+    assert capacity_curve(w, r, one_bar, capitals=[1e6]).to_dict()["impact_decay_exponent"] is None
