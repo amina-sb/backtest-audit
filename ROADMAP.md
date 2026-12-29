@@ -16,8 +16,8 @@ accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
 other impact coefficients; 0.8.0 adds the Newey-West bandwidth for the HAC
 errors of the audit; 0.9.0 adds market impact that decays over time.
 
-**Next up:** the capacity band under per-asset errors in the report card and
-the command line.
+**Next up:** release 0.10.0 (capacity under per-asset market-data errors),
+then the ideas below.
 
 **Pending:** the release tags v0.1.0 to v0.9.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
@@ -246,7 +246,10 @@ Given the returns of every strategy variant that was tried:
       mean-one volume errors lower capacity by `exp(-(1 + beta) s_V^2 / 2)`
       at any universe size, the spread shrinks like `1 / sqrt(N_eff)` (#12,
       docs/design.md section 8)
-- [ ] Report card and CLI: capacity band under per-asset errors
+- [x] Report card and CLI: `market_data_error` check of the deployed capital
+      across draws (`volatility_error=`, `volume_error=`,
+      `--volatility-error`, `--volume-error`), summary in the JSON report
+      (docs/design.md section 9)
 
 ## Ideas (post-MVP)
 

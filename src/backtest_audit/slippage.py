@@ -646,6 +646,33 @@ class CapacityUncertainty:
             out["sharpe_annualized"] = (float(lo), float(hi))
         return out
 
+    def to_dict(self, level: float = 0.9) -> dict[str, Any]:
+        """JSON-friendly summary: the error model, nominal values, medians and intervals.
+
+        The draws themselves are left out; infinite capacities stay ``inf``.
+        """
+        intervals = self.interval(level)
+        out: dict[str, Any] = {
+            "volatility_error": self.volatility_error,
+            "volume_error": self.volume_error,
+            "n_draws": int(self.break_even_capital.size),
+            "effective_assets": self.effective_assets,
+            "level": level,
+            "capital": self.capital,
+            "target_sharpe": self.target_sharpe,
+        }
+        nominal = {
+            "break_even_capital": self.nominal_break_even_capital,
+            "profit_maximizing_capital": self.nominal_break_even_capital
+            * (1.0 + self.impact_exponent) ** (-1.0 / self.impact_exponent),
+            "capacity": self.nominal_capacity,
+            "sharpe_annualized": self.nominal_sharpe_annualized,
+        }
+        for key, (lo, hi) in intervals.items():
+            median = float(np.quantile(getattr(self, key), 0.5, method="inverted_cdf"))
+            out[key] = {"nominal": nominal[key], "median": median, "lower": lo, "upper": hi}
+        return out
+
     def summary(self, level: float = 0.9) -> str:
         """Human-readable table: nominal value, median and central interval."""
         rows = [

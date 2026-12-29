@@ -850,6 +850,22 @@ def test_interval_and_summary(panel):
     }
 
 
+def test_capacity_uncertainty_to_dict(panel):
+    w, r, model = panel
+    res = capacity_uncertainty(
+        w, r, model, volume_error=0.5, n_draws=200, seed=0, target_sharpe=0.5
+    )
+    d = res.to_dict()
+    assert d["n_draws"] == 200 and d["volume_error"] == 0.5 and d["capital"] is None
+    assert set(d) >= {"break_even_capital", "profit_maximizing_capital", "capacity"}
+    assert "sharpe_annualized" not in d
+    be = d["break_even_capital"]
+    assert be["nominal"] == res.nominal_break_even_capital
+    assert (be["lower"], be["upper"]) == res.interval()["break_even_capital"]
+    assert be["lower"] <= be["median"] <= be["upper"]
+    assert d["capacity"]["nominal"] == pytest.approx(res.nominal_capacity)
+
+
 @pytest.mark.parametrize(
     "kwargs, match",
     [

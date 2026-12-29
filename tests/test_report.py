@@ -210,6 +210,79 @@ def test_capacity_is_in_the_json(cross_section, momentum):
     assert audit_backtest(positions=pos, returns=ret).to_dict()["capacity"] is None
 
 
+def test_market_data_error_check(cross_section):
+    w, r, model = cross_section
+
+    def run(capital, **kw):
+        return audit_backtest(
+            positions=w,
+            returns=r,
+            slippage=model,
+            capital=capital,
+            volatility_error=0.25,
+            volume_error=0.5,
+            **kw,
+        )
+
+    rep = run(1e6)
+    unc = rep.capacity_uncertainty
+    assert unc is not None and unc.break_even_capital.size == 1_000
+    check = {c.name: c for c in rep.section("capacity").checks}["market_data_error"]
+    assert check.grade == "pass" and check.value == 0.0
+    assert "25% on volatility and 50% on volume" in check.detail
+
+    # at the nominal P&L-maximising capital most draws are below it: mean-one
+    # volume errors raise the expected impact
+    opt = rep.capacity.profit_maximizing_capital
+    above = {c.name: c for c in run(opt).section("capacity").checks}["market_data_error"]
+    assert above.grade == "warn"
+    assert above.value == pytest.approx(np.mean(opt > unc.profit_maximizing_capital))
+    assert above.value > 0.5
+
+    # the threshold is the share of draws allowed above it, and the detail
+    # names the capital that passes
+    floor = np.quantile(unc.profit_maximizing_capital, 0.1, method="inverted_cdf")
+    th = ReportThresholds(capacity_confidence=0.9)
+    at_floor = {c.name: c for c in run(floor, thresholds=th).section("capacity").checks}
+    assert at_floor["market_data_error"].grade == "pass"
+    assert f"at least {floor:,.0f} in 90% of them" in at_floor["market_data_error"].detail
+    above_floor = {c.name: c for c in run(1.01 * floor, thresholds=th).section("capacity").checks}
+    assert above_floor["market_data_error"].grade == "warn"
+
+    d = json.loads(json.dumps(rep.to_dict(), allow_nan=False))["capacity_uncertainty"]
+    assert d["volume_error"] == 0.5 and d["n_draws"] == 1_000
+    assert d["sharpe_annualized"]["nominal"] == pytest.approx(rep.capacity.at(1e6))
+
+
+def test_market_data_error_needs_a_capacity_section(cross_section, momentum):
+    w, r, model = cross_section
+    rep = audit_backtest(positions=w, returns=r, slippage=model, capital=1e6)
+    assert rep.capacity_uncertainty is None
+    assert rep.to_dict()["capacity_uncertainty"] is None
+    pos, ret = momentum
+    with pytest.raises(ValueError, match="need slippage"):
+        audit_backtest(positions=pos, returns=ret, volume_error=0.5)
+    with pytest.raises(ValueError, match="volume_error"):
+        audit_backtest(positions=w, returns=r, slippage=model, capital=1e6, volume_error=-1)
+    with pytest.raises(ValueError, match="capacity_confidence"):
+        audit_backtest(
+            positions=w,
+            returns=r,
+            slippage=model,
+            capital=1e6,
+            thresholds=ReportThresholds(capacity_confidence=1.0),
+        )
+    # no impact term: nothing to draw, no check
+    rep = audit_backtest(
+        positions=pos,
+        returns=ret,
+        slippage=SlippageModel(fixed_bps=0.1),
+        capital=1e6,
+        volume_error=0.5,
+    )
+    assert rep.capacity_uncertainty is None
+
+
 def test_impact_margin_below_one_is_rejected(cross_section):
     w, r, model = cross_section
     with pytest.raises(ValueError, match="impact_margin"):
