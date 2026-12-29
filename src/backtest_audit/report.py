@@ -485,7 +485,10 @@ def _impact_check(curve: CapacityCurve, capital: float, margin: float) -> Check:
 def _market_data_check(res: CapacityUncertainty, capital: float, confidence: float) -> Check:
     above = float(np.mean(capital > res.profit_maximizing_capital))
     grade: Grade = "pass" if above <= 1.0 - confidence else "warn"
-    lo, hi = res.interval(confidence)["profit_maximizing_capital"]
+    # the capital that stays at or below the P&L-maximising one in `confidence` of draws
+    floor = float(
+        np.quantile(res.profit_maximizing_capital, 1.0 - confidence, method="inverted_cdf")
+    )
     return Check(
         "market_data_error",
         above,
@@ -493,8 +496,8 @@ def _market_data_check(res: CapacityUncertainty, capital: float, confidence: flo
         f"with per-asset errors of {res.volatility_error:.0%} on volatility and "
         f"{res.volume_error:.0%} on volume ({res.effective_assets:.1f} effective assets), "
         f"deployed capital is above the P&L-maximising capital in {above:.0%} of "
-        f"{res.break_even_capital.size:,} draws; {confidence:.0%} interval of the "
-        f"P&L-maximising capital {lo:,.0f} to {hi:,.0f}",
+        f"{res.break_even_capital.size:,} draws; it is at least {floor:,.0f} in "
+        f"{confidence:.0%} of them",
     )
 
 

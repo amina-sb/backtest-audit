@@ -239,11 +239,15 @@ def test_market_data_error_check(cross_section):
     assert above.value == pytest.approx(np.mean(opt > unc.profit_maximizing_capital))
     assert above.value > 0.5
 
-    # the threshold is the share of draws allowed above it
-    lo = unc.interval(0.9)["profit_maximizing_capital"][0]
+    # the threshold is the share of draws allowed above it, and the detail
+    # names the capital that passes
+    floor = np.quantile(unc.profit_maximizing_capital, 0.1, method="inverted_cdf")
     th = ReportThresholds(capacity_confidence=0.9)
-    loose = {c.name: c for c in run(0.99 * lo, thresholds=th).section("capacity").checks}
-    assert loose["market_data_error"].grade == "pass"
+    at_floor = {c.name: c for c in run(floor, thresholds=th).section("capacity").checks}
+    assert at_floor["market_data_error"].grade == "pass"
+    assert f"at least {floor:,.0f} in 90% of them" in at_floor["market_data_error"].detail
+    above_floor = {c.name: c for c in run(1.01 * floor, thresholds=th).section("capacity").checks}
+    assert above_floor["market_data_error"].grade == "warn"
 
     d = json.loads(json.dumps(rep.to_dict(), allow_nan=False))["capacity_uncertainty"]
     assert d["volume_error"] == 0.5 and d["n_draws"] == 1_000
