@@ -16,6 +16,12 @@ All notable changes to this project are documented here. The format follows
   `K ** beta`, so the capacity curve, break-even capital and
   `with_impact_coef` stay exact.
 - `--impact-half-life BARS` on the command line.
+- `CapacityCurve.impact_half_life` and `CapacityCurve.impact_model`, a
+  one-line description of the impact model; the report lists it among its
+  assumptions.
+- `CapacityCurve.to_dict()`, embedded as `capacity` in `AuditReport.to_dict()`
+  and so in `--format json`: the capital grid, both capacities and the impact
+  parameters. Before, the JSON had only the graded capacity checks.
 - `benchmarks/transient_impact.py`: capacity by half-life for three trading
   styles. Strategies whose trades flip sign gain 1.1-3.3 times the one-bar
   capacity; one that builds positions over about ten bars keeps 0.23-0.45 of
