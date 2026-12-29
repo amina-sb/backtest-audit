@@ -674,9 +674,9 @@ class CapacityUncertainty:
         keys = [k for k in keys if k in intervals]
         pct = f"{level:.0%}"
         lines = [
-            f"Capacity under per-asset errors over {self.break_even_capital.size} draws "
-            f"(log sd {self.volatility_error:g} on volatility, {self.volume_error:g} on volume; "
-            f"impact spread over {self.effective_assets:.1f} effective assets):",
+            f"Capacity under per-asset errors, {self.break_even_capital.size} draws "
+            f"(log sd {self.volatility_error:g} on volatility, {self.volume_error:g} on volume).",
+            f"Impact cost spread over {self.effective_assets:.1f} effective assets.",
             f"  {'':<24}  {'nominal':>14}  {'median':>14}  {pct + ' interval':>31}",
         ]
         for (name, nominal, draws, fmt), key in zip(rows, keys, strict=True):
