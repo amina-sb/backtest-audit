@@ -1,5 +1,6 @@
 import json
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -183,6 +184,30 @@ def test_impact_coefficient_check_uses_the_pessimistic_coefficient(cross_section
     # a margin of 1 asks the same question as the deployed-capital check
     assert checks(1.01 * worse, impact_margin=1.0)["impact_coefficient"].grade == "pass"
     assert checks(1.01 * opt, impact_margin=1.0)["impact_coefficient"].grade == "warn"
+
+
+def test_capacity_is_in_the_json(cross_section, momentum):
+    w, r, model = cross_section
+    rep = audit_backtest(
+        positions=w, returns=r, slippage=replace(model, impact_half_life=5.0), capital=1e7
+    )
+    d = json.loads(json.dumps(rep.to_dict(), allow_nan=False))["capacity"]
+    assert d["impact_half_life"] == 5.0
+    assert d["capitals"] == pytest.approx(rep.capacity.capitals.tolist())
+    assert d["break_even_capital"] == pytest.approx(rep.capacity.break_even_capital)
+
+    # no impact term: break-even is infinite and participation unknown
+    pos, ret = momentum
+    rep = audit_backtest(
+        positions=pos, returns=ret, slippage=SlippageModel(fixed_bps=0.1), capital=1e6
+    )
+    assert math.isinf(rep.capacity.break_even_capital)
+    d = json.loads(json.dumps(rep.to_dict(), allow_nan=False))["capacity"]
+    assert d["break_even_capital"] is None
+    assert d["max_participation"] == [None] * len(d["capitals"])
+    assert d["impact_half_life"] is None
+
+    assert audit_backtest(positions=pos, returns=ret).to_dict()["capacity"] is None
 
 
 def test_impact_margin_below_one_is_rejected(cross_section):

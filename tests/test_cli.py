@@ -161,8 +161,9 @@ def test_capacity_with_decaying_impact(files, data, capsys):
         positions=data["positions"], returns=data["returns"], slippage=model, capital=1e6
     )
     assert json.loads(out) == json.loads(json.dumps(expected.to_dict()))
+    assert json.loads(out)["capacity"]["impact_half_life"] == 5.0
     _, one_bar, _ = run(argv, capsys)
-    assert out != one_bar
+    assert json.loads(one_bar)["capacity"]["impact_half_life"] is None
 
 
 def test_blank_returns_for_an_unlisted_asset(files, data, tmp_path, capsys):
