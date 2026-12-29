@@ -40,7 +40,14 @@ from scipy.signal import fftconvolve, lfilter
 
 from backtest_audit.costs import BPS, _as_positions, _held_returns, _PnlMoments
 
-__all__ = ["CapacityCurve", "ImpactSensitivity", "SlippageModel", "capacity_curve"]
+__all__ = [
+    "CapacityCurve",
+    "CapacityUncertainty",
+    "ImpactSensitivity",
+    "SlippageModel",
+    "capacity_curve",
+    "capacity_uncertainty",
+]
 
 
 def _broadcast(
@@ -544,6 +551,125 @@ class CapacityCurve:
         return "\n".join(lines)
 
 
+@dataclass(frozen=True)
+class CapacityUncertainty:
+    """Capacity of one strategy under random per-asset errors in ``sigma`` and ``V``.
+
+    Each draw multiplies every asset's ``volatility`` by ``e_i`` and its
+    ``dollar_volume`` by ``f_i``, independent lognormal factors with mean one,
+    and evaluates the capacities exactly (see :func:`capacity_uncertainty`).
+
+    Attributes
+    ----------
+    break_even_capital, profit_maximizing_capital:
+        Both capacities in each draw, shape ``(n_draws,)``.
+    capacity:
+        Capital at which the annualised net Sharpe ratio falls to
+        ``target_sharpe``, in each draw; NaN without a target.
+    sharpe_annualized:
+        Annualised net Sharpe ratio at ``capital`` in each draw; NaN without a
+        capital.
+    nominal_break_even_capital, nominal_capacity, nominal_sharpe_annualized:
+        The same numbers with the model's own ``sigma`` and ``V``.
+    volatility_scale, volume_scale:
+        The factors ``e`` and ``f``, shape ``(n_draws, N)``.
+    volatility_error, volume_error:
+        Standard deviations of ``log(e)`` and ``log(f)``.
+    effective_assets:
+        ``(sum_i m_i) ** 2 / sum_i m_i ** 2`` for the mean impact cost ``m_i``
+        of each asset: the number of equally costly assets the impact is
+        spread over. NaN if the mean impact is not positive.
+    capital, target_sharpe:
+        The inputs, or ``None``.
+    impact_exponent:
+        ``beta`` of the model.
+    """
+
+    break_even_capital: NDArray[np.float64]
+    profit_maximizing_capital: NDArray[np.float64]
+    capacity: NDArray[np.float64]
+    sharpe_annualized: NDArray[np.float64]
+    nominal_break_even_capital: float
+    nominal_capacity: float
+    nominal_sharpe_annualized: float
+    volatility_scale: NDArray[np.float64]
+    volume_scale: NDArray[np.float64]
+    volatility_error: float
+    volume_error: float
+    effective_assets: float
+    capital: float | None
+    target_sharpe: float | None
+    impact_exponent: float
+
+    @property
+    def impact_scale(self) -> NDArray[np.float64]:
+        """Factor on each asset's impact cost, ``e * f ** -beta``, shape ``(n_draws, N)``."""
+        return self.volatility_scale * self.volume_scale**-self.impact_exponent
+
+    def interval(self, level: float = 0.9) -> dict[str, tuple[float, float]]:
+        """Central interval of each reported quantity across draws.
+
+        Uses the empirical quantiles without interpolation, so infinite
+        break-even capitals (impact that pays on average) stay meaningful.
+        """
+        if not 0 < level < 1:
+            raise ValueError("level must be in (0, 1)")
+        q = [(1.0 - level) / 2.0, (1.0 + level) / 2.0]
+        out = {}
+        for name in ("break_even_capital", "profit_maximizing_capital"):
+            lo, hi = np.quantile(getattr(self, name), q, method="inverted_cdf")
+            out[name] = (float(lo), float(hi))
+        if self.target_sharpe is not None:
+            lo, hi = np.quantile(self.capacity, q, method="inverted_cdf")
+            out["capacity"] = (float(lo), float(hi))
+        if self.capital is not None:
+            lo, hi = np.quantile(self.sharpe_annualized, q, method="inverted_cdf")
+            out["sharpe_annualized"] = (float(lo), float(hi))
+        return out
+
+    def summary(self, level: float = 0.9) -> str:
+        """Human-readable table: nominal value, median and central interval."""
+        rows = [
+            (
+                "break-even capital",
+                self.nominal_break_even_capital,
+                self.break_even_capital,
+                ",.0f",
+            ),
+            (
+                "P&L-maximising capital",
+                self.nominal_break_even_capital
+                * (1.0 + self.impact_exponent) ** (-1.0 / self.impact_exponent),
+                self.profit_maximizing_capital,
+                ",.0f",
+            ),
+        ]
+        if self.target_sharpe is not None:
+            name = f"capacity at SR {self.target_sharpe:.2f}"
+            rows.append((name, self.nominal_capacity, self.capacity, ",.0f"))
+        if self.capital is not None:
+            name = f"Sharpe at {self.capital:,.0f}"
+            rows.append((name, self.nominal_sharpe_annualized, self.sharpe_annualized, ".2f"))
+        intervals = self.interval(level)
+        keys = ["break_even_capital", "profit_maximizing_capital", "capacity", "sharpe_annualized"]
+        keys = [k for k in keys if k in intervals]
+        pct = f"{level:.0%}"
+        lines = [
+            f"Capacity under per-asset errors over {self.break_even_capital.size} draws "
+            f"(log sd {self.volatility_error:g} on volatility, {self.volume_error:g} on volume; "
+            f"impact spread over {self.effective_assets:.1f} effective assets):",
+            f"  {'':<24}  {'nominal':>14}  {'median':>14}  {pct + ' interval':>31}",
+        ]
+        for (name, nominal, draws, fmt), key in zip(rows, keys, strict=True):
+            lo, hi = intervals[key]
+            median = float(np.quantile(draws, 0.5, method="inverted_cdf"))
+            lines.append(
+                f"  {name:<24}  {nominal:>14{fmt}}  {median:>14{fmt}}  "
+                f"{lo:>14{fmt}} - {hi:>14{fmt}}"
+            )
+        return "\n".join(lines)
+
+
 def capacity_curve(
     positions: Any,
     returns: Any,
@@ -627,6 +753,155 @@ def capacity_curve(
         impact_coef=model.impact_coef if model.has_impact else 0.0,
         impact_half_life=model.impact_half_life if model.has_impact else None,
         impact_decay_exponent=model.impact_decay_exponent if model.has_impact else None,
+    )
+
+
+def capacity_uncertainty(
+    positions: Any,
+    returns: Any,
+    model: SlippageModel,
+    *,
+    volatility_error: float = 0.0,
+    volume_error: float = 0.0,
+    n_draws: int = 1_000,
+    capital: float | None = None,
+    target_sharpe: float | None = None,
+    seed: int | np.random.Generator | None = None,
+    periods_per_year: float = 252.0,
+) -> CapacityUncertainty:
+    """Distribution of capacity when each asset's ``sigma`` and ``V`` are off by a random factor.
+
+    Parameters
+    ----------
+    positions, returns, model, periods_per_year:
+        As for :func:`capacity_curve`. The model needs an impact term.
+    volatility_error, volume_error:
+        Standard deviation of the log error of each asset's ``volatility`` and
+        ``dollar_volume``. The factors are lognormal with mean one (the
+        model's inputs are unbiased estimates), independent across assets and
+        constant over time; ``0.3`` is roughly a 30% error. An error common to
+        every asset acts like one in ``impact_coef``
+        (:meth:`CapacityCurve.impact_sensitivity`).
+    n_draws:
+        Number of draws of the per-asset factors.
+    capital, target_sharpe:
+        Optional: also report the net Sharpe ratio at this capital and the
+        capacity at this annualised Sharpe ratio, in each draw.
+    seed:
+        Seed or generator for the factors.
+
+    Returns
+    -------
+    CapacityUncertainty
+
+    Notes
+    -----
+    Asset ``i``'s impact cost is linear in its displacement, also with decay,
+    so the factors scale its column of the impact cost by
+    ``c_i = e_i * f_i ** -beta`` and the impact series of a draw is
+    ``b[t] = sum_i c_i b_i[t]``. Its mean, variance and covariance with the
+    P&L follow from the per-asset means and covariances of ``b_i``, so every
+    draw is exact without re-running the cost model (docs/design.md,
+    section 8). Volume errors with mean one still raise the expected impact,
+    by ``E[f ** -beta] > 1``.
+    """
+    if not model.has_impact:
+        raise ValueError("capacity_uncertainty needs a model with market impact")
+    for name, err in (("volatility_error", volatility_error), ("volume_error", volume_error)):
+        if not (math.isfinite(err) and err >= 0):
+            raise ValueError(f"{name} must be a non-negative number")
+    if isinstance(n_draws, bool) or not isinstance(n_draws, int | np.integer) or n_draws < 1:
+        raise ValueError("n_draws must be a positive integer")
+    if capital is not None and not (math.isfinite(capital) and capital > 0):
+        raise ValueError("capital must be a positive number")
+    if target_sharpe is not None and not math.isfinite(target_sharpe):
+        raise ValueError("target_sharpe must be finite")
+    w = _as_positions(positions)
+    r = _held_returns(w, returns)
+    if w.shape[0] < 3:
+        raise ValueError("need at least 3 bars")
+    if periods_per_year <= 0:
+        raise ValueError("periods_per_year must be positive")
+
+    w2 = w.reshape(w.shape[0], -1)
+    gross = (w2[:-1] * r.reshape(r.shape[0], -1)[1:]).sum(axis=1)
+    linear, per_asset = model._asset_components(w)
+    after_linear = gross - linear[:-1]
+    b = per_asset[:-1]
+    n, n_assets = b.shape
+
+    rng = np.random.default_rng(seed)
+    shape = (int(n_draws), n_assets)
+    e = np.exp(volatility_error * rng.standard_normal(shape) - 0.5 * volatility_error**2)
+    f = np.exp(volume_error * rng.standard_normal(shape) - 0.5 * volume_error**2)
+    beta = model.impact_exponent
+    c = e * f**-beta
+
+    asset_mean = b.mean(axis=0)
+    b_c = b - asset_mean
+    h_c = after_linear - after_linear.mean()
+    if n_assets <= n:
+        cov_b = b_c.T @ b_c / (n - 1)
+        var_u = np.einsum("dn,nm,dm->d", c, cov_b, c)
+    else:
+        series = b_c @ c.T
+        var_u = (series * series).sum(axis=0) / (n - 1)
+    mean_u = c @ asset_mean
+    cov_gu = c @ (h_c @ b_c / (n - 1))
+
+    total = float(asset_mean.sum())
+    squares = float((asset_mean**2).sum())
+    effective = total**2 / squares if total > 0 else math.nan
+
+    def curve(mu: float, var: float, cov: float) -> CapacityCurve:
+        moments = _PnlMoments(
+            n=n,
+            mean_g=float(after_linear.mean()),
+            mean_u=mu,
+            var_g=float(h_c @ h_c / (n - 1)),
+            var_u=var,
+            cov_gu=cov,
+        )
+        return _curve_from_moments(
+            capitals=np.array([1.0 if capital is None else float(capital)]),
+            moments=moments,
+            linear_cost=float(linear[:-1].mean()),
+            max_participation=np.full(1, np.nan),
+            gross_sharpe_annualized=math.nan,
+            periods_per_year=float(periods_per_year),
+            impact_exponent=beta,
+            impact_coef=model.impact_coef,
+            impact_half_life=model.impact_half_life,
+            impact_decay_exponent=model.impact_decay_exponent,
+        )
+
+    nominal = curve(total, float(b.sum(axis=1).var(ddof=1)), float(h_c @ b_c.sum(axis=1) / (n - 1)))
+    draws = [
+        curve(float(m), float(v), float(k)) for m, v, k in zip(mean_u, var_u, cov_gu, strict=True)
+    ]
+    nan = np.full(len(draws), np.nan)
+    return CapacityUncertainty(
+        break_even_capital=np.array([d.break_even_capital for d in draws]),
+        profit_maximizing_capital=np.array([d.profit_maximizing_capital for d in draws]),
+        capacity=nan
+        if target_sharpe is None
+        else np.array([d.capacity(target_sharpe) for d in draws]),
+        sharpe_annualized=nan
+        if capital is None
+        else np.array([d.sharpe_annualized[0] for d in draws]),
+        nominal_break_even_capital=nominal.break_even_capital,
+        nominal_capacity=math.nan if target_sharpe is None else nominal.capacity(target_sharpe),
+        nominal_sharpe_annualized=math.nan
+        if capital is None
+        else float(nominal.sharpe_annualized[0]),
+        volatility_scale=e,
+        volume_scale=f,
+        volatility_error=float(volatility_error),
+        volume_error=float(volume_error),
+        effective_assets=effective,
+        capital=None if capital is None else float(capital),
+        target_sharpe=None if target_sharpe is None else float(target_sharpe),
+        impact_exponent=beta,
     )
 
 
