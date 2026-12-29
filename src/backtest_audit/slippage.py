@@ -174,6 +174,17 @@ class SlippageModel:
         self, positions: Any, initial: Any = 0.0
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Per-bar cost split as ``linear[t] + K ** impact_exponent * impact[t]``."""
+        linear, impact = self._asset_components(positions, initial)
+        return linear, impact.sum(axis=1)
+
+    def _asset_components(
+        self, positions: Any, initial: Any = 0.0
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Like :meth:`_components`, with the impact part per asset, shape ``(T, N)``.
+
+        Column ``i`` depends only on asset ``i``'s trades and market data, also
+        with decay: the left-over displacement is filtered asset by asset.
+        """
         signed, shape, single = self._trades(positions, initial)
         dw = np.abs(signed)
         traded = dw > 0
@@ -182,7 +193,7 @@ class SlippageModel:
             raise ValueError("spread is NaN on a bar where the strategy trades")
         linear = (dw * (self.fixed_bps * BPS + 0.5 * spread)).sum(axis=1)
 
-        impact = np.zeros(shape[0])
+        impact = np.zeros(shape)
         if self.has_impact:
             vol = _broadcast("volatility", self.volatility, shape, single)
             adv = _broadcast("dollar_volume", self.dollar_volume, shape, single)
@@ -196,7 +207,7 @@ class SlippageModel:
             left = self._left(np.sign(signed) * shift)
             if left is not None:
                 per_asset = per_asset + signed * left
-            impact = per_asset.sum(axis=1)
+            impact = per_asset
         return linear, impact
 
     def _left(self, shift: NDArray[np.float64]) -> NDArray[np.float64] | None:

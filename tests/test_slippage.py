@@ -515,6 +515,21 @@ def test_transient_impact_does_not_cross_assets():
     np.testing.assert_allclose(both, each)
 
 
+@pytest.mark.parametrize("decay", [{}, {"impact_half_life": 2.0}, {"impact_decay_exponent": 0.5}])
+def test_impact_per_asset_is_each_asset_traded_alone(decay):
+    rng = np.random.default_rng(8)
+    w = rng.normal(0.0, 0.3, size=(60, 3))
+    vol = np.array([0.01, 0.02, 0.03])
+    adv = rng.lognormal(18.0, 0.5, size=(60, 3))
+    model = SlippageModel(spread=2e-4, volatility=vol, dollar_volume=adv, **decay)
+    linear, per_asset = model._asset_components(w)
+    assert per_asset.shape == (60, 3)
+    np.testing.assert_allclose(model._components(w)[1], per_asset.sum(axis=1))
+    for i in range(3):
+        alone = replace(model, volatility=vol[i], dollar_volume=adv[:, i], spread=0.0)
+        np.testing.assert_allclose(alone._components(w[:, i])[1], per_asset[:, i], rtol=1e-12)
+
+
 def test_transient_impact_still_scales_with_a_power_of_capital():
     w = np.array([0.3, 0.5, 0.1, -0.4, -0.4, 0.2])
     model = _transient(3.0)
