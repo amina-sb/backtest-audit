@@ -42,6 +42,12 @@ jobs:
             --haircut-method maxt --trial-correlation long_run --trial-max-lag 5 --fail-on never \
             -f json -o lr.json
           python -c "import json; o = json.load(open('lr.json'))['overfitting']; assert o['trial_correlation'] == 'long_run' and o['trial_max_lag'] == 5"
+          backtest-audit --trials examples/data/trials.csv \
+            --positions examples/data/positions.csv --returns examples/data/returns.csv \
+            --capital 2e7 --volatility examples/data/volatility.csv \
+            --dollar-volume examples/data/dollar_volume.csv --fee-bps 0.5 --spread-bps 4 \
+            --volatility-error 0.25 --volume-error 0.5 --fail-on never -f json -o mde.json
+          python -c "import json; r = json.load(open('mde.json')); assert r['capacity_uncertainty']['volume_error'] == 0.5"
 
   pure-python:
     runs-on: ubuntu-latest
