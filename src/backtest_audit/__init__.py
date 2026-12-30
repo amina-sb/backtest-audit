@@ -117,7 +117,7 @@ from backtest_audit.trials import (
     expected_max_normal,
 )
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 
 __all__ = [
     "AuditReport",

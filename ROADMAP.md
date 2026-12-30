@@ -14,12 +14,12 @@ configurations that trade the same signal at different delays; 0.6.0 adds
 combinatorial purged cross-validation and grades its paths; 0.7.0 adds pandas
 accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
 other impact coefficients; 0.8.0 adds the Newey-West bandwidth for the HAC
-errors of the audit; 0.9.0 adds market impact that decays over time.
+errors of the audit; 0.9.0 adds market impact that decays over time; 0.10.0
+adds capacity under per-asset errors in volatility and volume.
 
-**Next up:** release 0.10.0 (capacity under per-asset market-data errors),
-then the ideas below.
+**Next up:** the ideas below.
 
-**Pending:** the release tags v0.1.0 to v0.9.0 and their GitHub releases. The
+**Pending:** the release tags v0.1.0 to v0.10.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
 compare links stay broken until the tags are created by hand on the
 `Release x.y.z` commits.
@@ -250,6 +250,7 @@ Given the returns of every strategy variant that was tried:
       across draws (`volatility_error=`, `volume_error=`,
       `--volatility-error`, `--volume-error`), summary in the JSON report
       (docs/design.md section 9)
+- [x] Release 0.10.0 (capacity under per-asset market-data errors)
 
 ## Ideas (post-MVP)
 
