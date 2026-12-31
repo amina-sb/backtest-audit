@@ -396,6 +396,18 @@ def test_studentized_quantile_from_block_sums_matches_explicit_resamples(shift, 
     assert got == pytest.approx(expected, rel=1e-9)
 
 
+@pytest.mark.filterwarnings("error")
+def test_resamples_of_one_repeated_block_widen_the_interval():
+    # Two blocks of 6 on 12 bars: one resample in 12 repeats a single block,
+    # whose influence sums are exactly zero.
+    x = 0.1 + _ar1(0.2, 12, seed=17)
+    sharpe = sharpe_ratio(x)
+    q = _studentized_quantile(x, sharpe, 0.95, 400, 6, np.random.default_rng(0))
+    assert q == math.inf
+    q = _studentized_quantile(x, sharpe, 0.5, 400, 6, np.random.default_rng(0))
+    assert math.isfinite(q)
+
+
 def test_studentized_interval_is_reproducible():
     x = _ar1(0.3, 300, seed=5)
     a = sharpe_confidence_interval(x, n_boot=300, method="studentized", seed=9)

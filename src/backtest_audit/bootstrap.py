@@ -384,8 +384,16 @@ def _studentized_quantile(
         sum_u2 = a2 - 2.0 * delta[:, None] * a1 + b * (delta * delta)[:, None]
         z_sums = v[:, None] * sum_u - 0.5 * m1[:, None] * (sum_u2 - b * v[:, None])
         boot_se = np.sqrt((z_sums**2).mean(axis=1) / b / length) / v**1.5
-        t[start:stop] = (boot - sharpe) / boot_se
-    return float(np.quantile(np.abs(t), confidence))
+        # A resample whose blocks all start at the same bar is one block
+        # repeated: its influence sums are zero up to round-off and t* is
+        # undefined. Counting it as |t*| = inf widens the interval, as dividing
+        # by round-off did, without depending on the size of the round-off.
+        repeated = np.all(starts == starts[:, :1], axis=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t[start:stop] = np.where(repeated, np.inf, np.abs(boot - sharpe) / boot_se)
+    q = float(np.quantile(t, confidence))
+    # Linear interpolation between two infinite order statistics gives NaN.
+    return math.inf if math.isnan(q) else q
 
 
 # Candidate block lengths for the calibration; those above the Politis-White
