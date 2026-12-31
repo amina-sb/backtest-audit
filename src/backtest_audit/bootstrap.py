@@ -34,17 +34,21 @@ Block-Length Selection for the Dependent Bootstrap'." Econometric Reviews 28(4).
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from scipy import signal
 
 from backtest_audit.hac import _sharpe_influence, sharpe_hac_standard_error
 from backtest_audit.sharpe import sharpe_standard_error
 from backtest_audit.stats import as_returns, return_moments
 
 __all__ = [
+    "BlockLengthCalibration",
     "SharpeInterval",
+    "calibrated_block_length",
     "circular_block_bootstrap_indices",
     "optimal_block_length",
     "sharpe_confidence_interval",
@@ -267,6 +271,9 @@ class SharpeInterval:
         Number of resamples.
     method:
         ``"percentile"`` or ``"studentized"``.
+    block_length_choice:
+        How the block length was chosen: ``"plug_in"`` (Politis-White),
+        ``"calibrated"`` (:func:`calibrated_block_length`) or ``"given"``.
     """
 
     sharpe: float
@@ -278,6 +285,14 @@ class SharpeInterval:
     block_length: float
     n_boot: int
     method: str = "percentile"
+    block_length_choice: str = "plug_in"
+
+    @property
+    def label(self) -> str:
+        """Method for reports, naming a calibrated block length."""
+        if self.block_length_choice == "calibrated":
+            return f"{self.method} (calibrated block length {self.block_length:.0f})"
+        return self.method
 
     @property
     def standard_error_ratio(self) -> float:
@@ -320,32 +335,255 @@ def _percentile_interval(
     return float(lower), float(upper), float(boot.std(ddof=1))
 
 
-def _studentized_interval(
+def _circular_block_sums(
+    x: NDArray[np.float64], block_length: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Sums of ``x`` and ``x^2`` over the circular block starting at every bar."""
+    wrapped = np.concatenate([x, x[: block_length - 1]])
+    sums = []
+    for y in (wrapped, wrapped * wrapped):
+        c = np.concatenate([[0.0], np.cumsum(y)])
+        sums.append(c[block_length:] - c[:-block_length])
+    return sums[0], sums[1]
+
+
+def _studentized_quantile(
     excess: NDArray[np.float64],
     sharpe: float,
     confidence: float,
     n_boot: int,
     block_length: int,
     rng: np.random.Generator,
-) -> tuple[float, float, float]:
+) -> float:
+    """``confidence`` quantile of ``|t*|`` over circular-block resamples.
+
+    A resample is ``n_blocks`` whole circular blocks, so its moments and the
+    block sums of its influence series follow from the sums of ``d`` and
+    ``d^2`` over each block (``d`` the returns minus their mean): ``O(T / b)``
+    work per resample instead of ``O(T)``. The resamples are the ones
+    :func:`circular_block_bootstrap_indices` draws from the same generator.
+    """
     n = excess.size
-    n_blocks = -(-n // block_length)
-    length = n_blocks * block_length
+    b = block_length
+    n_blocks = -(-n // b)
+    length = n_blocks * b
+    mean = float(excess.mean())
+    d = excess - mean
+    s1, s2 = _circular_block_sums(d, b)
+    # A resample is flat only if all its values are equal, which sums of
+    # squares cannot decide exactly; block extremes can.
+    windows = np.lib.stride_tricks.sliding_window_view(np.concatenate([d, d[: b - 1]]), b)
+    block_min, block_max = windows.min(axis=1), windows.max(axis=1)
+
     chunk = max(1, _CHUNK // length)
     t = np.empty(n_boot)
     for start in range(0, n_boot, chunk):
         stop = min(start + chunk, n_boot)
-        sample = excess[circular_block_bootstrap_indices(n, block_length, stop - start, seed=rng)]
-        boot = _bootstrap_sharpe(sample)
-        # Gotze & Kunsch (1996): the long-run variance of the influence series
-        # in the bootstrap world is the mean square of its scaled block sums.
-        z = _sharpe_influence(sample)
-        block_sums = z.reshape(stop - start, n_blocks, block_length).sum(axis=2)
-        boot_se = np.sqrt((block_sums**2).mean(axis=1) / block_length / length)
-        t[start:stop] = (boot - sharpe) / boot_se
-    q = float(np.quantile(np.abs(t), confidence))
-    se = sharpe_hac_standard_error(excess)
-    return sharpe - q * se, sharpe + q * se, se
+        starts = rng.integers(0, n, size=(stop - start, n_blocks))
+        if np.any(block_max[starts].max(axis=1) == block_min[starts].min(axis=1)):
+            raise ValueError(_ZERO_VARIANCE)
+        a1, a2 = s1[starts], s2[starts]
+        delta = a1.sum(axis=1) / length
+        m1 = mean + delta
+        v = a2.sum(axis=1) / length - delta * delta
+        boot = m1 / np.sqrt(v * (length / (length - 1)))
+        # Influence series z = v^(-3/2) (v u - m1 (u^2 - v) / 2) with
+        # u = x - m1 = d - delta, summed over each block. Gotze & Kunsch (1996):
+        # the long-run variance of z in the bootstrap world is the mean square
+        # of its scaled block sums.
+        sum_u = a1 - b * delta[:, None]
+        sum_u2 = a2 - 2.0 * delta[:, None] * a1 + b * (delta * delta)[:, None]
+        z_sums = v[:, None] * sum_u - 0.5 * m1[:, None] * (sum_u2 - b * v[:, None])
+        boot_se = np.sqrt((z_sums**2).mean(axis=1) / b / length) / v**1.5
+        # A resample whose blocks all start at the same bar is one block
+        # repeated: its influence sums are zero up to round-off and t* is
+        # undefined. Counting it as |t*| = inf widens the interval, as dividing
+        # by round-off did, without depending on the size of the round-off.
+        repeated = np.all(starts == starts[:, :1], axis=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t[start:stop] = np.where(repeated, np.inf, np.abs(boot - sharpe) / boot_se)
+    q = float(np.quantile(t, confidence))
+    # Linear interpolation between two infinite order statistics gives NaN.
+    return math.inf if math.isnan(q) else q
+
+
+# Candidate block lengths for the calibration; those above the Politis-White
+# upper bound for the series length are dropped.
+_CALIBRATION_GRID = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64)
+# Same cap on the AR(1) coefficient as Andrews' bandwidth in hac.py.
+_MAX_AR = 0.97
+
+
+@dataclass(frozen=True)
+class BlockLengthCalibration:
+    """Block length of the studentized interval chosen by calibration.
+
+    Attributes
+    ----------
+    block_length:
+        Candidate whose coverage in the pseudo world is closest to
+        ``confidence``; the shortest one on ties.
+    block_lengths, coverage:
+        Candidates and the share of pseudo series whose interval covered the
+        pseudo world's Sharpe ratio with each.
+    confidence:
+        Coverage the interval is calibrated for.
+    plug_in_block_length:
+        Politis-White length the interval uses without calibration, rounded.
+    ar_coefficient:
+        AR(1) coefficient of the pseudo world, fitted to the returns.
+    true_sharpe:
+        Sharpe ratio of the pseudo world's stationary distribution.
+    n_pseudo, n_boot:
+        Pseudo series, and resamples per pseudo series and candidate.
+    """
+
+    block_length: int
+    block_lengths: tuple[int, ...]
+    coverage: tuple[float, ...]
+    confidence: float
+    plug_in_block_length: int
+    ar_coefficient: float
+    true_sharpe: float
+    n_pseudo: int
+    n_boot: int
+
+
+def _ar1_pseudo_world(
+    excess: NDArray[np.float64],
+) -> tuple[float, NDArray[np.float64], float]:
+    """AR(1) fit around the sample mean: coefficient, centered residuals, model Sharpe ratio."""
+    mean = float(excess.mean())
+    d = excess - mean
+    denom = float(d[:-1] @ d[:-1])
+    if not denom > 0.0:
+        raise ValueError("returns are constant; the Sharpe ratio is undefined")
+    phi = min(max(float(d[1:] @ d[:-1]) / denom, -_MAX_AR), _MAX_AR)
+    resid = d[1:] - phi * d[:-1]
+    resid -= resid.mean()
+    resid_var = float(resid @ resid) / resid.size
+    if not resid_var > 0.0:
+        raise ValueError("the AR(1) residuals are constant; the pseudo world is degenerate")
+    # Residuals are drawn i.i.d. from their empirical distribution, so the
+    # stationary variance of the pseudo world is resid_var / (1 - phi^2).
+    true_sharpe = mean / math.sqrt(resid_var / (1.0 - phi * phi))
+    return phi, resid, true_sharpe
+
+
+def _simulate_ar1(
+    phi: float,
+    resid: NDArray[np.float64],
+    mean: float,
+    n_obs: int,
+    n_series: int,
+    rng: np.random.Generator,
+) -> NDArray[np.float64]:
+    # Long enough a burn-in that the start value has decayed to 1e-6 of its size.
+    burn = 0 if phi == 0.0 else math.ceil(math.log(1e-6) / math.log(abs(phi)))
+    e = rng.choice(resid, size=(n_series, burn + n_obs))
+    x = signal.lfilter([1.0], [1.0, -phi], e, axis=1)
+    result: NDArray[np.float64] = mean + x[:, burn:]
+    return result
+
+
+def calibrated_block_length(
+    returns: ArrayLike,
+    risk_free: float = 0.0,
+    *,
+    confidence: float = 0.95,
+    block_lengths: Sequence[int] | None = None,
+    n_pseudo: int = 200,
+    n_boot: int = 299,
+    seed: int | np.random.Generator | None = None,
+) -> BlockLengthCalibration:
+    """Block length for the studentized interval, calibrated for coverage.
+
+    Algorithm 3.1 of Ledoit & Wolf (2008): fit a model to the returns,
+    simulate ``n_pseudo`` series of the same length from it, build the
+    studentized interval of :func:`sharpe_confidence_interval` on each with
+    every candidate block length, and keep the candidate whose share of
+    intervals that cover the model's Sharpe ratio is closest to
+    ``confidence``. The model is an AR(1) around the sample mean with
+    residuals resampled i.i.d., so it reproduces the returns' first-order
+    autocorrelation and marginal shape but not volatility clustering
+    (docs/design.md, section 2).
+
+    Every candidate is evaluated on the same pseudo series and with the same
+    random numbers per series, so the differences between their coverages
+    are not blurred by drawing new data for each.
+
+    Parameters
+    ----------
+    returns:
+        1-D periodic returns, at least 10, without NaN.
+    risk_free:
+        Per-period risk-free rate subtracted from every observation.
+    confidence:
+        Two-sided coverage, in (0, 1).
+    block_lengths:
+        Candidate block lengths, each shorter than the series. ``None`` uses
+        1, 2, 3, 4, 6, 8, 12, 16, 24, ... up to the Politis-White upper bound
+        ``ceil(min(3 sqrt(T), T / 3))``.
+    n_pseudo:
+        Number of pseudo series; the coverage of each candidate has a Monte
+        Carlo standard error of about ``sqrt(0.05 * 0.95 / n_pseudo)``, 1.5
+        points at the default.
+    n_boot:
+        Resamples per pseudo series and candidate.
+    seed:
+        Seed or generator, for a reproducible choice.
+
+    Cost is ``n_pseudo * len(block_lengths) * n_boot`` resamples, a few
+    hundred times one interval; meant for series of up to a few thousand bars.
+    """
+    excess = as_returns(returns, min_obs=10) - risk_free
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence must be in (0, 1), got {confidence}")
+    if n_pseudo < 1:
+        raise ValueError(f"n_pseudo must be positive, got {n_pseudo}")
+    if n_boot < 2:
+        raise ValueError(f"n_boot must be at least 2, got {n_boot}")
+    n = excess.size
+    if block_lengths is None:
+        b_max = math.ceil(min(3.0 * math.sqrt(n), n / 3.0))
+        candidates = tuple(b for b in _CALIBRATION_GRID if b <= b_max)
+    else:
+        for b in block_lengths:
+            if isinstance(b, bool) or not float(b).is_integer() or not 1 <= b < n:
+                raise ValueError(f"block lengths must be integers in [1, {n - 1}], got {b!r}")
+        candidates = tuple(sorted({int(b) for b in block_lengths}))
+        if not candidates:
+            raise ValueError("block_lengths is empty")
+
+    phi, resid, true_sharpe = _ar1_pseudo_world(excess)
+    rng = np.random.default_rng(seed)
+    pseudo = _simulate_ar1(phi, resid, float(excess.mean()), n, n_pseudo, rng)
+    series_seeds = rng.integers(0, 2**63, size=n_pseudo)
+
+    covered = np.zeros(len(candidates), dtype=np.int64)
+    for x, series_seed in zip(pseudo, series_seeds, strict=True):
+        sharpe = return_moments(x).sharpe
+        se = sharpe_hac_standard_error(x)
+        for j, b in enumerate(candidates):
+            q = _studentized_quantile(
+                x, sharpe, confidence, n_boot, b, np.random.default_rng(series_seed)
+            )
+            covered[j] += abs(sharpe - true_sharpe) <= q * se
+    coverage = covered / n_pseudo
+    best = int(np.argmin(np.abs(coverage - confidence)))
+
+    plug_in = optimal_block_length(_sharpe_influence(excess), kind="circular")
+    return BlockLengthCalibration(
+        block_length=candidates[best],
+        block_lengths=candidates,
+        coverage=tuple(float(c) for c in coverage),
+        confidence=confidence,
+        plug_in_block_length=min(round(plug_in), n),
+        ar_coefficient=phi,
+        true_sharpe=true_sharpe,
+        n_pseudo=n_pseudo,
+        n_boot=n_boot,
+    )
 
 
 def sharpe_confidence_interval(
@@ -354,7 +592,7 @@ def sharpe_confidence_interval(
     *,
     confidence: float = 0.95,
     n_boot: int = 5000,
-    block_length: float | None = None,
+    block_length: float | str | None = None,
     method: str = "percentile",
     seed: int | np.random.Generator | None = None,
 ) -> SharpeInterval:
@@ -390,7 +628,9 @@ def sharpe_confidence_interval(
         and shorter than the series (studentized). ``None`` estimates it with
         :func:`optimal_block_length`: on the returns for the stationary
         bootstrap, and with ``kind="circular"`` on the Sharpe ratio's
-        influence series for the studentized interval. 1 gives the i.i.d.
+        influence series for the studentized interval. ``"calibrated"``
+        (studentized only) chooses it with :func:`calibrated_block_length` at
+        its defaults, which costs a few hundred intervals. 1 gives the i.i.d.
         bootstrap.
     method:
         ``"percentile"`` or ``"studentized"``.
@@ -404,29 +644,40 @@ def sharpe_confidence_interval(
         raise ValueError(f"n_boot must be at least 2, got {n_boot}")
     if method not in ("percentile", "studentized"):
         raise ValueError(f"method must be 'percentile' or 'studentized', got {method!r}")
+    if isinstance(block_length, str) and (block_length != "calibrated" or method != "studentized"):
+        raise ValueError(
+            "block_length must be a number, None or 'calibrated' (studentized only), "
+            f"got {block_length!r}"
+        )
     moments = return_moments(excess)
     rng = np.random.default_rng(seed)
+    choice = "plug_in" if block_length is None else "given"
 
+    b: float
     if method == "percentile":
-        if block_length is None:
-            block_length = optimal_block_length(excess)
-        lower, upper, se = _percentile_interval(excess, confidence, n_boot, block_length, rng)
+        b = optimal_block_length(excess) if block_length is None else float(block_length)
+        lower, upper, se = _percentile_interval(excess, confidence, n_boot, b, rng)
     else:
-        if block_length is None:
-            block_length = optimal_block_length(_sharpe_influence(excess), kind="circular")
-        if not (block_length >= 1.0 and math.isfinite(block_length)):
-            raise ValueError(f"block_length must be finite and >= 1, got {block_length}")
-        block_length = round(block_length)
-        if block_length >= excess.size:
+        if block_length == "calibrated":
+            b = calibrated_block_length(excess, confidence=confidence, seed=rng).block_length
+            choice = "calibrated"
+        elif block_length is None:
+            b = optimal_block_length(_sharpe_influence(excess), kind="circular")
+        else:
+            b = float(block_length)
+        if not (b >= 1.0 and math.isfinite(b)):
+            raise ValueError(f"block_length must be finite and >= 1, got {b}")
+        b = round(b)
+        if b >= excess.size:
             # Every resample would be a rotation of the series, with its Sharpe
             # ratio and an influence sum of zero: t* is 0 / 0.
             raise ValueError(
                 f"block_length must be shorter than the series ({excess.size} bars) "
-                f"for the studentized interval, got {block_length}"
+                f"for the studentized interval, got {b}"
             )
-        lower, upper, se = _studentized_interval(
-            excess, moments.sharpe, confidence, n_boot, block_length, rng
-        )
+        q = _studentized_quantile(excess, moments.sharpe, confidence, n_boot, int(b), rng)
+        se = sharpe_hac_standard_error(excess)
+        lower, upper = moments.sharpe - q * se, moments.sharpe + q * se
 
     return SharpeInterval(
         sharpe=moments.sharpe,
@@ -437,7 +688,8 @@ def sharpe_confidence_interval(
         iid_standard_error=sharpe_standard_error(
             moments.sharpe, excess.size, skew=moments.skew, kurtosis=moments.kurtosis
         ),
-        block_length=float(block_length),
+        block_length=float(b),
         n_boot=n_boot,
         method=method,
+        block_length_choice=choice,
     )

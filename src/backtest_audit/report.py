@@ -261,7 +261,7 @@ class AuditReport:
                 lo, hi = (annualize_sharpe(v, a.periods_per_year) for v in (ci.lower, ci.upper))
                 lines.append(
                     f"    annualised Sharpe {a.sharpe_annualized:.2f}, {ci.confidence:.0%} "
-                    f"{ci.method} bootstrap interval {lo:.2f} to {hi:.2f}"
+                    f"{ci.label} bootstrap interval {lo:.2f} to {hi:.2f}"
                 )
             for c in s.checks:
                 lines.append(f"    [{c.grade.upper():4}] {c.name}: {c.detail}")
@@ -571,8 +571,9 @@ def audit_backtest(
         ``"andrews"`` or ``"newey_west"`` (see :func:`audit_overfitting`).
     interval, seed:
         Bootstrap confidence interval of the selected Sharpe ratio for the
-        overfitting section, ``"percentile"`` or ``"studentized"``, and the seed
-        of its resamples (see :func:`audit_overfitting`). Not graded.
+        overfitting section, ``"percentile"``, ``"studentized"`` or
+        ``"calibrated"``, and the seed of its resamples (see
+        :func:`audit_overfitting`). Not graded.
     trial_correlation, trial_max_lag:
         Correlation of the configurations for the Gaussian max-T haircuts,
         ``"returns"`` or ``"long_run"``, and the longest delay between

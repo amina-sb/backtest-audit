@@ -746,9 +746,9 @@ own optimum, `D = (4/3) g(0)^2` instead of `2 g(0)^2`, so its length is
 (`optimal_block_length(..., kind="circular")`, checked against `arch`). It is
 computed on the influence series `z_t` rather than on the returns, since `z_t`
 is what the Sharpe ratio's variance depends on; for a small Sharpe ratio the
-two are proportional. Ledoit & Wolf choose `b` by a calibration double
-bootstrap, which costs a few hundred times more; the plug-in rule is the
-documented shortcut.
+two are proportional. Ledoit & Wolf choose `b` by calibration instead, which
+costs a few hundred intervals; that is the opt-in
+`block_length="calibrated"` below, and the plug-in rule stays the default.
 
 **Coverage.** 95% intervals, 300 series per row, 299 resamples, true Sharpe
 ratio 0.1:
@@ -770,9 +770,123 @@ The studentized interval is closer to 95% than the percentile interval in every
 dependent case. On 120 bars of AR(1) with coefficient 0.5 (the setting of the
 test in `tests/test_bootstrap.py`) it covered 93% against 86.5%.
 
-**Cost.** One FFT for the HAC error (under 1 ms at `T = 10,080`); the resampling
-costs about as much as the percentile method: 0.03 s, 0.31 s and 0.96 s for
-`T = 252`, 2,520 and 10,080 with 5,000 resamples.
+**Calibrated block length (opt-in).** `calibrated_block_length` is
+Algorithm 3.1 of Ledoit & Wolf (2008), an instance of Loh's (1987) idea of
+calibrating a confidence level by simulation:
+
+1. fit a model `P` to the returns;
+2. simulate `K` pseudo series of length `T` from `P`;
+3. on each, build the studentized interval with every candidate `b`;
+4. keep the `b` whose share of intervals that cover the Sharpe ratio of `P`
+   is closest to the nominal level (the shortest one on ties).
+
+Choices made here:
+
+- *Model.* Ledoit & Wolf fit a first-order vector autoregression to their
+  pair of return series; for one series that is an AR(1),
+  `x_t - m = phi (x_{t-1} - m) + e_t`, fitted by least squares around the
+  sample mean `m`, with `phi` capped at 0.97 in absolute value like the
+  Andrews bandwidth. Residuals are centred and drawn i.i.d. from their
+  empirical distribution, so the pseudo world keeps the returns' marginal
+  shape (skew, fat tails) and first-order autocorrelation, but not
+  volatility clustering. Pseudo series start after a burn-in long enough
+  for the start value to decay to `1e-6` of its size.
+- *Target.* The coverage is measured against the pseudo world's own Sharpe
+  ratio, `m / sqrt(s_e^2 / (1 - phi^2))` with `s_e^2` the mean square of the
+  centred residuals, not against the observed one. The two differ by
+  `O(1 / T)`, but the model's value is exact and costs nothing.
+- *Candidates.* 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, up to the
+  Politis-White bound `ceil(min(3 sqrt(T), T / 3))`, so 10 candidates at
+  `T = 120` and 11 at `T = 250`; any other set can be passed, each shorter
+  than the series (a block of every bar has no studentized interval: every
+  resample is a rotation with the observed Sharpe ratio).
+- *Monte Carlo error.* Every candidate is evaluated on the same `K` pseudo
+  series, and with the same random numbers per series, so their coverages
+  differ by the block length and not by fresh noise. The coverage of one
+  candidate still has a standard error of about 1.5 points at the default
+  `K = 200`; neighbouring candidates are often within it, so the chosen
+  length is itself noisy. Smoothing the coverage curve before picking was
+  not tried.
+
+Coverage of 95% intervals, 300 series per row, 299 resamples, true Sharpe
+ratio 0.1, plug-in against calibrated block length; "width" is the median
+ratio of the calibrated interval's width to the plug-in one
+(`benchmarks/calibrated_block_length.py`):
+
+| Returns | T | plug-in | calibrated | block, plug-in | block, calibrated | width |
+| --- | --- | --- | --- | --- | --- | --- |
+| i.i.d. | 120 | 93.7% | 94.0% | 1 | 2 | 1.03 |
+| AR(1), 0.5 | 120 | 91.3% | 92.3% | 5 | 12 | 1.08 |
+| AR(1), 0.8 | 120 | 90.7% | 93.0% | 10 | 16 | 1.21 |
+| MA 5 | 120 | 94.7% | 96.0% | 7 | 16 | 1.23 |
+| MA 20 | 120 | 81.0% | 93.0% | 15 | 32 | 1.65 |
+| GARCH(1, 1) | 120 | 94.3% | 95.3% | 2 | 3 | 1.03 |
+| i.i.d. | 250 | 94.3% | 94.3% | 1 | 3 | 1.03 |
+| AR(1), 0.5 | 250 | 93.7% | 92.7% | 7 | 12 | 1.04 |
+| AR(1), 0.8 | 250 | 93.0% | 93.7% | 14 | 24 | 1.10 |
+| MA 5 | 250 | 92.3% | 96.3% | 10 | 24 | 1.15 |
+| MA 20 | 250 | 88.7% | 95.0% | 22 | 48 | 1.29 |
+| GARCH(1, 1) | 250 | 94.7% | 95.0% | 2 | 2 | 1.02 |
+
+Where the plug-in length is far too short, calibration closes most of the
+gap: 20-bar overlaps go from 81.0% to 93.0% at `T = 120` and from 88.7% to
+95.0% at `T = 250`, at 1.65 and 1.29 times the width, and AR(1) 0.8 at
+`T = 120` from 90.7% to 93.0%. Where it is about right (i.i.d., GARCH at
+this Sharpe ratio, AR(1) 0.5) coverage moves by at most a point either way,
+inside the Monte Carlo error of about 1.3 points per entry, and the width by
+2-8%. On 5-bar overlaps it overshoots, 96.0% and 96.3% with intervals 15-23%
+wider: the AR(1) fitted to a 5-bar moving average has a lag-one coefficient
+of about 0.8 and so asks for blocks of 16-24 bars, where the dependence
+itself ends after 4. The plug-in column differs from the coverage table
+above for AR(1) 0.8 at `T = 250` (93.0% here, 88.3% there) by more than the
+Monte Carlo error; the series and seeds differ and that table was not made
+with a script in the repository, so the rows here are the reproducible
+ones.
+
+The default stays the plug-in rule because calibration costs a few seconds
+per series (below) and because its pseudo world is a model: where the model
+fits (AR returns) the gain is real but small; where the returns are
+moving averages the AR(1) fitted to them decays more slowly than they do,
+which helps when the plug-in length is far too short (20-bar overlaps) and
+over-widens when it is not (5-bar overlaps).
+
+**Cost.** One FFT for the HAC error (under 1 ms at `T = 10,080`). A resample is
+`ceil(T / b)` whole circular blocks, so its mean, variance and the block sums
+of its influence series are linear in the sums of `d = x - mean(x)` and `d^2`
+over each block: with `u = d - delta` (`delta` the resample's mean of `d`),
+`sum u = S1_j - b delta` and `sum u^2 = S2_j - 2 delta S1_j + b delta^2`, and
+
+```
+z_t = v^(-3/2) (v u_t - m1 (u_t^2 - v) / 2)
+```
+
+sums over a block from those two numbers. The sums are computed once for every
+start (cumulative sums over the wrapped series), so a resample costs
+`O(T / b)` instead of `O(T)`. Centring by the sample mean first keeps `v`
+from cancelling when the mean is large against the noise (tested at a mean
+of three standard deviations). The draws are the ones
+`circular_block_bootstrap_indices` makes from the same generator, and the
+quantiles agree with the explicit resamples to `1e-9` relative (tested); a
+resample is flat only if its blocks' extremes all coincide, which is checked
+exactly. 5,000 resamples on AR(1) 0.3 returns with the plug-in length:
+
+| T | block length | explicit resamples | block sums |
+| --- | --- | --- | --- |
+| 252 | 1 | 0.033 s | 0.026 s |
+| 2,520 | 11 | 0.26 s | 0.023 s |
+| 10,080 | 18 | 0.85 s | 0.052 s |
+
+`calibrated_block_length` at its defaults took 0.83 s, 1.35 s and 3.8 s at
+`T = 120`, 250 and 1,000 (1.8 s, 3.6 s and 15.2 s with explicit resamples).
+Most of what remains is spent on the shortest candidates, which gain least
+from block sums (`b = 1` and 2 are about half of the resampled values).
+
+A resample whose blocks all start at the same bar repeats one block; its
+influence sums vanish and `t*` is undefined. It is counted as `|t*| = inf`,
+which widens the interval, as dividing by round-off did before. With
+`n = ceil(T / b)` blocks this happens with probability `T^(1 - n)`, which
+matters only for a handful of blocks (4 blocks of 32 on 120 bars: `6e-7` per
+resample).
 
 Limitations:
 
@@ -787,9 +901,13 @@ Limitations:
   0.85 of the simulated error over 1,000 paths, above), not all of it, and
   is noisier. At
   daily Sharpe ratios (0.05-0.1) the variance term is negligible.
-- The block length is a plug-in rule, not the calibrated choice of Ledoit &
-  Wolf, and it inherits the rule's bias for very persistent series (AR(1) 0.8
-  at `T = 250`: 88% coverage).
+- The default block length is a plug-in rule, and it inherits the rule's
+  bias for long overlaps on short series (20-bar overlaps: 81% coverage at
+  `T = 120`, 89% at `T = 250`).
+  The calibrated length (opt-in, above) is closer to the nominal level but
+  only as good as its AR(1) pseudo world: it does not see volatility
+  clustering, and it over-widens intervals on short moving-average
+  dependence.
 
 ## 3. Probability of backtest overfitting (`pbo.py`)
 
@@ -3219,6 +3337,8 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
   the Sharpe Ratio. *Journal of Empirical Finance* 15(5).
 - Lo, A. W. (2002). The Statistics of Sharpe Ratios. *Financial Analysts
   Journal* 58(4).
+- Loh, W.-Y. (1987). Calibrating Confidence Coefficients. *Journal of the
+  American Statistical Association* 82(397).
 - Li, J. and Ji, L. (2005). Adjusting Multiple Testing in Multilocus Analyses
   Using the Eigenvalues of a Correlation Matrix. *Heredity* 95(3).
 - Lopez de Prado, M. (2018). *Advances in Financial Machine Learning*. Wiley.

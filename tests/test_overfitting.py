@@ -504,6 +504,21 @@ def test_interval_of_the_selected_configuration(edge_trials, method):
     assert audit.checks() == audit_overfitting(edge_trials).checks()
 
 
+def test_calibrated_interval_of_the_selected_configuration(edge_trials):
+    year = edge_trials[:250]
+    audit = audit_overfitting(year, interval="calibrated", seed=5)
+    ci = audit.sharpe_interval
+    assert ci is not None
+    expected = sharpe_confidence_interval(
+        year[:, audit.selected], method="studentized", block_length="calibrated", seed=5
+    )
+    assert ci == expected
+    assert ci.block_length_choice == "calibrated"
+    assert f"studentized (calibrated block length {ci.block_length:.0f})" in audit.summary()
+    payload = json.loads(json.dumps(audit.to_dict()))
+    assert payload["sharpe_interval"]["block_length_choice"] == "calibrated"
+
+
 def test_interval_is_reproducible_with_the_default_seed(edge_trials):
     first = audit_overfitting(edge_trials, interval="percentile").sharpe_interval
     assert first == audit_overfitting(edge_trials, interval="percentile").sharpe_interval

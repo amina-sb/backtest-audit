@@ -81,7 +81,7 @@ def _detail_table(report: AuditReport, key: str) -> Table | None:
         ci = a.sharpe_interval
         if ci is not None:
             lo, hi = (annualize_sharpe(v, a.periods_per_year) for v in (ci.lower, ci.upper))
-            label = f"Sharpe ratio, {ci.confidence:.0%} {ci.method} bootstrap interval (ann.)"
+            label = f"Sharpe ratio, {ci.confidence:.0%} {ci.label} bootstrap interval (ann.)"
             rows.insert(3, (label, f"{lo:.2f} to {hi:.2f}"))
         if not math.isnan(a.se_ratio):
             mtrl_hac = a.min_track_record_length_hac

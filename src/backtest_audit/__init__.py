@@ -33,7 +33,9 @@ The package is organised by audit stage:
 """
 
 from backtest_audit.bootstrap import (
+    BlockLengthCalibration,
     SharpeInterval,
+    calibrated_block_length,
     circular_block_bootstrap_indices,
     optimal_block_length,
     sharpe_confidence_interval,
@@ -121,6 +123,7 @@ __version__ = "0.10.0"
 
 __all__ = [
     "AuditReport",
+    "BlockLengthCalibration",
     "CPCVAudit",
     "CPCVPaths",
     "CPCVSplit",
@@ -153,6 +156,7 @@ __all__ = [
     "audit_overfitting",
     "bootstrap_haircut_sharpe_ratios",
     "bootstrap_maxt_adjusted_pvalues",
+    "calibrated_block_length",
     "capacity_curve",
     "capacity_uncertainty",
     "circular_block_bootstrap_indices",

@@ -17,6 +17,9 @@ other impact coefficients; 0.8.0 adds the Newey-West bandwidth for the HAC
 errors of the audit; 0.9.0 adds market impact that decays over time; 0.10.0
 adds capacity under per-asset errors in volatility and volume.
 
+**In progress (unreleased):** calibrated block length for the studentized
+interval.
+
 **Next up:** the ideas below.
 
 **Pending:** the release tags v0.1.0 to v0.10.0 and their GitHub releases. The
@@ -252,6 +255,20 @@ Given the returns of every strategy variant that was tried:
       (docs/design.md section 9)
 - [x] Release 0.10.0 (capacity under per-asset market-data errors)
 
+## After 0.10.0
+
+- [x] Calibrated block length for the studentized interval
+      (`calibrated_block_length`, `block_length="calibrated"`,
+      `interval="calibrated"`, `--interval calibrated`): Ledoit & Wolf's
+      Algorithm 3.1 on AR(1) pseudo series; 20-bar overlaps at `T = 120`
+      81% -> 93% coverage, little change where the plug-in length is
+      already right (docs/design.md, section 2)
+- [x] Studentized resamples from circular block sums, `O(T / b)` per
+      resample: 16x faster at `T = 10,080`, same draws
+- [x] Reject a studentized block as long as the series, and count
+      resamples of one repeated block as `|t*| = inf` (both were ratios of
+      round-off errors)
+
 ## Ideas (post-MVP)
 
 - Configurations related at several lags at once (holding periods): one offset
@@ -262,5 +279,9 @@ Given the returns of every strategy variant that was tried:
 - CPCV correction that also sees models which only learn a direction (sign of
   the training mean passes 7.9% of null samples with the Nadeau-Bengio factor)
   and overshoots less on fitted ones (docs/design.md, section 11)
-- Calibrated block length for the studentized interval (Ledoit & Wolf's
-  double bootstrap), at least as an option for short series
+- A pseudo world for the calibration that fits moving-average dependence
+  (an AR(p) chosen by AIC, or a stationary bootstrap of the returns): the
+  AR(1) decays more slowly than 5-bar overlaps and over-widens their
+  intervals (96% coverage at `T = 250`)
+- Smooth the calibrated coverage curve across block lengths before picking,
+  since neighbouring candidates are often within its Monte Carlo error
