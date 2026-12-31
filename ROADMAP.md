@@ -15,14 +15,12 @@ combinatorial purged cross-validation and grades its paths; 0.7.0 adds pandas
 accessors, the Nadeau-Bengio correction of the CPCV PSR and capacity under
 other impact coefficients; 0.8.0 adds the Newey-West bandwidth for the HAC
 errors of the audit; 0.9.0 adds market impact that decays over time; 0.10.0
-adds capacity under per-asset errors in volatility and volume.
-
-**In progress (unreleased):** calibrated block length for the studentized
-interval.
+adds capacity under per-asset errors in volatility and volume; 0.11.0
+calibrates the block length of the studentized interval.
 
 **Next up:** the ideas below.
 
-**Pending:** the release tags v0.1.0 to v0.10.0 and their GitHub releases. The
+**Pending:** the release tags v0.1.0 to v0.11.0 and their GitHub releases. The
 scheduled runs cannot push tags (the push is refused), so the CHANGELOG
 compare links stay broken until the tags are created by hand on the
 `Release x.y.z` commits.
@@ -268,6 +266,7 @@ Given the returns of every strategy variant that was tried:
 - [x] Reject a studentized block as long as the series, and count
       resamples of one repeated block as `|t*| = inf` (both were ratios of
       round-off errors)
+- [x] Release 0.11.0 (calibrated block length)
 
 ## Ideas (post-MVP)
 
