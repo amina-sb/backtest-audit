@@ -5,6 +5,9 @@ import pytest
 from scipy.stats import norm
 
 from backtest_audit.bootstrap import (
+    _ar1_pseudo_world,
+    _simulate_ar1,
+    calibrated_block_length,
     circular_block_bootstrap_indices,
     optimal_block_length,
     sharpe_confidence_interval,
@@ -392,3 +395,105 @@ def test_studentized_flat_resample_is_an_error():
     x[0] = 0.01
     with pytest.raises(ValueError, match="zero variance"):
         sharpe_confidence_interval(x, block_length=1, n_boot=200, method="studentized", seed=0)
+
+
+# ---------------------------------------------------------------- calibrated block length
+
+
+def test_pseudo_world_is_the_ols_ar1_around_the_mean():
+    x = 0.02 + _logistic_ar1(0.6, 500)
+    phi, resid, true_sharpe = _ar1_pseudo_world(x)
+    d = x - x.mean()
+    slope = np.linalg.lstsq(d[:-1, None], d[1:], rcond=None)[0][0]
+    assert phi == pytest.approx(slope, rel=1e-12)
+    assert resid.mean() == pytest.approx(0.0, abs=1e-15)
+    var = np.mean(resid**2) / (1.0 - phi**2)
+    assert true_sharpe == pytest.approx(x.mean() / np.sqrt(var), rel=1e-12)
+
+
+def test_pseudo_world_caps_the_ar_coefficient():
+    # A random walk has a sample lag-one coefficient of almost one.
+    x = np.cumsum(np.random.default_rng(3).standard_normal(300))
+    phi, _, _ = _ar1_pseudo_world(x)
+    assert phi == 0.97
+
+
+def test_pseudo_series_have_the_model_mean_and_autocorrelation():
+    resid = np.random.default_rng(4).standard_normal(400)
+    resid -= resid.mean()
+    x = _simulate_ar1(0.7, resid, 0.3, 2000, 50, np.random.default_rng(5))
+    assert x.shape == (50, 2000)
+    assert x.mean() == pytest.approx(0.3, abs=0.02)
+    d = x - x.mean(axis=1, keepdims=True)
+    rho = (d[:, 1:] * d[:, :-1]).sum() / (d * d).sum()
+    assert rho == pytest.approx(0.7, abs=0.01)
+    assert x.var() == pytest.approx(np.mean(resid**2) / (1 - 0.49), rel=0.05)
+
+
+def test_pseudo_series_without_dependence_are_resampled_residuals():
+    resid = np.array([-1.0, 0.0, 1.0])
+    x = _simulate_ar1(0.0, resid, 2.0, 30, 4, np.random.default_rng(6))
+    assert set(np.unique(x)) <= {1.0, 2.0, 3.0}
+
+
+def test_calibration_reports_every_candidate():
+    x = 0.1 + _ar1(0.3, 200, seed=11)
+    res = calibrated_block_length(x, n_pseudo=40, n_boot=99, seed=0)
+    # Politis-White bound for 200 bars: ceil(min(3 sqrt(200), 200 / 3)) = 43.
+    assert res.block_lengths == (1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
+    assert len(res.coverage) == len(res.block_lengths)
+    assert all(0.0 <= c <= 1.0 for c in res.coverage)
+    gaps = np.abs(np.array(res.coverage) - 0.95)
+    assert res.block_length == res.block_lengths[int(np.argmin(gaps))]
+    assert res.n_pseudo == 40 and res.n_boot == 99 and res.confidence == 0.95
+    assert res.plug_in_block_length >= 1
+
+
+def test_calibration_takes_the_shortest_block_on_ties():
+    # One pseudo series covers or not, so at 50% every candidate misses by 0.5.
+    x = 0.1 + _ar1(0.0, 100, seed=12)
+    res = calibrated_block_length(
+        x, confidence=0.5, block_lengths=[8, 3, 3, 5], n_pseudo=1, n_boot=19, seed=0
+    )
+    assert res.block_lengths == (3, 5, 8)
+    assert res.block_length == 3
+
+
+def test_calibration_chooses_longer_blocks_for_persistent_returns():
+    kwargs = {"n_pseudo": 100, "n_boot": 199, "block_lengths": [1, 2, 4, 8, 16, 32]}
+    iid = calibrated_block_length(0.1 + _ar1(0.0, 250, seed=13), seed=1, **kwargs)
+    persistent = calibrated_block_length(0.2 + _ar1(0.8, 250, seed=13), seed=1, **kwargs)
+    assert persistent.ar_coefficient > 0.6
+    assert persistent.block_length >= 8
+    assert persistent.block_length > iid.block_length
+    # Short blocks undercover persistent returns.
+    assert persistent.coverage[0] < 0.92
+
+
+def test_calibration_is_reproducible():
+    x = 0.1 + _ar1(0.4, 120, seed=14)
+    kwargs = {"n_pseudo": 30, "n_boot": 49, "seed": 3}
+    assert calibrated_block_length(x, **kwargs) == calibrated_block_length(x, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"block_lengths": []}, "empty"),
+        ({"block_lengths": [0, 2]}, "integers"),
+        ({"block_lengths": [2.5]}, "integers"),
+        ({"block_lengths": [True]}, "integers"),
+        ({"block_lengths": [101]}, "integers"),
+        ({"n_pseudo": 0}, "n_pseudo"),
+        ({"n_boot": 1}, "n_boot"),
+        ({"confidence": 1.0}, "confidence"),
+    ],
+)
+def test_calibration_rejects_bad_arguments(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        calibrated_block_length(_ar1(0.0, 100, seed=0), **kwargs)
+
+
+def test_calibration_rejects_constant_returns():
+    with pytest.raises(ValueError, match="constant"):
+        calibrated_block_length(np.full(50, 0.01), n_pseudo=5, n_boot=9)
