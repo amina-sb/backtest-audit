@@ -348,12 +348,24 @@ def test_studentized_interval_covers_better_on_short_persistent_series():
     assert covered["studentized"] - covered["percentile"] >= 0.04 * reps
 
 
-def test_studentized_block_length_is_rounded_and_clipped():
+def test_studentized_block_length_is_rounded():
     x = _ar1(0.3, 50, seed=9)
     res = sharpe_confidence_interval(x, n_boot=50, block_length=3.6, method="studentized", seed=0)
     assert res.block_length == 4.0
-    res = sharpe_confidence_interval(x, n_boot=50, block_length=80, method="studentized", seed=0)
-    assert res.block_length == 50.0
+    res = sharpe_confidence_interval(x, n_boot=50, block_length=49, method="studentized", seed=0)
+    assert res.block_length == 49.0
+    assert np.isfinite(res.lower) and np.isfinite(res.upper)
+
+
+@pytest.mark.parametrize("block_length", [49.6, 50, 80])
+def test_studentized_interval_rejects_a_block_as_long_as_the_series(block_length):
+    # One block holding every bar resamples only rotations of the series; the
+    # interval was a ratio of round-off errors and changed with the seed.
+    x = _ar1(0.3, 50, seed=9)
+    with pytest.raises(ValueError, match="shorter than the series"):
+        sharpe_confidence_interval(
+            x, n_boot=50, block_length=block_length, method="studentized", seed=0
+        )
 
 
 def test_studentized_interval_is_reproducible():
