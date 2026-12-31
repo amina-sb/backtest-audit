@@ -120,8 +120,8 @@ Overfitting audit: PASS
 
 Run the same call on the pure-noise matrix from the first example and the
 grade is `FAIL`. `audit.to_dict()` returns a JSON-friendly version, and
-`interval="studentized"` (or `"percentile"`) adds a bootstrap interval of the
-selected Sharpe ratio to the result.
+`interval="studentized"` (or `"percentile"`, or `"calibrated"`) adds a
+bootstrap interval of the selected Sharpe ratio to the result.
 
 ### Probability of backtest overfitting
 
@@ -356,6 +356,49 @@ ratio (intraday bars) and at least 1,000 bars,
 what it misses (docs/design.md, section 2). `audit_overfitting(...,
 hac_bandwidth="newey_west")` and `--hac-bandwidth newey_west` use it for every HAC
 error in the audit.
+
+The studentized interval's block length is a plug-in rule too, and on short,
+persistent series it is often too short. `block_length="calibrated"` chooses
+it the way Ledoit & Wolf do: simulate series from an AR(1) fitted to the
+returns, build the interval on each with every candidate block length, and
+keep the one whose intervals cover the simulated Sharpe ratio closest to 95%
+of the time:
+
+```python
+import numpy as np
+from backtest_audit import calibrated_block_length, sharpe_confidence_interval
+
+# One year of a signal held for 20 days: 20-bar overlapping returns.
+rng = np.random.default_rng(3)
+trades = rng.normal(0.0005, 0.01, size=269)
+year = np.convolve(trades, np.ones(20) / 20, mode="valid")  # 250 days
+
+cal = calibrated_block_length(year, seed=0)
+print(f"pseudo world: AR(1) with phi={cal.ar_coefficient:.2f}")
+print("coverage by block length:", ", ".join(
+    f"{b}: {c:.0%}" for b, c in zip(cal.block_lengths, cal.coverage)))
+
+for rule in (None, "calibrated"):
+    ci = sharpe_confidence_interval(year, method="studentized", block_length=rule, seed=0)
+    print(f"{ci.block_length_choice:<10}: block length {ci.block_length:.0f}, "
+          f"95% CI=[{ci.lower:.3f}, {ci.upper:.3f}]")
+```
+
+```text
+pseudo world: AR(1) with phi=0.95
+coverage by block length: 1: 82%, 2: 83%, 3: 82%, 4: 84%, 6: 84%, 8: 86%, 12: 86%, 16: 88%, 24: 88%, 32: 90%, 48: 92%
+plug_in   : block length 23, 95% CI=[-0.132, 0.839]
+calibrated: block length 48, 95% CI=[-0.347, 1.054]
+```
+
+Even blocks of 48 bars fall short of 95% here: 250 days of 20-day overlaps
+hold about a dozen independent observations. On 120 bars of 20-bar overlaps
+calibration lifts the coverage from 81% to 93%; on returns without much
+dependence it changes little (docs/design.md, section 2). It costs a few
+hundred intervals, about 1.4 s at `T = 250` and 4 s at `T = 1,000`, so it is
+opt-in: `calibrated_block_length` returns the coverage of every candidate, and
+`audit_overfitting(..., interval="calibrated")` and `--interval calibrated`
+put the calibrated interval in the report card.
 
 The max-T haircuts above assume normal t-statistics with the per-bar correlation
 of the returns. Overlapping returns break both: the i.i.d. standard error is too
@@ -947,9 +990,9 @@ the command can gate a research pipeline. `--jobs N` runs the PBO on `N`
 threads. `--standard-error hac` grades the overfitting and CPCV sections with
 HAC standard errors, for strategies with overlapping holding periods or other
 autocorrelated returns; `--hac-bandwidth newey_west` chooses their bandwidth
-with Newey & West's rule. `--interval percentile|studentized` adds a 95%
-block-bootstrap interval of the selected Sharpe ratio to the report (reported,
-not graded; `--seed` fixes its resamples). `--effective-trials` deflates the
+with Newey & West's rule. `--interval percentile|studentized|calibrated` adds
+a 95% block-bootstrap interval of the selected Sharpe ratio to the report
+(reported, not graded; `--seed` fixes its resamples). `--effective-trials` deflates the
 Sharpe ratio against the expected best of the correlated configurations.
 `--cpcv-paths paths.csv` grades a cross-validated model from a table with one
 column per path (`CPCVPaths.returns`). `backtest-audit --help` lists every
@@ -1055,7 +1098,8 @@ this exact command and checks that the output above is current.
 | `capacity_uncertainty(positions, returns, model, volatility_error=0.0, volume_error=0.0, n_draws=1000, capital=None, target_sharpe=None, seed=None)` | Capacities under random per-asset errors in `sigma` and `V`, exact in each draw; `.interval(level)`, `.summary()`, `.break_even_approximation()` for wide universes |
 | `audit_backtest(trials=..., cpcv_paths=..., cpcv_correction=None, positions=..., returns=..., universe=..., slippage=..., capital=..., volatility_error=0.0, volume_error=0.0)` | Graded report card across every applicable check; `.summary()`, `.to_markdown()`, `.to_html()`, `.to_dict()` |
 | `df.audit` / `s.audit` (after `import backtest_audit.accessor`) | pandas accessors: labelled Sharpe ratios, PSR, MinTRL and haircuts per column, `pbo()`, `overfitting(selected=label)`; `periods_per_year` inferred by `infer_periods_per_year(index)` |
-| `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error |
+| `sharpe_confidence_interval(returns, confidence=0.95, n_boot=5000, block_length=None, method="percentile", seed=None)` | Block-bootstrap interval (percentile or studentized) and standard error of the Sharpe ratio, vs the i.i.d. standard error; `block_length="calibrated"` for the studentized one |
+| `calibrated_block_length(returns, confidence=0.95, block_lengths=None, n_pseudo=200, n_boot=299, seed=None)` | Block length of the studentized interval calibrated for coverage on AR(1) pseudo series (Ledoit & Wolf 2008), with the coverage of every candidate |
 | `sharpe_hac_standard_error(returns, prewhiten=False, bandwidth=None)` | HAC (quadratic-spectral kernel) standard error of the Sharpe ratio; `bandwidth="newey_west"` for persistent volatility at large per-period Sharpe ratios |
 | `optimal_block_length(returns, kind="stationary")` / `stationary_bootstrap_indices(T, b, n_boot)` / `circular_block_bootstrap_indices(T, b, n_boot)` | Building blocks: Politis-White block length and resample indices |
 | `long_run_variance(series, prewhiten=False, bandwidth=None)` / `newey_west_bandwidth(series, pilot_lags=None)` | Building blocks: kernel long-run variance with Andrews' (default) or Newey & West's bandwidth |
