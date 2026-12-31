@@ -483,7 +483,7 @@ def test_calibration_is_reproducible():
         ({"block_lengths": [0, 2]}, "integers"),
         ({"block_lengths": [2.5]}, "integers"),
         ({"block_lengths": [True]}, "integers"),
-        ({"block_lengths": [101]}, "integers"),
+        ({"block_lengths": [100]}, "integers"),
         ({"n_pseudo": 0}, "n_pseudo"),
         ({"n_boot": 1}, "n_boot"),
         ({"confidence": 1.0}, "confidence"),

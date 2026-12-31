@@ -465,7 +465,7 @@ def calibrated_block_length(
     confidence:
         Two-sided coverage, in (0, 1).
     block_lengths:
-        Candidate block lengths, each in ``[1, len(returns)]``. ``None`` uses
+        Candidate block lengths, each shorter than the series. ``None`` uses
         1, 2, 3, 4, 6, 8, 12, 16, 24, ... up to the Politis-White upper bound
         ``ceil(min(3 sqrt(T), T / 3))``.
     n_pseudo:
@@ -493,8 +493,8 @@ def calibrated_block_length(
         candidates = tuple(b for b in _CALIBRATION_GRID if b <= b_max)
     else:
         for b in block_lengths:
-            if isinstance(b, bool) or not float(b).is_integer() or not 1 <= b <= n:
-                raise ValueError(f"block lengths must be integers in [1, {n}], got {b!r}")
+            if isinstance(b, bool) or not float(b).is_integer() or not 1 <= b < n:
+                raise ValueError(f"block lengths must be integers in [1, {n - 1}], got {b!r}")
         candidates = tuple(sorted({int(b) for b in block_lengths}))
         if not candidates:
             raise ValueError("block_lengths is empty")
