@@ -408,6 +408,15 @@ def test_resamples_of_one_repeated_block_widen_the_interval():
     assert math.isfinite(q)
 
 
+@pytest.mark.parametrize("method", ["percentile", "studentized"])
+def test_interval_records_how_the_block_length_was_chosen(method):
+    x = _ar1(0.3, 200, seed=18)
+    plug = sharpe_confidence_interval(x, n_boot=50, method=method, seed=0)
+    given = sharpe_confidence_interval(x, n_boot=50, method=method, block_length=3, seed=0)
+    assert (plug.block_length_choice, given.block_length_choice) == ("plug_in", "given")
+    assert plug.label == given.label == method
+
+
 def test_studentized_interval_is_reproducible():
     x = _ar1(0.3, 300, seed=5)
     a = sharpe_confidence_interval(x, n_boot=300, method="studentized", seed=9)
@@ -544,6 +553,8 @@ def test_studentized_interval_with_a_calibrated_block_length():
     expected = calibrated_block_length(x, seed=np.random.default_rng(4))
     assert res.block_length == expected.block_length
     assert res.method == "studentized"
+    assert res.block_length_choice == "calibrated"
+    assert res.label == f"studentized (calibrated block length {expected.block_length})"
     assert (res.lower + res.upper) / 2 == pytest.approx(res.sharpe, abs=1e-15)
 
 

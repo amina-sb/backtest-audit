@@ -271,6 +271,9 @@ class SharpeInterval:
         Number of resamples.
     method:
         ``"percentile"`` or ``"studentized"``.
+    block_length_choice:
+        How the block length was chosen: ``"plug_in"`` (Politis-White),
+        ``"calibrated"`` (:func:`calibrated_block_length`) or ``"given"``.
     """
 
     sharpe: float
@@ -282,6 +285,14 @@ class SharpeInterval:
     block_length: float
     n_boot: int
     method: str = "percentile"
+    block_length_choice: str = "plug_in"
+
+    @property
+    def label(self) -> str:
+        """Method for reports, naming a calibrated block length."""
+        if self.block_length_choice == "calibrated":
+            return f"{self.method} (calibrated block length {self.block_length:.0f})"
+        return self.method
 
     @property
     def standard_error_ratio(self) -> float:
@@ -640,6 +651,7 @@ def sharpe_confidence_interval(
         )
     moments = return_moments(excess)
     rng = np.random.default_rng(seed)
+    choice = "plug_in" if block_length is None else "given"
 
     b: float
     if method == "percentile":
@@ -648,6 +660,7 @@ def sharpe_confidence_interval(
     else:
         if block_length == "calibrated":
             b = calibrated_block_length(excess, confidence=confidence, seed=rng).block_length
+            choice = "calibrated"
         elif block_length is None:
             b = optimal_block_length(_sharpe_influence(excess), kind="circular")
         else:
@@ -678,4 +691,5 @@ def sharpe_confidence_interval(
         block_length=float(b),
         n_boot=n_boot,
         method=method,
+        block_length_choice=choice,
     )
