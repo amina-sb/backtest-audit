@@ -536,7 +536,7 @@ def sharpe_confidence_interval(
     *,
     confidence: float = 0.95,
     n_boot: int = 5000,
-    block_length: float | None = None,
+    block_length: float | str | None = None,
     method: str = "percentile",
     seed: int | np.random.Generator | None = None,
 ) -> SharpeInterval:
@@ -572,7 +572,9 @@ def sharpe_confidence_interval(
         and shorter than the series (studentized). ``None`` estimates it with
         :func:`optimal_block_length`: on the returns for the stationary
         bootstrap, and with ``kind="circular"`` on the Sharpe ratio's
-        influence series for the studentized interval. 1 gives the i.i.d.
+        influence series for the studentized interval. ``"calibrated"``
+        (studentized only) chooses it with :func:`calibrated_block_length` at
+        its defaults, which costs a few hundred intervals. 1 gives the i.i.d.
         bootstrap.
     method:
         ``"percentile"`` or ``"studentized"``.
@@ -586,27 +588,36 @@ def sharpe_confidence_interval(
         raise ValueError(f"n_boot must be at least 2, got {n_boot}")
     if method not in ("percentile", "studentized"):
         raise ValueError(f"method must be 'percentile' or 'studentized', got {method!r}")
+    if isinstance(block_length, str) and (block_length != "calibrated" or method != "studentized"):
+        raise ValueError(
+            "block_length must be a number, None or 'calibrated' (studentized only), "
+            f"got {block_length!r}"
+        )
     moments = return_moments(excess)
     rng = np.random.default_rng(seed)
 
+    b: float
     if method == "percentile":
-        if block_length is None:
-            block_length = optimal_block_length(excess)
-        lower, upper, se = _percentile_interval(excess, confidence, n_boot, block_length, rng)
+        b = optimal_block_length(excess) if block_length is None else float(block_length)
+        lower, upper, se = _percentile_interval(excess, confidence, n_boot, b, rng)
     else:
-        if block_length is None:
-            block_length = optimal_block_length(_sharpe_influence(excess), kind="circular")
-        if not (block_length >= 1.0 and math.isfinite(block_length)):
-            raise ValueError(f"block_length must be finite and >= 1, got {block_length}")
-        block_length = round(block_length)
-        if block_length >= excess.size:
+        if block_length == "calibrated":
+            b = calibrated_block_length(excess, confidence=confidence, seed=rng).block_length
+        elif block_length is None:
+            b = optimal_block_length(_sharpe_influence(excess), kind="circular")
+        else:
+            b = float(block_length)
+        if not (b >= 1.0 and math.isfinite(b)):
+            raise ValueError(f"block_length must be finite and >= 1, got {b}")
+        b = round(b)
+        if b >= excess.size:
             # Every resample would be a rotation of the series, with its Sharpe
             # ratio and an influence sum of zero: t* is 0 / 0.
             raise ValueError(
                 f"block_length must be shorter than the series ({excess.size} bars) "
-                f"for the studentized interval, got {block_length}"
+                f"for the studentized interval, got {b}"
             )
-        q = _studentized_quantile(excess, moments.sharpe, confidence, n_boot, block_length, rng)
+        q = _studentized_quantile(excess, moments.sharpe, confidence, n_boot, int(b), rng)
         se = sharpe_hac_standard_error(excess)
         lower, upper = moments.sharpe - q * se, moments.sharpe + q * se
 
@@ -619,7 +630,7 @@ def sharpe_confidence_interval(
         iid_standard_error=sharpe_standard_error(
             moments.sharpe, excess.size, skew=moments.skew, kurtosis=moments.kurtosis
         ),
-        block_length=float(block_length),
+        block_length=float(b),
         n_boot=n_boot,
         method=method,
     )

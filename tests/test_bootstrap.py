@@ -497,3 +497,27 @@ def test_calibration_rejects_bad_arguments(kwargs, match):
 def test_calibration_rejects_constant_returns():
     with pytest.raises(ValueError, match="constant"):
         calibrated_block_length(np.full(50, 0.01), n_pseudo=5, n_boot=9)
+
+
+def test_studentized_interval_with_a_calibrated_block_length():
+    x = 0.1 + _ar1(0.5, 80, seed=15)
+    res = sharpe_confidence_interval(
+        x, n_boot=199, method="studentized", block_length="calibrated", seed=4
+    )
+    expected = calibrated_block_length(x, seed=np.random.default_rng(4))
+    assert res.block_length == expected.block_length
+    assert res.method == "studentized"
+    assert (res.lower + res.upper) / 2 == pytest.approx(res.sharpe, abs=1e-15)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"block_length": "calibrated"},
+        {"block_length": "calibrated", "method": "percentile"},
+        {"block_length": "auto", "method": "studentized"},
+    ],
+)
+def test_only_the_studentized_interval_takes_a_calibrated_block_length(kwargs):
+    with pytest.raises(ValueError, match="calibrated"):
+        sharpe_confidence_interval(_ar1(0.0, 100, seed=0), n_boot=50, **kwargs)
