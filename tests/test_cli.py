@@ -288,6 +288,14 @@ def test_interval_matches_python_api(files, data, capsys, fmt):
     assert "studentized bootstrap interval" in out
 
 
+def test_calibrated_interval_matches_python_api(files, data, capsys):
+    argv = ["--trials", files["trials"], "--interval", "calibrated", "--seed", "4"]
+    _, out, _ = run(argv, capsys)
+    expected = audit_backtest(trials=data["trials"], interval="calibrated", seed=4)
+    assert out == expected.summary() + "\n"
+    assert "studentized (calibrated block length " in out
+
+
 @pytest.mark.parametrize("fmt", ["text", "markdown"])
 def test_effective_trials_match_python_api(files, data, capsys, fmt):
     argv = ["--trials", files["trials"], "--effective-trials", "--seed", "3", "-f", fmt]

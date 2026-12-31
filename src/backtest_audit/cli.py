@@ -137,9 +137,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     g.add_argument(
         "--interval",
-        choices=("percentile", "studentized"),
+        choices=("percentile", "studentized", "calibrated"),
         help="also report a 95%% block-bootstrap interval of the selected Sharpe ratio; "
-        "studentized covers better on short or autocorrelated series (default: none)",
+        "studentized covers better on short or autocorrelated series, calibrated is "
+        "studentized with a block length chosen by simulation, slower (default: none)",
     )
     g.add_argument(
         "--seed",

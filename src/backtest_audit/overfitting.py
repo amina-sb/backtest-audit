@@ -63,7 +63,7 @@ __all__ = [
 Grade = Literal["pass", "warn", "fail"]
 StandardError = Literal["iid", "hac"]
 HACBandwidth = Literal["andrews", "newey_west"]
-IntervalMethod = Literal["percentile", "studentized"]
+IntervalMethod = Literal["percentile", "studentized", "calibrated"]
 
 _METHOD_LABELS = {
     "maxt": "max-T",
@@ -296,7 +296,7 @@ class OverfittingAudit:
         if ci is not None:
             lo, hi = (annualize_sharpe(v, self.periods_per_year) for v in (ci.lower, ci.upper))
             label = f"{ci.confidence:.0%} interval (ann.)"
-            lines.append(f"  {label:<23}: [{lo:.2f}, {hi:.2f}], {ci.method}")
+            lines.append(f"  {label:<23}: [{lo:.2f}, {hi:.2f}], {ci.label}")
         for c in self.checks():
             lines.append(f"  [{c.grade.upper():4}] {c.name}: {c.detail}")
         return "\n".join(lines)
@@ -425,9 +425,12 @@ def audit_overfitting(
     interval:
         Also compute a 95% block-bootstrap confidence interval of the selected
         Sharpe ratio with :func:`~backtest_audit.bootstrap.sharpe_confidence_interval`:
-        ``"percentile"`` (stationary bootstrap) or ``"studentized"`` (Ledoit &
-        Wolf 2008, better coverage on short or persistent series). Needs at least
-        10 observations. ``None`` (default) skips it.
+        ``"percentile"`` (stationary bootstrap), ``"studentized"`` (Ledoit &
+        Wolf 2008, better coverage on short or persistent series) or
+        ``"calibrated"`` (studentized with the block length chosen by
+        :func:`~backtest_audit.bootstrap.calibrated_block_length`, closer still
+        to 95% on short series at a few seconds' cost). Needs at least 10
+        observations. ``None`` (default) skips it.
     seed:
         Seed for the interval's resamples and the max-T haircuts (simulated or
         bootstrap), so that the
@@ -483,8 +486,10 @@ def audit_overfitting(
     trial_max_lag = _validated_max_lag(trial_max_lag, t, "trial_max_lag")
     if trial_max_lag and trial_correlation != "long_run":
         raise ValueError("trial_max_lag needs trial_correlation='long_run'")
-    if interval not in (None, "percentile", "studentized"):
-        raise ValueError(f"interval must be None, 'percentile' or 'studentized', got {interval!r}")
+    if interval not in (None, "percentile", "studentized", "calibrated"):
+        raise ValueError(
+            f"interval must be None, 'percentile', 'studentized' or 'calibrated', got {interval!r}"
+        )
     if interval is not None and t < 10:
         raise ValueError(f"interval needs at least 10 observations, got {t}")
 
@@ -572,7 +577,12 @@ def audit_overfitting(
     ci = (
         None
         if interval is None
-        else sharpe_confidence_interval(m[:, sel], method=interval, seed=seed)
+        else sharpe_confidence_interval(
+            m[:, sel],
+            method="percentile" if interval == "percentile" else "studentized",
+            block_length="calibrated" if interval == "calibrated" else None,
+            seed=seed,
+        )
     )
 
     return OverfittingAudit(
