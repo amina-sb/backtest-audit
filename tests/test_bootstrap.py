@@ -7,13 +7,14 @@ from scipy.stats import norm
 from backtest_audit.bootstrap import (
     _ar1_pseudo_world,
     _simulate_ar1,
+    _studentized_quantile,
     calibrated_block_length,
     circular_block_bootstrap_indices,
     optimal_block_length,
     sharpe_confidence_interval,
     stationary_bootstrap_indices,
 )
-from backtest_audit.hac import sharpe_hac_standard_error
+from backtest_audit.hac import _sharpe_influence, sharpe_hac_standard_error
 from backtest_audit.stats import sharpe_ratio
 
 
@@ -369,6 +370,30 @@ def test_studentized_interval_rejects_a_block_as_long_as_the_series(block_length
         sharpe_confidence_interval(
             x, n_boot=50, block_length=block_length, method="studentized", seed=0
         )
+
+
+def _reference_abs_t(x, sharpe, n_boot, b, seed):
+    """|t*| from explicit resamples, as the interval computed them before block sums."""
+    n_blocks = -(-x.size // b)
+    sample = x[circular_block_bootstrap_indices(x.size, b, n_boot, seed=seed)]
+    boot = sample.mean(axis=1) / sample.std(axis=1, ddof=1)
+    z = _sharpe_influence(sample).reshape(n_boot, n_blocks, b).sum(axis=2)
+    se = np.sqrt((z**2).mean(axis=1) / b / sample.shape[1])
+    return np.abs((boot - sharpe) / se)
+
+
+@pytest.mark.parametrize(
+    ("shift", "n", "b"),
+    [(0.05, 250, 1), (0.05, 250, 7), (0.05, 251, 20), (0.0, 1000, 33), (3.0, 300, 5)],
+)
+def test_studentized_quantile_from_block_sums_matches_explicit_resamples(shift, n, b):
+    # shift = 3 puts the mean far from zero relative to the noise, where
+    # moments from uncentered sums would cancel.
+    x = shift + _ar1(0.4, n, seed=16)
+    sharpe = sharpe_ratio(x)
+    expected = np.quantile(_reference_abs_t(x, sharpe, 400, b, seed=2), 0.9)
+    got = _studentized_quantile(x, sharpe, 0.9, 400, b, np.random.default_rng(2))
+    assert got == pytest.approx(expected, rel=1e-9)
 
 
 def test_studentized_interval_is_reproducible():

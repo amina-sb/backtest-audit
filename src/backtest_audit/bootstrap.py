@@ -324,6 +324,18 @@ def _percentile_interval(
     return float(lower), float(upper), float(boot.std(ddof=1))
 
 
+def _circular_block_sums(
+    x: NDArray[np.float64], block_length: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Sums of ``x`` and ``x^2`` over the circular block starting at every bar."""
+    wrapped = np.concatenate([x, x[: block_length - 1]])
+    sums = []
+    for y in (wrapped, wrapped * wrapped):
+        c = np.concatenate([[0.0], np.cumsum(y)])
+        sums.append(c[block_length:] - c[:-block_length])
+    return sums[0], sums[1]
+
+
 def _studentized_quantile(
     excess: NDArray[np.float64],
     sharpe: float,
@@ -332,21 +344,46 @@ def _studentized_quantile(
     block_length: int,
     rng: np.random.Generator,
 ) -> float:
-    """``confidence`` quantile of ``|t*|`` over circular-block resamples."""
+    """``confidence`` quantile of ``|t*|`` over circular-block resamples.
+
+    A resample is ``n_blocks`` whole circular blocks, so its moments and the
+    block sums of its influence series follow from the sums of ``d`` and
+    ``d^2`` over each block (``d`` the returns minus their mean): ``O(T / b)``
+    work per resample instead of ``O(T)``. The resamples are the ones
+    :func:`circular_block_bootstrap_indices` draws from the same generator.
+    """
     n = excess.size
-    n_blocks = -(-n // block_length)
-    length = n_blocks * block_length
+    b = block_length
+    n_blocks = -(-n // b)
+    length = n_blocks * b
+    mean = float(excess.mean())
+    d = excess - mean
+    s1, s2 = _circular_block_sums(d, b)
+    # A resample is flat only if all its values are equal, which sums of
+    # squares cannot decide exactly; block extremes can.
+    windows = np.lib.stride_tricks.sliding_window_view(np.concatenate([d, d[: b - 1]]), b)
+    block_min, block_max = windows.min(axis=1), windows.max(axis=1)
+
     chunk = max(1, _CHUNK // length)
     t = np.empty(n_boot)
     for start in range(0, n_boot, chunk):
         stop = min(start + chunk, n_boot)
-        sample = excess[circular_block_bootstrap_indices(n, block_length, stop - start, seed=rng)]
-        boot = _bootstrap_sharpe(sample)
-        # Gotze & Kunsch (1996): the long-run variance of the influence series
-        # in the bootstrap world is the mean square of its scaled block sums.
-        z = _sharpe_influence(sample)
-        block_sums = z.reshape(stop - start, n_blocks, block_length).sum(axis=2)
-        boot_se = np.sqrt((block_sums**2).mean(axis=1) / block_length / length)
+        starts = rng.integers(0, n, size=(stop - start, n_blocks))
+        if np.any(block_max[starts].max(axis=1) == block_min[starts].min(axis=1)):
+            raise ValueError(_ZERO_VARIANCE)
+        a1, a2 = s1[starts], s2[starts]
+        delta = a1.sum(axis=1) / length
+        m1 = mean + delta
+        v = a2.sum(axis=1) / length - delta * delta
+        boot = m1 / np.sqrt(v * (length / (length - 1)))
+        # Influence series z = v^(-3/2) (v u - m1 (u^2 - v) / 2) with
+        # u = x - m1 = d - delta, summed over each block. Gotze & Kunsch (1996):
+        # the long-run variance of z in the bootstrap world is the mean square
+        # of its scaled block sums.
+        sum_u = a1 - b * delta[:, None]
+        sum_u2 = a2 - 2.0 * delta[:, None] * a1 + b * (delta * delta)[:, None]
+        z_sums = v[:, None] * sum_u - 0.5 * m1[:, None] * (sum_u2 - b * v[:, None])
+        boot_se = np.sqrt((z_sums**2).mean(axis=1) / b / length) / v**1.5
         t[start:stop] = (boot - sharpe) / boot_se
     return float(np.quantile(np.abs(t), confidence))
 
