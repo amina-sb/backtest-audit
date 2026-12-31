@@ -320,14 +320,15 @@ def _percentile_interval(
     return float(lower), float(upper), float(boot.std(ddof=1))
 
 
-def _studentized_interval(
+def _studentized_quantile(
     excess: NDArray[np.float64],
     sharpe: float,
     confidence: float,
     n_boot: int,
     block_length: int,
     rng: np.random.Generator,
-) -> tuple[float, float, float]:
+) -> float:
+    """``confidence`` quantile of ``|t*|`` over circular-block resamples."""
     n = excess.size
     n_blocks = -(-n // block_length)
     length = n_blocks * block_length
@@ -343,9 +344,7 @@ def _studentized_interval(
         block_sums = z.reshape(stop - start, n_blocks, block_length).sum(axis=2)
         boot_se = np.sqrt((block_sums**2).mean(axis=1) / block_length / length)
         t[start:stop] = (boot - sharpe) / boot_se
-    q = float(np.quantile(np.abs(t), confidence))
-    se = sharpe_hac_standard_error(excess)
-    return sharpe - q * se, sharpe + q * se, se
+    return float(np.quantile(np.abs(t), confidence))
 
 
 def sharpe_confidence_interval(
@@ -424,9 +423,9 @@ def sharpe_confidence_interval(
                 f"block_length must be shorter than the series ({excess.size} bars) "
                 f"for the studentized interval, got {block_length}"
             )
-        lower, upper, se = _studentized_interval(
-            excess, moments.sharpe, confidence, n_boot, block_length, rng
-        )
+        q = _studentized_quantile(excess, moments.sharpe, confidence, n_boot, block_length, rng)
+        se = sharpe_hac_standard_error(excess)
+        lower, upper = moments.sharpe - q * se, moments.sharpe + q * se
 
     return SharpeInterval(
         sharpe=moments.sharpe,
