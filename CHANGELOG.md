@@ -6,7 +6,31 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `calibrated_block_length(returns, ...)`: the block length of the
+  studentized interval chosen by calibration (Ledoit & Wolf 2008, Algorithm
+  3.1) on pseudo series from an AR(1) fitted to the returns, with the
+  coverage of every candidate. `sharpe_confidence_interval(...,
+  method="studentized", block_length="calibrated")` uses it.
+- `interval="calibrated"` in `audit_overfitting` / `audit_backtest` and
+  `--interval calibrated`; `SharpeInterval.block_length_choice` and `.label`
+  say which rule chose the block length, in the reports and the JSON.
+- `benchmarks/calibrated_block_length.py`: coverage of the plug-in and
+  calibrated intervals; on 120 bars of 20-bar overlapping returns 81% -> 93%
+  (docs/design.md, section 2).
+
+### Changed
+
+- The studentized interval evaluates each resample from the sums of the
+  centred returns and their squares over its blocks, `O(T / b)` instead of
+  `O(T)` per resample, with the same draws: 0.85 s -> 0.05 s for 5,000
+  resamples at `T = 10,080`.
+
 ### Fixed
+
+- A studentized resample made of one block repeated has no `t*`; it gave an
+  arbitrary huge value from round-off and is now counted as infinite.
 
 - `sharpe_confidence_interval(..., method="studentized")` with a block as
   long as the series: every resample was a rotation of the series, so `t*`
