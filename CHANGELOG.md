@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `sharpe_confidence_interval(..., method="studentized")` with a block as
+  long as the series: every resample was a rotation of the series, so `t*`
+  was a ratio of round-off errors and the interval's width changed with the
+  seed. It now raises; lengths above the series are no longer clipped to it.
+
 ## [0.10.0] - 2026-12-29
 
 Capacity when each asset's volatility and volume are only estimates.

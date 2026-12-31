@@ -387,10 +387,11 @@ def sharpe_confidence_interval(
         Number of resamples.
     block_length:
         Mean block length (percentile) or block length, rounded to an integer
-        (studentized). ``None`` estimates it with :func:`optimal_block_length`:
-        on the returns for the stationary bootstrap, and with
-        ``kind="circular"`` on the Sharpe ratio's influence series for the
-        studentized interval. 1 gives the i.i.d. bootstrap.
+        and shorter than the series (studentized). ``None`` estimates it with
+        :func:`optimal_block_length`: on the returns for the stationary
+        bootstrap, and with ``kind="circular"`` on the Sharpe ratio's
+        influence series for the studentized interval. 1 gives the i.i.d.
+        bootstrap.
     method:
         ``"percentile"`` or ``"studentized"``.
     seed:
@@ -415,7 +416,14 @@ def sharpe_confidence_interval(
             block_length = optimal_block_length(_sharpe_influence(excess), kind="circular")
         if not (block_length >= 1.0 and math.isfinite(block_length)):
             raise ValueError(f"block_length must be finite and >= 1, got {block_length}")
-        block_length = min(round(block_length), excess.size)
+        block_length = round(block_length)
+        if block_length >= excess.size:
+            # Every resample would be a rotation of the series, with its Sharpe
+            # ratio and an influence sum of zero: t* is 0 / 0.
+            raise ValueError(
+                f"block_length must be shorter than the series ({excess.size} bars) "
+                f"for the studentized interval, got {block_length}"
+            )
         lower, upper, se = _studentized_interval(
             excess, moments.sharpe, confidence, n_boot, block_length, rng
         )
