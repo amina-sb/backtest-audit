@@ -784,16 +784,33 @@ Choices made here:
 
 - *Model.* Ledoit & Wolf fit a first-order vector autoregression to their
   pair of return series; for one series that is an AR(1),
-  `x_t - m = phi (x_{t-1} - m) + e_t`, fitted by least squares around the
-  sample mean `m`, with `phi` capped at 0.97 in absolute value like the
-  Andrews bandwidth. Residuals are centred and drawn i.i.d. from their
-  empirical distribution, so the pseudo world keeps the returns' marginal
-  shape (skew, fat tails) and first-order autocorrelation, but not
-  volatility clustering. Pseudo series start after a burn-in long enough
-  for the start value to decay to `1e-6` of its size.
+  `x_t - m = phi (x_{t-1} - m) + e_t` around the sample mean `m`. It is
+  fitted by Yule-Walker, so `phi` is the lag-one sample autocorrelation
+  (0.11.0 used least squares, whose denominator leaves out the last bar; the
+  two differ by `O(1 / T)`). `ar_order=p` fits an AR(p) the same way, by the
+  Durbin-Levinson recursion on the biased autocovariances, and
+  `ar_order="aic"` takes the order that minimises
+  `AIC(p) = T log(v_p) + 2p` over `p = 0 .. min(10 log10(T), T / 5)` (the
+  search range of R's `ar()`, capped so every order keeps five bars per
+  coefficient), with `v_p` the recursion's innovation variance (Akaike
+  1974). Yule-Walker estimates from biased autocovariances are always
+  stationary; if the largest root modulus `r` of
+  `z^p - a_1 z^(p-1) - ... - a_p` exceeds 0.97, `a_k` is multiplied by
+  `(0.97 / r)^k`, which scales every root by `0.97 / r` (for an AR(1) this is
+  the cap on `|phi|` of the Andrews bandwidth). Residuals are centred and
+  drawn i.i.d. from their empirical distribution, so the pseudo world keeps
+  the returns' marginal shape (skew, fat tails) and short-range
+  autocorrelation, but not volatility clustering. Pseudo series start after
+  a burn-in of `log(1e-6) / log(r)` bars, long enough for the start values
+  to decay to `1e-6` of their size.
 - *Target.* The coverage is measured against the pseudo world's own Sharpe
-  ratio, `m / sqrt(s_e^2 / (1 - phi^2))` with `s_e^2` the mean square of the
-  centred residuals, not against the observed one. The two differ by
+  ratio, not against the observed one: `m / sqrt(s_e^2 g)` with `s_e^2` the
+  mean square of the centred residuals and `g` the stationary variance of
+  the AR(p) per unit innovation variance. Stepping the Durbin-Levinson
+  recursion down from `a_1 .. a_p` gives the reflection coefficients
+  `k_1 .. k_p`, and `g = 1 / prod(1 - k_m^2)` (Brockwell & Davis 1991,
+  section 5.2), `1 / (1 - phi^2)` for an AR(1); tested against the sum of the
+  squared impulse responses. The model and observed Sharpe ratios differ by
   `O(1 / T)`, but the model's value is exact and costs nothing.
 - *Candidates.* 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, up to the
   Politis-White bound `ceil(min(3 sqrt(T), T / 3))`, so 10 candidates at
@@ -809,39 +826,57 @@ Choices made here:
   not tried.
 
 Coverage of 95% intervals, 300 series per row, 299 resamples, true Sharpe
-ratio 0.1, plug-in against calibrated block length; "width" is the median
+ratio 0.1, plug-in against calibrated block length with the AR(1) pseudo
+world (the default) and with the order chosen by AIC; "width" is the median
 ratio of the calibrated interval's width to the plug-in one
-(`benchmarks/calibrated_block_length.py`):
+(`benchmarks/calibrated_block_length.py`, with `--ar-order aic` for the AIC
+columns; the series are the same in both runs):
 
-| Returns | T | plug-in | calibrated | block, plug-in | block, calibrated | width |
-| --- | --- | --- | --- | --- | --- | --- |
-| i.i.d. | 120 | 93.7% | 94.0% | 1 | 2 | 1.03 |
-| AR(1), 0.5 | 120 | 91.3% | 92.3% | 5 | 12 | 1.08 |
-| AR(1), 0.8 | 120 | 90.7% | 93.0% | 10 | 16 | 1.21 |
-| MA 5 | 120 | 94.7% | 96.0% | 7 | 16 | 1.23 |
-| MA 20 | 120 | 81.0% | 93.0% | 15 | 32 | 1.65 |
-| GARCH(1, 1) | 120 | 94.3% | 95.3% | 2 | 3 | 1.03 |
-| i.i.d. | 250 | 94.3% | 94.3% | 1 | 3 | 1.03 |
-| AR(1), 0.5 | 250 | 93.7% | 92.7% | 7 | 12 | 1.04 |
-| AR(1), 0.8 | 250 | 93.0% | 93.7% | 14 | 24 | 1.10 |
-| MA 5 | 250 | 92.3% | 96.3% | 10 | 24 | 1.15 |
-| MA 20 | 250 | 88.7% | 95.0% | 22 | 48 | 1.29 |
-| GARCH(1, 1) | 250 | 94.7% | 95.0% | 2 | 2 | 1.02 |
+| Returns | T | plug-in | AR(1) | AIC | block, plug-in | block, AR(1) | block, AIC | width, AR(1) | width, AIC |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| i.i.d. | 120 | 93.7% | 94.0% | 94.0% | 1 | 2 | 2 | 1.03 | 1.02 |
+| AR(1), 0.5 | 120 | 91.3% | 92.7% | 92.7% | 5 | 10 | 8 | 1.07 | 1.05 |
+| AR(1), 0.8 | 120 | 90.7% | 93.0% | 92.3% | 10 | 16 | 16 | 1.17 | 1.14 |
+| MA 5 | 120 | 94.7% | 95.7% | 93.3% | 7 | 16 | 12 | 1.21 | 1.05 |
+| MA 20 | 120 | 81.0% | 92.3% | 90.7% | 15 | 32 | 32 | 1.66 | 1.54 |
+| GARCH(1, 1) | 120 | 94.3% | 95.3% | 96.3% | 2 | 3 | 2 | 1.03 | 1.03 |
+| i.i.d. | 250 | 94.3% | 94.3% | 94.3% | 1 | 3 | 3 | 1.03 | 1.03 |
+| AR(1), 0.5 | 250 | 93.7% | 93.0% | 91.7% | 7 | 12 | 12 | 1.03 | 1.03 |
+| AR(1), 0.8 | 250 | 93.0% | 94.0% | 95.0% | 14 | 24 | 24 | 1.09 | 1.10 |
+| MA 5 | 250 | 92.3% | 96.3% | 93.0% | 10 | 24 | 14 | 1.15 | 1.04 |
+| MA 20 | 250 | 88.7% | 95.7% | 93.3% | 22 | 48 | 48 | 1.27 | 1.19 |
+| GARCH(1, 1) | 250 | 94.7% | 95.0% | 95.3% | 2 | 2 | 2 | 1.02 | 1.02 |
 
-Where the plug-in length is far too short, calibration closes most of the
-gap: 20-bar overlaps go from 81.0% to 93.0% at `T = 120` and from 88.7% to
-95.0% at `T = 250`, at 1.65 and 1.29 times the width, and AR(1) 0.8 at
-`T = 120` from 90.7% to 93.0%. Where it is about right (i.i.d., GARCH at
-this Sharpe ratio, AR(1) 0.5) coverage moves by at most a point either way,
-inside the Monte Carlo error of about 1.3 points per entry, and the width by
-2-8%. On 5-bar overlaps it overshoots, 96.0% and 96.3% with intervals 15-23%
-wider: the AR(1) fitted to a 5-bar moving average has a lag-one coefficient
-of about 0.8 and so asks for blocks of 16-24 bars, where the dependence
-itself ends after 4. The plug-in column differs from the coverage table
-above for AR(1) 0.8 at `T = 250` (93.0% here, 88.3% there) by more than the
-Monte Carlo error; the series and seeds differ and that table was not made
-with a script in the repository, so the rows here are the reproducible
-ones.
+With the AR(1), where the plug-in length is far too short, calibration
+closes most of the gap: 20-bar overlaps go from 81.0% to 92.3% at `T = 120`
+and from 88.7% to 95.7% at `T = 250`, at 1.66 and 1.27 times the width, and
+AR(1) 0.8 at `T = 120` from 90.7% to 93.0%. Where it is about right
+(i.i.d., GARCH at this Sharpe ratio, AR(1) 0.5) coverage moves by at most
+1.4 points either way, about the Monte Carlo error of 1.3 points per entry,
+and the width by 2-7%. On 5-bar overlaps it overshoots, 95.7% and 96.3%
+with intervals 15-21% wider: the AR(1) fitted to a 5-bar moving average has
+a lag-one coefficient of about 0.78 and so asks for blocks of 16-24 bars,
+where the dependence itself ends after 4. These rows replace the ones of
+0.11.0, which used the least-squares AR(1); the two agree within a point on
+every row.
+
+*AIC order (opt-in).* A longer autoregression approximates a moving average
+better: on 5-bar overlaps AIC picked a median order of 11 at `T = 120` and
+16 at `T = 250`, the calibrated blocks shrank to 12-14 bars and the width to
+1.04-1.05 times the plug-in one. But coverage fell below the nominal level
+by about as much as the AR(1) had overshot it (93.3% and 93.0% against
+95.7% and 96.3%), and on 20-bar overlaps it lost 1.6-2.4 points. Over the 12
+rows the mean distance from 95% was 1.2 points with the AR(1) and 1.8 with
+AIC, so the AR(1) stays the default. The likely reason is that the pseudo
+world is fitted to one short sample: sample autocorrelations are biased
+towards zero, so a model that reproduces them faithfully has less dependence
+than the returns, and the calibration picks blocks that are too short for
+them. The AR(1)'s slow decay happens to offset that bias on moving averages.
+On 20-bar overlaps at `T = 120` the search range (20 lags) barely reaches
+the lag where the overlap ends, and AIC mostly chose orders 1-3, so the two
+pseudo worlds differ less there than at `T = 250`, where it chose 21. A
+bias-corrected fit, or a pseudo world that does not fit a parametric model
+at all (a stationary bootstrap of the returns), are the remaining ideas.
 
 The default stays the plug-in rule because calibration costs a few seconds
 per series (below) and because its pseudo world is a model: where the model
@@ -905,9 +940,9 @@ Limitations:
   bias for long overlaps on short series (20-bar overlaps: 81% coverage at
   `T = 120`, 89% at `T = 250`).
   The calibrated length (opt-in, above) is closer to the nominal level but
-  only as good as its AR(1) pseudo world: it does not see volatility
-  clustering, and it over-widens intervals on short moving-average
-  dependence.
+  only as good as its pseudo world: it does not see volatility clustering,
+  with the AR(1) it over-widens intervals on short moving-average
+  dependence, and with the AIC order it under-covers them by about as much.
 
 ## 3. Probability of backtest overfitting (`pbo.py`)
 
@@ -3276,6 +3311,8 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
 
 ## References
 
+- Akaike, H. (1974). A New Look at the Statistical Model Identification.
+  *IEEE Transactions on Automatic Control* 19(6).
 - Almgren, R. and Chriss, N. (2001). Optimal Execution of Portfolio
   Transactions. *Journal of Risk* 3(2).
 - Almgren, R., Thum, C., Hauptmann, E. and Li, H. (2005). Direct Estimation of
@@ -3302,6 +3339,8 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
 - Bouchaud, J.-P., Bonart, J., Donier, J. and Gould, M. (2018). *Trades,
   Quotes and Prices: Financial Markets Under the Microscope*. Cambridge
   University Press.
+- Brockwell, P. J. and Davis, R. A. (1991). *Time Series: Theory and
+  Methods*, 2nd ed. Springer.
 - Davison, A. C. and Hinkley, D. V. (1997). *Bootstrap Methods and their
   Application*. Cambridge University Press.
 - Gatheral, J. (2010). No-Dynamic-Arbitrage and Market Impact. *Quantitative

@@ -268,6 +268,15 @@ Given the returns of every strategy variant that was tried:
       round-off errors)
 - [x] Release 0.11.0 (calibrated block length)
 
+## After 0.11.0
+
+- [x] AR(p) pseudo world for the calibration (`ar_order=`, Yule-Walker,
+      order by AIC, roots capped at 0.97): measured on the coverage
+      benchmark, AIC narrows intervals on 5-bar overlaps but under-covers
+      them by as much as the AR(1) over-covers, and loses on 20-bar
+      overlaps, so the AR(1) stays the default (#13, docs/design.md,
+      section 2)
+
 ## Ideas (post-MVP)
 
 - Configurations related at several lags at once (holding periods): one offset
@@ -278,9 +287,9 @@ Given the returns of every strategy variant that was tried:
 - CPCV correction that also sees models which only learn a direction (sign of
   the training mean passes 7.9% of null samples with the Nadeau-Bengio factor)
   and overshoots less on fitted ones (docs/design.md, section 11)
-- A pseudo world for the calibration that fits moving-average dependence
-  (an AR(p) chosen by AIC, or a stationary bootstrap of the returns): the
-  AR(1) decays more slowly than 5-bar overlaps and over-widens their
-  intervals (96% coverage at `T = 250`)
+- A pseudo world for the calibration that does not shrink the dependence:
+  the AIC-chosen AR(p) fits 5-bar overlaps but under-covers them (93%), most
+  likely because sample autocorrelations are biased towards zero; try a
+  bias-corrected fit or a stationary bootstrap of the returns
 - Smooth the calibrated coverage curve across block lengths before picking,
   since neighbouring candidates are often within its Monte Carlo error

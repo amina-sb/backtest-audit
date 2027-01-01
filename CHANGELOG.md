@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `calibrated_block_length(..., ar_order=...)`: the pseudo world can be an
+  AR(p) of any order up to `min(10 log10(T), T / 5)`, or of the order chosen
+  by AIC (`"aic"`), with its largest root capped at 0.97 and the model
+  Sharpe ratio from the exact stationary variance.
+  `BlockLengthCalibration.ar_order` gives the order. The default stays the
+  AR(1): on 5-bar overlaps AIC narrows the intervals (1.21 -> 1.05 times the
+  plug-in width at `T = 120`) but under-covers them (93.3%), and it loses
+  1.6-2.4 points on 20-bar overlaps (docs/design.md, section 2).
+- `--ar-order` in `benchmarks/calibrated_block_length.py`.
+
+### Changed
+
+- The AR(1) pseudo world is fitted by Yule-Walker (the lag-one sample
+  autocorrelation) instead of least squares; calibrated coverage moves by at
+  most 0.7 points on the benchmark rows.
+- `BlockLengthCalibration.ar_coefficient` is replaced by `ar_coefficients`,
+  a tuple of `a_1 .. a_p`.
+
 ## [0.11.0] - 2026-12-31
 
 Block length of the studentized Sharpe-ratio interval calibrated for coverage.

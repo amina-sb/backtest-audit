@@ -374,7 +374,7 @@ trades = rng.normal(0.0005, 0.01, size=269)
 year = np.convolve(trades, np.ones(20) / 20, mode="valid")  # 250 days
 
 cal = calibrated_block_length(year, seed=0)
-print(f"pseudo world: AR(1) with phi={cal.ar_coefficient:.2f}")
+print(f"pseudo world: AR({cal.ar_order}) with phi={cal.ar_coefficients[0]:.2f}")
 print("coverage by block length:", ", ".join(
     f"{b}: {c:.0%}" for b, c in zip(cal.block_lengths, cal.coverage)))
 
@@ -385,20 +385,22 @@ for rule in (None, "calibrated"):
 ```
 
 ```text
-pseudo world: AR(1) with phi=0.95
-coverage by block length: 1: 82%, 2: 83%, 3: 82%, 4: 84%, 6: 84%, 8: 86%, 12: 86%, 16: 88%, 24: 88%, 32: 90%, 48: 92%
+pseudo world: AR(1) with phi=0.94
+coverage by block length: 1: 80%, 2: 80%, 3: 81%, 4: 81%, 6: 82%, 8: 83%, 12: 84%, 16: 84%, 24: 86%, 32: 86%, 48: 90%
 plug_in   : block length 23, 95% CI=[-0.132, 0.839]
-calibrated: block length 48, 95% CI=[-0.347, 1.054]
+calibrated: block length 48, 95% CI=[-0.349, 1.056]
 ```
 
 Even blocks of 48 bars fall short of 95% here: 250 days of 20-day overlaps
 hold about a dozen independent observations. On 120 bars of 20-bar overlaps
-calibration lifts the coverage from 81% to 93%; on returns without much
+calibration lifts the coverage from 81% to 92%; on returns without much
 dependence it changes little (docs/design.md, section 2). It costs a few
 hundred intervals, about 1.4 s at `T = 250` and 4 s at `T = 1,000`, so it is
 opt-in: `calibrated_block_length` returns the coverage of every candidate, and
 `audit_overfitting(..., interval="calibrated")` and `--interval calibrated`
-put the calibrated interval in the report card.
+put the calibrated interval in the report card. `ar_order="aic"` fits a longer
+autoregression, chosen by AIC, as the pseudo world: on short overlaps its
+intervals are narrower, but they cover no closer to 95% than the AR(1)'s.
 
 The max-T haircuts above assume normal t-statistics with the per-bar correlation
 of the returns. Overlapping returns break both: the i.i.d. standard error is too
