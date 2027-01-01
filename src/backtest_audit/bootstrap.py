@@ -582,7 +582,7 @@ def calibrated_block_length(
     *,
     confidence: float = 0.95,
     block_lengths: Sequence[int] | None = None,
-    ar_order: int | str = "aic",
+    ar_order: int | str = 1,
     n_pseudo: int = 200,
     n_boot: int = 299,
     seed: int | np.random.Generator | None = None,
@@ -595,9 +595,9 @@ def calibrated_block_length(
     every candidate block length, and keep the candidate whose share of
     intervals that cover the model's Sharpe ratio is closest to
     ``confidence``. The model is an autoregression around the sample mean,
-    its order chosen by AIC, with residuals resampled i.i.d., so it
-    reproduces the returns' short-range autocorrelation and marginal shape
-    but not volatility clustering (docs/design.md, section 2).
+    an AR(1) by default, with residuals resampled i.i.d., so it reproduces
+    the returns' short-range autocorrelation and marginal shape but not
+    volatility clustering (docs/design.md, section 2).
 
     Every candidate is evaluated on the same pseudo series and with the same
     random numbers per series, so the differences between their coverages
@@ -617,8 +617,11 @@ def calibrated_block_length(
         ``ceil(min(3 sqrt(T), T / 3))``.
     ar_order:
         Order of the pseudo world's autoregression, fitted by Yule-Walker:
-        ``"aic"`` chooses it by AIC among ``0 .. min(10 log10(T), T / 5)``;
-        an integer in that range fixes it (1 is the AR(1) of Ledoit & Wolf).
+        an integer in ``0 .. min(10 log10(T), T / 5)``, or ``"aic"`` to choose
+        it by AIC in that range. The default 1 is the AR(1) of Ledoit &
+        Wolf. AIC fits short moving averages better and gives narrower
+        intervals on them, but it did not cover closer to the nominal level
+        (docs/design.md, section 2).
     n_pseudo:
         Number of pseudo series; the coverage of each candidate has a Monte
         Carlo standard error of about ``sqrt(0.05 * 0.95 / n_pseudo)``, 1.5

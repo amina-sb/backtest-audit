@@ -8,7 +8,7 @@ plug-in interval. Used for docs/design.md, section 2.
 
     python benchmarks/calibrated_block_length.py
     python benchmarks/calibrated_block_length.py --paths 300 --lengths 120 250 --jobs 2
-    python benchmarks/calibrated_block_length.py --ar-order 1   # AR(1) pseudo world
+    python benchmarks/calibrated_block_length.py --ar-order aic   # order chosen by AIC
 """
 
 from __future__ import annotations
@@ -99,7 +99,7 @@ def main() -> None:
     p.add_argument("--sharpe", type=float, default=0.1, help="per-period Sharpe ratio")
     p.add_argument("--n-boot", type=int, default=299)
     p.add_argument(
-        "--ar-order", default="aic", help="order of the calibration's pseudo world, or 'aic'"
+        "--ar-order", default="1", help="order of the calibration's pseudo world, or 'aic'"
     )
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--seed", type=int, default=11)

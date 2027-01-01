@@ -581,8 +581,8 @@ def test_calibration_fits_more_lags_to_overlapping_returns():
     trades = np.random.default_rng(16).standard_normal(254)
     overlapping = 0.5 + np.convolve(trades, np.ones(5), mode="valid")
     kwargs = {"n_pseudo": 20, "n_boot": 49, "block_lengths": [1, 4, 16], "seed": 2}
-    aic = calibrated_block_length(overlapping, **kwargs)
-    ar1 = calibrated_block_length(overlapping, ar_order=1, **kwargs)
+    aic = calibrated_block_length(overlapping, ar_order="aic", **kwargs)
+    ar1 = calibrated_block_length(overlapping, **kwargs)
     assert aic.ar_order > 1
     assert ar1.ar_order == 1
     assert aic.ar_coefficients != ar1.ar_coefficients
