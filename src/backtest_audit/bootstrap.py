@@ -12,6 +12,9 @@ blocks (Politis & Romano 1992) instead.
 
 References
 ----------
+Brockwell, P. J. and Davis, R. A. (1991). Time Series: Theory and Methods,
+2nd ed. Springer.
+
 Gotze, F. and Kunsch, H. R. (1996). "Second-Order Correctness of the Blockwise
 Bootstrap for Stationary Observations." Annals of Statistics 24(5).
 
@@ -410,8 +413,9 @@ def _studentized_quantile(
 # Candidate block lengths for the calibration; those above the Politis-White
 # upper bound for the series length are dropped.
 _CALIBRATION_GRID = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64)
-# Same cap on the AR(1) coefficient as Andrews' bandwidth in hac.py.
-_MAX_AR = 0.97
+# Largest root modulus of the pseudo world's AR polynomial; for an AR(1) this
+# is the same cap on the coefficient as Andrews' bandwidth in hac.py.
+_MAX_ROOT = 0.97
 
 
 @dataclass(frozen=True)
@@ -430,8 +434,10 @@ class BlockLengthCalibration:
         Coverage the interval is calibrated for.
     plug_in_block_length:
         Politis-White length the interval uses without calibration, rounded.
-    ar_coefficient:
-        AR(1) coefficient of the pseudo world, fitted to the returns.
+    ar_coefficients:
+        Coefficients ``a_1 .. a_p`` of the pseudo world's autoregression,
+        ``x_t - m = a_1 (x_{t-1} - m) + ... + a_p (x_{t-p} - m) + e_t``,
+        after the cap on its roots; empty for order 0.
     true_sharpe:
         Sharpe ratio of the pseudo world's stationary distribution.
     n_pseudo, n_boot:
@@ -443,45 +449,129 @@ class BlockLengthCalibration:
     coverage: tuple[float, ...]
     confidence: float
     plug_in_block_length: int
-    ar_coefficient: float
+    ar_coefficients: tuple[float, ...]
     true_sharpe: float
     n_pseudo: int
     n_boot: int
 
+    @property
+    def ar_order(self) -> int:
+        """Order ``p`` of the pseudo world's autoregression."""
+        return len(self.ar_coefficients)
 
-def _ar1_pseudo_world(
-    excess: NDArray[np.float64],
-) -> tuple[float, NDArray[np.float64], float]:
-    """AR(1) fit around the sample mean: coefficient, centered residuals, model Sharpe ratio."""
+
+def _max_ar_order(n_obs: int) -> int:
+    """Largest order searched: ``10 log10(T)`` as in R's ``ar()``, at most ``T / 5``."""
+    return min(math.floor(10.0 * math.log10(n_obs)), n_obs // 5)
+
+
+def _levinson_durbin(
+    acov: NDArray[np.float64],
+) -> tuple[list[NDArray[np.float64]], NDArray[np.float64]]:
+    """Yule-Walker AR fits of every order up to ``len(acov) - 1``.
+
+    Returns the coefficients of each order and its innovation variance. The
+    biased autocovariances of a non-constant series are positive definite, so
+    the variances stay positive in exact arithmetic; the recursion stops if
+    round-off takes one to zero.
+    """
+    a = np.empty(0)
+    v = float(acov[0])
+    fits, variances = [a], [v]
+    for m in range(1, acov.size):
+        k = (acov[m] - a @ acov[m - 1 : 0 : -1]) / v
+        a = np.concatenate([a - k * a[::-1], [k]])
+        v *= 1.0 - k * k
+        if not v > 0.0:
+            break
+        fits.append(a)
+        variances.append(v)
+    return fits, np.array(variances)
+
+
+def _root_modulus(coefficients: NDArray[np.float64]) -> float:
+    """Largest modulus of the roots of ``z^p - a_1 z^(p-1) - ... - a_p``."""
+    if coefficients.size == 0:
+        return 0.0
+    return float(np.abs(np.roots(np.concatenate([[1.0], -coefficients]))).max())
+
+
+def _ar_variance_ratio(coefficients: NDArray[np.float64]) -> float:
+    """Stationary variance of an AR(p) per unit innovation variance.
+
+    Steps the Levinson recursion down to the reflection coefficients
+    ``k_1 .. k_p``; the ratio is ``1 / prod(1 - k_m^2)`` (Brockwell & Davis
+    1991, section 5.2). Requires a stationary model, where every ``|k_m| < 1``.
+    """
+    a = coefficients
+    ratio = 1.0
+    for m in range(a.size, 0, -1):
+        k = a[m - 1]
+        ratio /= 1.0 - k * k
+        head = a[: m - 1]
+        a = (head + k * head[::-1]) / (1.0 - k * k)
+    return ratio
+
+
+def _ar_pseudo_world(
+    excess: NDArray[np.float64], order: int | str = "aic"
+) -> tuple[NDArray[np.float64], NDArray[np.float64], float]:
+    """AR(p) fit around the sample mean: coefficients, centred residuals, model Sharpe ratio.
+
+    Yule-Walker estimates, with ``p`` chosen by AIC, ``T log(s_p^2) + 2p``
+    over ``0 .. _max_ar_order(T)``, or fixed. If the largest root modulus
+    ``r`` exceeds ``_MAX_ROOT``, ``a_k`` is multiplied by
+    ``(_MAX_ROOT / r)^k``, which scales every root by the same factor.
+    """
+    n = excess.size
     mean = float(excess.mean())
     d = excess - mean
-    denom = float(d[:-1] @ d[:-1])
-    if not denom > 0.0:
+    max_order = _max_ar_order(n) if order == "aic" else int(order)
+    acov = _autocovariances(excess, max_order)
+    if not acov[0] > 0.0:
         raise ValueError("returns are constant; the Sharpe ratio is undefined")
-    phi = min(max(float(d[1:] @ d[:-1]) / denom, -_MAX_AR), _MAX_AR)
-    resid = d[1:] - phi * d[:-1]
+    fits, variances = _levinson_durbin(acov)
+    if order == "aic":
+        aic = n * np.log(variances) + 2.0 * np.arange(variances.size)
+        p = int(np.argmin(aic))
+    else:
+        p = int(order)
+        if p >= len(fits):
+            raise ValueError(
+                f"an AR({len(fits) - 1}) already predicts the returns exactly; "
+                f"ar_order={p} is degenerate"
+            )
+    a = fits[p]
+    r = _root_modulus(a)
+    if r > _MAX_ROOT:
+        a = a * (_MAX_ROOT / r) ** np.arange(1, p + 1)
+    resid = signal.lfilter(np.concatenate([[1.0], -a]), [1.0], d)[p:]
     resid -= resid.mean()
     resid_var = float(resid @ resid) / resid.size
     if not resid_var > 0.0:
-        raise ValueError("the AR(1) residuals are constant; the pseudo world is degenerate")
+        raise ValueError("the AR residuals are constant; the pseudo world is degenerate")
     # Residuals are drawn i.i.d. from their empirical distribution, so the
-    # stationary variance of the pseudo world is resid_var / (1 - phi^2).
-    true_sharpe = mean / math.sqrt(resid_var / (1.0 - phi * phi))
-    return phi, resid, true_sharpe
+    # stationary variance of the pseudo world is resid_var times the ratio.
+    true_sharpe = mean / math.sqrt(resid_var * _ar_variance_ratio(a))
+    return a, resid, true_sharpe
 
 
-def _simulate_ar1(
-    phi: float,
+def _simulate_ar(
+    coefficients: NDArray[np.float64],
     resid: NDArray[np.float64],
     mean: float,
     n_obs: int,
     n_series: int,
     rng: np.random.Generator,
 ) -> NDArray[np.float64]:
-    # Long enough a burn-in that the start value has decayed to 1e-6 of its size.
-    burn = 0 if phi == 0.0 else math.ceil(math.log(1e-6) / math.log(abs(phi)))
+    # Long enough a burn-in that the start values have decayed to about 1e-6
+    # of their size: the slowest mode falls like r^t.
+    r = _root_modulus(coefficients)
+    burn = coefficients.size
+    if r > 0.0:
+        burn = max(burn, math.ceil(math.log(1e-6) / math.log(r)))
     e = rng.choice(resid, size=(n_series, burn + n_obs))
-    x = signal.lfilter([1.0], [1.0, -phi], e, axis=1)
+    x = signal.lfilter([1.0], np.concatenate([[1.0], -coefficients]), e, axis=1)
     result: NDArray[np.float64] = mean + x[:, burn:]
     return result
 
@@ -492,6 +582,7 @@ def calibrated_block_length(
     *,
     confidence: float = 0.95,
     block_lengths: Sequence[int] | None = None,
+    ar_order: int | str = "aic",
     n_pseudo: int = 200,
     n_boot: int = 299,
     seed: int | np.random.Generator | None = None,
@@ -503,10 +594,10 @@ def calibrated_block_length(
     studentized interval of :func:`sharpe_confidence_interval` on each with
     every candidate block length, and keep the candidate whose share of
     intervals that cover the model's Sharpe ratio is closest to
-    ``confidence``. The model is an AR(1) around the sample mean with
-    residuals resampled i.i.d., so it reproduces the returns' first-order
-    autocorrelation and marginal shape but not volatility clustering
-    (docs/design.md, section 2).
+    ``confidence``. The model is an autoregression around the sample mean,
+    its order chosen by AIC, with residuals resampled i.i.d., so it
+    reproduces the returns' short-range autocorrelation and marginal shape
+    but not volatility clustering (docs/design.md, section 2).
 
     Every candidate is evaluated on the same pseudo series and with the same
     random numbers per series, so the differences between their coverages
@@ -524,6 +615,10 @@ def calibrated_block_length(
         Candidate block lengths, each shorter than the series. ``None`` uses
         1, 2, 3, 4, 6, 8, 12, 16, 24, ... up to the Politis-White upper bound
         ``ceil(min(3 sqrt(T), T / 3))``.
+    ar_order:
+        Order of the pseudo world's autoregression, fitted by Yule-Walker:
+        ``"aic"`` chooses it by AIC among ``0 .. min(10 log10(T), T / 5)``;
+        an integer in that range fixes it (1 is the AR(1) of Ledoit & Wolf).
     n_pseudo:
         Number of pseudo series; the coverage of each candidate has a Monte
         Carlo standard error of about ``sqrt(0.05 * 0.95 / n_pseudo)``, 1.5
@@ -554,10 +649,21 @@ def calibrated_block_length(
         candidates = tuple(sorted({int(b) for b in block_lengths}))
         if not candidates:
             raise ValueError("block_lengths is empty")
+    max_order = _max_ar_order(n)
+    if ar_order != "aic" and (
+        isinstance(ar_order, (bool, str))
+        or not float(ar_order).is_integer()
+        or not 0 <= ar_order <= max_order
+    ):
+        raise ValueError(
+            f"ar_order must be 'aic' or an integer in [0, {max_order}], got {ar_order!r}"
+        )
 
-    phi, resid, true_sharpe = _ar1_pseudo_world(excess)
+    coefficients, resid, true_sharpe = _ar_pseudo_world(
+        excess, ar_order if ar_order == "aic" else int(ar_order)
+    )
     rng = np.random.default_rng(seed)
-    pseudo = _simulate_ar1(phi, resid, float(excess.mean()), n, n_pseudo, rng)
+    pseudo = _simulate_ar(coefficients, resid, float(excess.mean()), n, n_pseudo, rng)
     series_seeds = rng.integers(0, 2**63, size=n_pseudo)
 
     covered = np.zeros(len(candidates), dtype=np.int64)
@@ -579,7 +685,7 @@ def calibrated_block_length(
         coverage=tuple(float(c) for c in coverage),
         confidence=confidence,
         plug_in_block_length=min(round(plug_in), n),
-        ar_coefficient=phi,
+        ar_coefficients=tuple(float(c) for c in coefficients),
         true_sharpe=true_sharpe,
         n_pseudo=n_pseudo,
         n_boot=n_boot,

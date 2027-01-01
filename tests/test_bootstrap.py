@@ -2,11 +2,14 @@ import math
 
 import numpy as np
 import pytest
+from scipy import linalg, signal
 from scipy.stats import norm
 
 from backtest_audit.bootstrap import (
-    _ar1_pseudo_world,
-    _simulate_ar1,
+    _ar_pseudo_world,
+    _ar_variance_ratio,
+    _root_modulus,
+    _simulate_ar,
     _studentized_quantile,
     calibrated_block_length,
     circular_block_bootstrap_indices,
@@ -26,6 +29,11 @@ def _ar1(phi: float, n: int, seed: int) -> np.ndarray:
     for t in range(1, e.size):
         x[t] = phi * x[t - 1] + e[t]
     return x[200:]
+
+
+def _ar2(a1: float, a2: float, n: int, seed: int) -> np.ndarray:
+    e = np.random.default_rng(seed).standard_normal(n + 200)
+    return signal.lfilter([1.0], [1.0, -a1, -a2], e)[200:]
 
 
 def _logistic_ar1(phi: float, n: int) -> np.ndarray:
@@ -446,39 +454,92 @@ def test_studentized_flat_resample_is_an_error():
 # ---------------------------------------------------------------- calibrated block length
 
 
-def test_pseudo_world_is_the_ols_ar1_around_the_mean():
+def test_pseudo_world_of_order_one_is_the_yule_walker_ar1():
     x = 0.02 + _logistic_ar1(0.6, 500)
-    phi, resid, true_sharpe = _ar1_pseudo_world(x)
+    a, resid, true_sharpe = _ar_pseudo_world(x, 1)
     d = x - x.mean()
-    slope = np.linalg.lstsq(d[:-1, None], d[1:], rcond=None)[0][0]
-    assert phi == pytest.approx(slope, rel=1e-12)
+    phi = (d[1:] @ d[:-1]) / (d @ d)
+    assert a.shape == (1,)
+    assert a[0] == pytest.approx(phi, rel=1e-12)
     assert resid.mean() == pytest.approx(0.0, abs=1e-15)
+    expected = d[1:] - phi * d[:-1]
+    np.testing.assert_allclose(resid, expected - expected.mean(), rtol=1e-12)
     var = np.mean(resid**2) / (1.0 - phi**2)
     assert true_sharpe == pytest.approx(x.mean() / np.sqrt(var), rel=1e-12)
 
 
-def test_pseudo_world_caps_the_ar_coefficient():
-    # A random walk has a sample lag-one coefficient of almost one.
+def test_pseudo_world_solves_the_yule_walker_equations():
+    x = _logistic_ar1(0.4, 400)
+    d = x - x.mean()
+    acov = np.array([d[: d.size - k] @ d[k:] / d.size for k in range(5)])
+    for order in (2, 4):
+        a, _, _ = _ar_pseudo_world(x, order)
+        expected = linalg.solve_toeplitz(acov[:order], acov[1 : order + 1])
+        np.testing.assert_allclose(a, expected, rtol=1e-10)
+
+
+def test_pseudo_world_order_minimises_aic():
+    x = 0.05 + _ar2(0.5, 0.3, 2_000, seed=21)
+    d = x - x.mean()
+    n = d.size
+    max_order = 33  # floor(10 log10(2000))
+    acov = np.array([d[: n - k] @ d[k:] / n for k in range(max_order + 1)])
+    aic = [n * np.log(acov[0]) if k == 0 else 0.0 for k in range(max_order + 1)]
+    for k in range(1, max_order + 1):
+        a = linalg.solve_toeplitz(acov[:k], acov[1 : k + 1])
+        aic[k] = n * np.log(acov[0] - a @ acov[1 : k + 1]) + 2 * k
+    a, _, _ = _ar_pseudo_world(x)
+    assert a.size == int(np.argmin(aic))
+    assert a.size >= 2
+    assert a[:2] == pytest.approx([0.5, 0.3], abs=0.06)
+
+
+def test_pseudo_world_of_order_zero_resamples_the_returns():
+    x = 0.1 + np.random.default_rng(22).standard_normal(1_000)
+    a, resid, true_sharpe = _ar_pseudo_world(x, 0)
+    assert a.size == 0
+    np.testing.assert_allclose(resid, x - x.mean(), rtol=1e-12)
+    assert true_sharpe == pytest.approx(x.mean() / x.std(), rel=1e-12)
+
+
+@pytest.mark.parametrize("order", [1, 3, "aic"])
+def test_pseudo_world_caps_the_largest_root(order):
+    # A random walk has a root of almost one at any order.
     x = np.cumsum(np.random.default_rng(3).standard_normal(300))
-    phi, _, _ = _ar1_pseudo_world(x)
-    assert phi == 0.97
+    a, _, _ = _ar_pseudo_world(x, order)
+    assert _root_modulus(a) == pytest.approx(0.97, rel=1e-9)
+    if order == 1:
+        assert a[0] == pytest.approx(0.97, rel=1e-12)
 
 
-def test_pseudo_series_have_the_model_mean_and_autocorrelation():
+@pytest.mark.parametrize(
+    "coefficients", [[0.7], [-0.5], [0.5, 0.3], [0.5, -0.3, 0.2], [0.0, 0.0, 0.9]]
+)
+def test_ar_variance_ratio_is_the_sum_of_squared_impulse_responses(coefficients):
+    a = np.array(coefficients)
+    impulse = np.zeros(5_000)
+    impulse[0] = 1.0
+    psi = signal.lfilter([1.0], np.concatenate([[1.0], -a]), impulse)
+    assert _ar_variance_ratio(a) == pytest.approx(psi @ psi, rel=1e-10)
+
+
+def test_pseudo_series_have_the_model_mean_and_autocovariances():
     resid = np.random.default_rng(4).standard_normal(400)
     resid -= resid.mean()
-    x = _simulate_ar1(0.7, resid, 0.3, 2000, 50, np.random.default_rng(5))
+    a = np.array([0.5, 0.3])
+    x = _simulate_ar(a, resid, 0.3, 2000, 50, np.random.default_rng(5))
     assert x.shape == (50, 2000)
-    assert x.mean() == pytest.approx(0.3, abs=0.02)
+    assert x.mean() == pytest.approx(0.3, abs=0.03)
     d = x - x.mean(axis=1, keepdims=True)
     rho = (d[:, 1:] * d[:, :-1]).sum() / (d * d).sum()
-    assert rho == pytest.approx(0.7, abs=0.01)
-    assert x.var() == pytest.approx(np.mean(resid**2) / (1 - 0.49), rel=0.05)
+    # Lag-one autocorrelation of an AR(2): a_1 / (1 - a_2).
+    assert rho == pytest.approx(0.5 / 0.7, abs=0.01)
+    assert x.var() == pytest.approx(np.mean(resid**2) * _ar_variance_ratio(a), rel=0.05)
 
 
 def test_pseudo_series_without_dependence_are_resampled_residuals():
     resid = np.array([-1.0, 0.0, 1.0])
-    x = _simulate_ar1(0.0, resid, 2.0, 30, 4, np.random.default_rng(6))
+    x = _simulate_ar(np.empty(0), resid, 2.0, 30, 4, np.random.default_rng(6))
     assert set(np.unique(x)) <= {1.0, 2.0, 3.0}
 
 
@@ -509,11 +570,22 @@ def test_calibration_chooses_longer_blocks_for_persistent_returns():
     kwargs = {"n_pseudo": 100, "n_boot": 199, "block_lengths": [1, 2, 4, 8, 16, 32]}
     iid = calibrated_block_length(0.1 + _ar1(0.0, 250, seed=13), seed=1, **kwargs)
     persistent = calibrated_block_length(0.2 + _ar1(0.8, 250, seed=13), seed=1, **kwargs)
-    assert persistent.ar_coefficient > 0.6
+    assert persistent.ar_coefficients[0] > 0.6
     assert persistent.block_length >= 8
     assert persistent.block_length > iid.block_length
     # Short blocks undercover persistent returns.
     assert persistent.coverage[0] < 0.92
+
+
+def test_calibration_fits_more_lags_to_overlapping_returns():
+    trades = np.random.default_rng(16).standard_normal(254)
+    overlapping = 0.5 + np.convolve(trades, np.ones(5), mode="valid")
+    kwargs = {"n_pseudo": 20, "n_boot": 49, "block_lengths": [1, 4, 16], "seed": 2}
+    aic = calibrated_block_length(overlapping, **kwargs)
+    ar1 = calibrated_block_length(overlapping, ar_order=1, **kwargs)
+    assert aic.ar_order > 1
+    assert ar1.ar_order == 1
+    assert aic.ar_coefficients != ar1.ar_coefficients
 
 
 def test_calibration_is_reproducible():
@@ -533,6 +605,11 @@ def test_calibration_is_reproducible():
         ({"n_pseudo": 0}, "n_pseudo"),
         ({"n_boot": 1}, "n_boot"),
         ({"confidence": 1.0}, "confidence"),
+        ({"ar_order": "bic"}, "ar_order"),
+        ({"ar_order": -1}, "ar_order"),
+        ({"ar_order": 21}, "ar_order"),
+        ({"ar_order": 1.5}, "ar_order"),
+        ({"ar_order": True}, "ar_order"),
     ],
 )
 def test_calibration_rejects_bad_arguments(kwargs, match):
