@@ -8,6 +8,7 @@ plug-in interval. Used for docs/design.md, section 2.
 
     python benchmarks/calibrated_block_length.py
     python benchmarks/calibrated_block_length.py --paths 300 --lengths 120 250 --jobs 2
+    python benchmarks/calibrated_block_length.py --ar-order 1   # AR(1) pseudo world
 """
 
 from __future__ import annotations
@@ -69,13 +70,15 @@ PROCESSES: dict[str, Generator] = {
 }
 
 
-def one_path(task: tuple[str, int, float, int, int]) -> tuple[bool, bool, float, float, float]:
-    name, t, sharpe, n_boot, seed = task
+def one_path(
+    task: tuple[str, int, float, int, int | str, int],
+) -> tuple[bool, bool, float, float, float]:
+    name, t, sharpe, n_boot, ar_order, seed = task
     rng = np.random.default_rng(seed)
     noise, sd = PROCESSES[name](rng, t)
     x = sharpe * sd + noise
     plug = sharpe_confidence_interval(x, n_boot=n_boot, method="studentized", seed=rng)
-    b = calibrated_block_length(x, seed=rng).block_length
+    b = calibrated_block_length(x, ar_order=ar_order, seed=rng).block_length
     cal = sharpe_confidence_interval(
         x, n_boot=n_boot, method="studentized", block_length=b, seed=rng
     )
@@ -95,9 +98,13 @@ def main() -> None:
     p.add_argument("--processes", nargs="+", default=list(PROCESSES))
     p.add_argument("--sharpe", type=float, default=0.1, help="per-period Sharpe ratio")
     p.add_argument("--n-boot", type=int, default=299)
+    p.add_argument(
+        "--ar-order", default="aic", help="order of the calibration's pseudo world, or 'aic'"
+    )
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--seed", type=int, default=11)
     args = p.parse_args()
+    ar_order = args.ar_order if args.ar_order == "aic" else int(args.ar_order)
 
     print("| Returns | T | plug-in | calibrated | block, plug-in | block, calibrated | width |")
     print("| --- | --- | --- | --- | --- | --- | --- |")
@@ -105,7 +112,7 @@ def main() -> None:
         for t in args.lengths:
             for k, name in enumerate(args.processes):
                 seeds = np.random.SeedSequence([args.seed, t, k]).generate_state(args.paths)
-                tasks = [(name, t, args.sharpe, args.n_boot, int(s)) for s in seeds]
+                tasks = [(name, t, args.sharpe, args.n_boot, ar_order, int(s)) for s in seeds]
                 rows = np.array(list(pool.map(one_path, tasks, chunksize=4)), dtype=float)
                 print(
                     f"| {name} | {t:,} | {rows[:, 0].mean():.1%} | {rows[:, 1].mean():.1%} "
