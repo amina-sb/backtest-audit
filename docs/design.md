@@ -822,8 +822,8 @@ Choices made here:
   differ by the block length and not by fresh noise. The coverage of one
   candidate still has a standard error of about 1.5 points at the default
   `K = 200`; neighbouring candidates are often within it, so the chosen
-  length is itself noisy. Smoothing the coverage curve before picking was
-  not tried.
+  length is itself noisy. Smoothing the curve before picking does not
+  help (below).
 
 Coverage of 95% intervals, 300 series per row, 299 resamples, true Sharpe
 ratio 0.1, plug-in against calibrated block length with the AR(1) pseudo
@@ -877,6 +877,50 @@ the lag where the overlap ends, and AIC mostly chose orders 1-3, so the two
 pseudo worlds differ less there than at `T = 250`, where it chose 21. A
 bias-corrected fit, or a pseudo world that does not fit a parametric model
 at all (a stationary bootstrap of the returns), are the remaining ideas.
+
+*Noise in the chosen length.* On every process of the benchmark the mean
+coverage rises with the block length, so a natural smoother is the isotonic
+(least-squares non-decreasing) fit of the curve, which pools neighbouring
+candidates that are out of order. To see whether it makes the choice less
+noisy, `benchmarks/calibration_stability.py` calibrates each of 10 series
+per process (true Sharpe ratio 0.1) with 10 seeds, at the defaults of 200
+pseudo series and 299 resamples, and measures how far the chosen length moves from
+seed to seed (standard deviation of `log2 b`, so 1.0 is a factor of two),
+with the current rule ("closest") and after the isotonic fit. "Common
+shift" is the share of the seed-to-seed variance of the coverage curve that
+moves every candidate alike (the variance of the curve's mean over the
+candidates, against the variance around it), and "width CV" the spread of
+the calibrated interval's width across seeds with the current rule, the
+interval's own resamples held fixed so that only the block length changes:
+
+| Returns | T | block, closest | block, isotonic | sd log2(b), closest | sd log2(b), isotonic | choice changed | common shift | width CV |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| i.i.d. | 120 | 2 | 1 | 0.97 | 1.03 | 30% | 59% | 4.9% |
+| AR(1), 0.5 | 120 | 12 | 12 | 0.73 | 0.64 | 9% | 67% | 7.5% |
+| AR(1), 0.8 | 120 | 16 | 16 | 0.37 | 0.37 | 0% | 74% | 17.8% |
+| MA 5 | 120 | 16 | 16 | 0.29 | 0.29 | 0% | 74% | 14.3% |
+| MA 20 | 120 | 32 | 32 | 0.08 | 0.08 | 0% | 79% | 5.8% |
+| GARCH(1, 1) | 120 | 2 | 1 | 0.92 | 1.03 | 31% | 61% | 4.4% |
+| i.i.d. | 250 | 3 | 3 | 1.31 | 1.44 | 36% | 71% | 3.8% |
+| AR(1), 0.5 | 250 | 12 | 12 | 1.26 | 1.12 | 21% | 74% | 7.2% |
+| AR(1), 0.8 | 250 | 24 | 24 | 0.54 | 0.57 | 2% | 79% | 8.7% |
+| MA 5 | 250 | 24 | 24 | 0.58 | 0.55 | 4% | 78% | 7.6% |
+| MA 20 | 250 | 48 | 48 | 0.04 | 0.04 | 0% | 85% | 1.0% |
+| GARCH(1, 1) | 250 | 2 | 1 | 1.31 | 1.46 | 44% | 75% | 5.1% |
+
+The isotonic fit changes the choice in up to 44% of the calibrations but
+does not make it steadier: the spread grows on i.i.d. and GARCH returns,
+shrinks by 0.09-0.14 only on AR(1) 0.5, and moves by at most 0.03
+elsewhere. The reason is in the "common shift" column. Because every
+candidate is evaluated on the same pseudo series, 59-85% of the Monte Carlo error raises or lowers the whole
+curve together; no smoother across candidates can remove that part, and on
+a flat curve the fit only adds ties, which go to the shortest candidate.
+The noise matters least where it is largest: on i.i.d. and GARCH returns
+the chosen length wanders by a factor of 1.9-2.5, but the curve is flat
+there and the interval's width moves by 3.8-5.1%. On AR(1) 0.8 and 5-bar
+overlaps at `T = 120` the width is sensitive (14-18%) and the length moves
+by a factor of 1.2-1.3. The curve is therefore not smoothed; the lever that
+does reduce the noise is `n_pseudo`, whose error falls like `1 / sqrt(K)`.
 
 The default stays the plug-in rule because calibration costs a few seconds
 per series (below) and because its pseudo world is a model: where the model
