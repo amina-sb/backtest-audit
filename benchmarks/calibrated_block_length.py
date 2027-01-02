@@ -9,6 +9,7 @@ plug-in interval. Used for docs/design.md, section 2.
     python benchmarks/calibrated_block_length.py
     python benchmarks/calibrated_block_length.py --paths 300 --lengths 120 250 --jobs 2
     python benchmarks/calibrated_block_length.py --ar-order aic   # order chosen by AIC
+    python benchmarks/calibrated_block_length.py --bias-correct   # bias-corrected AR(1)
 """
 
 from __future__ import annotations
@@ -71,14 +72,16 @@ PROCESSES: dict[str, Generator] = {
 
 
 def one_path(
-    task: tuple[str, int, float, int, int | str, int],
+    task: tuple[str, int, float, int, int | str, bool, int],
 ) -> tuple[bool, bool, float, float, float]:
-    name, t, sharpe, n_boot, ar_order, seed = task
+    name, t, sharpe, n_boot, ar_order, bias_correct, seed = task
     rng = np.random.default_rng(seed)
     noise, sd = PROCESSES[name](rng, t)
     x = sharpe * sd + noise
     plug = sharpe_confidence_interval(x, n_boot=n_boot, method="studentized", seed=rng)
-    b = calibrated_block_length(x, ar_order=ar_order, seed=rng).block_length
+    b = calibrated_block_length(
+        x, ar_order=ar_order, bias_correct=bias_correct, seed=rng
+    ).block_length
     cal = sharpe_confidence_interval(
         x, n_boot=n_boot, method="studentized", block_length=b, seed=rng
     )
@@ -101,6 +104,9 @@ def main() -> None:
     p.add_argument(
         "--ar-order", default="1", help="order of the calibration's pseudo world, or 'aic'"
     )
+    p.add_argument(
+        "--bias-correct", action="store_true", help="correct the AR(1) for its small-sample bias"
+    )
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--seed", type=int, default=11)
     args = p.parse_args()
@@ -112,7 +118,10 @@ def main() -> None:
         for t in args.lengths:
             for k, name in enumerate(args.processes):
                 seeds = np.random.SeedSequence([args.seed, t, k]).generate_state(args.paths)
-                tasks = [(name, t, args.sharpe, args.n_boot, ar_order, int(s)) for s in seeds]
+                tasks = [
+                    (name, t, args.sharpe, args.n_boot, ar_order, args.bias_correct, int(s))
+                    for s in seeds
+                ]
                 rows = np.array(list(pool.map(one_path, tasks, chunksize=4)), dtype=float)
                 print(
                     f"| {name} | {t:,} | {rows[:, 0].mean():.1%} | {rows[:, 1].mean():.1%} "
