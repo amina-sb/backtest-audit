@@ -17,6 +17,17 @@ All notable changes to this project are documented here. The format follows
   plug-in width at `T = 120`) but under-covers them (93.3%), and it loses
   1.6-2.4 points on 20-bar overlaps (docs/design.md, section 2).
 - `--ar-order` in `benchmarks/calibrated_block_length.py`.
+- `calibrated_block_length(..., bias_correct=True)`: the AR(1) coefficient
+  of the pseudo world is corrected for its small-sample bias,
+  `(T r + 1) / (T - 4)` in place of the lag-one autocorrelation `r`, and
+  `BlockLengthCalibration.bias_corrected` records it. Opt-in: on the
+  coverage benchmark it gains 0.3-0.7 points on persistent returns at
+  `T = 120`, within Monte Carlo error, for intervals 2-8% wider.
+- `--bias-correct` in `benchmarks/calibrated_block_length.py`,
+  `benchmarks/ar1_bias.py` (the estimator's bias, simulated) and
+  `benchmarks/calibration_stability.py` (how the chosen block length varies
+  with the calibration seed; smoothing the coverage curve was measured and
+  dropped, docs/design.md, section 2).
 
 ### Changed
 

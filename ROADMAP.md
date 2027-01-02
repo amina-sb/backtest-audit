@@ -281,6 +281,10 @@ Given the returns of every strategy variant that was tried:
       calibrations without making it steadier, because 59-85% of the
       seed-to-seed error shifts every candidate alike
       (`benchmarks/calibration_stability.py`, #14, docs/design.md, section 2)
+- [x] Bias-corrected AR(1) pseudo world (`bias_correct=True`,
+      `(T r + 1) / (T - 4)`): +0.3-0.7 points on persistent returns at
+      `T = 120`, within Monte Carlo error, so it stays opt-in
+      (docs/design.md, section 2)
 
 ## Ideas (post-MVP)
 
@@ -292,7 +296,6 @@ Given the returns of every strategy variant that was tried:
 - CPCV correction that also sees models which only learn a direction (sign of
   the training mean passes 7.9% of null samples with the Nadeau-Bengio factor)
   and overshoots less on fitted ones (docs/design.md, section 11)
-- A pseudo world for the calibration that does not shrink the dependence:
-  the AIC-chosen AR(p) fits 5-bar overlaps but under-covers them (93%), most
-  likely because sample autocorrelations are biased towards zero; try a
-  bias-corrected fit or a stationary bootstrap of the returns
+- A pseudo world for the calibration that fits no parametric model (a
+  stationary bootstrap of the returns); correcting the AR(1) for its bias
+  did not close the shortfall on AR returns (93% at `T = 120`)
