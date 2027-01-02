@@ -276,6 +276,11 @@ Given the returns of every strategy variant that was tried:
       them by as much as the AR(1) over-covers, and loses on 20-bar
       overlaps, so the AR(1) stays the default (#13, docs/design.md,
       section 2)
+- [x] Smoothing the calibrated coverage curve before picking: measured and
+      dropped. An isotonic fit changes the choice in up to 44% of
+      calibrations without making it steadier, because 59-85% of the
+      seed-to-seed error shifts every candidate alike
+      (`benchmarks/calibration_stability.py`, #14, docs/design.md, section 2)
 
 ## Ideas (post-MVP)
 
@@ -291,5 +296,3 @@ Given the returns of every strategy variant that was tried:
   the AIC-chosen AR(p) fits 5-bar overlaps but under-covers them (93%), most
   likely because sample autocorrelations are biased towards zero; try a
   bias-corrected fit or a stationary bootstrap of the returns
-- Smooth the calibrated coverage curve across block lengths before picking,
-  since neighbouring candidates are often within its Monte Carlo error
