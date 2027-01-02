@@ -401,6 +401,9 @@ opt-in: `calibrated_block_length` returns the coverage of every candidate, and
 put the calibrated interval in the report card. `ar_order="aic"` fits a longer
 autoregression, chosen by AIC, as the pseudo world: on short overlaps its
 intervals are narrower, but they cover no closer to 95% than the AR(1)'s.
+`bias_correct=True` undoes the small-sample bias of the AR(1) coefficient
+before simulating; it widens the intervals on persistent returns a little
+and covers within Monte Carlo error of the plain AR(1).
 
 The max-T haircuts above assume normal t-statistics with the per-bar correlation
 of the returns. Overlapping returns break both: the i.i.d. standard error is too

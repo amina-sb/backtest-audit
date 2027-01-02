@@ -636,8 +636,10 @@ def calibrated_block_length(
         (docs/design.md, section 2).
     bias_correct:
         Correct the AR(1) coefficient for its small-sample bias towards zero,
-        ``-(1 + 4 phi) / T``, before simulating (``ar_order=1`` only). The
-        correction lengthens the calibrated blocks on persistent returns.
+        ``-(1 + 4 phi) / T``, before simulating (``ar_order=1`` only). On the
+        coverage benchmark it widened intervals on persistent returns by a few
+        percent and covered within Monte Carlo error of the plain AR(1)
+        (docs/design.md, section 2).
     n_pseudo:
         Number of pseudo series; the coverage of each candidate has a Monte
         Carlo standard error of about ``sqrt(0.05 * 0.95 / n_pseudo)``, 1.5

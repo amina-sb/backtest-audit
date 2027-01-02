@@ -874,9 +874,50 @@ than the returns, and the calibration picks blocks that are too short for
 them. The AR(1)'s slow decay happens to offset that bias on moving averages.
 On 20-bar overlaps at `T = 120` the search range (20 lags) barely reaches
 the lag where the overlap ends, and AIC mostly chose orders 1-3, so the two
-pseudo worlds differ less there than at `T = 250`, where it chose 21. A
-bias-corrected fit, or a pseudo world that does not fit a parametric model
-at all (a stationary bootstrap of the returns), are the remaining ideas.
+pseudo worlds differ less there than at `T = 250`, where it chose 21.
+
+*Bias-corrected AR(1) (opt-in).* If the shortfall on AR rows comes from a
+pseudo world that is less persistent than the returns, correcting the
+fitted coefficient should close it. With an estimated mean, the
+Yule-Walker estimate `r` (the lag-one sample autocorrelation) has bias
+`-(1 + 4 phi) / T + O(T^-2)`, one `phi / T` more than least squares'
+`-(1 + 3 phi) / T` (Marriott & Pope 1954, Kendall 1954; Tjostheim & Paulsen
+1983 for Yule-Walker). Solving `phi - (1 + 4 phi) / T = r` for `phi` gives
+`phi_bc = (T r + 1) / (T - 4)`, which `bias_correct=True` uses (AR(1) only,
+before the 0.97 cap). Simulated with 20,000 AR(1) series per cell, the
+first-order bias `T (mean(r) - phi)` was -1.00, -3.18, -4.30 and -5.09 at
+`T = 120` for `phi` = 0, 0.5, 0.8 and 0.9 (theory -1.0, -3.0, -4.2, -4.6),
+and -0.00, -0.19, -0.11 and -0.51 after the correction
+(`benchmarks/ar1_bias.py`; the test suite checks the same at `T = 120`). On the coverage benchmark, same series as
+above (`--bias-correct`):
+
+| Returns | T | AR(1) | bias-corrected | block, AR(1) | block, corrected | width, AR(1) | width, corrected |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| i.i.d. | 120 | 94.0% | 94.0% | 2 | 2 | 1.03 | 1.03 |
+| AR(1), 0.5 | 120 | 92.7% | 93.0% | 10 | 12 | 1.07 | 1.09 |
+| AR(1), 0.8 | 120 | 93.0% | 93.7% | 16 | 16 | 1.17 | 1.26 |
+| MA 5 | 120 | 95.7% | 95.7% | 16 | 16 | 1.21 | 1.28 |
+| MA 20 | 120 | 92.3% | 93.0% | 32 | 32 | 1.66 | 1.75 |
+| GARCH(1, 1) | 120 | 95.3% | 95.3% | 3 | 3 | 1.03 | 1.03 |
+| i.i.d. | 250 | 94.3% | 94.3% | 3 | 3 | 1.03 | 1.03 |
+| AR(1), 0.5 | 250 | 93.0% | 93.0% | 12 | 12 | 1.03 | 1.05 |
+| AR(1), 0.8 | 250 | 94.0% | 94.3% | 24 | 24 | 1.09 | 1.11 |
+| MA 5 | 250 | 96.3% | 96.7% | 24 | 24 | 1.15 | 1.15 |
+| MA 20 | 250 | 95.7% | 94.3% | 48 | 48 | 1.27 | 1.28 |
+| GARCH(1, 1) | 250 | 95.0% | 95.7% | 3 | 3 | 1.02 | 1.02 |
+
+The correction moves in the expected direction on the persistent rows at
+`T = 120` (AR(1) 0.5 and 0.8 and 20-bar overlaps gain 0.3-0.7 points, with
+intervals 2-8% wider; 5-bar overlaps are 6% wider at the same coverage)
+and leaves the i.i.d. and GARCH rows within 0.7 points. But every change is inside the Monte Carlo error of about 1.3
+points, and the mean distance from 95% over the 12 rows goes only from 1.23
+to 1.15 points. The AR(1) rows, where the pseudo world has the right form,
+still cover 93.0-93.7% at `T = 120`, so the bias of the coefficient is not
+the main reason the calibration falls short there; the noise in the chosen
+length (above) and the sampling error of the pseudo world's other
+ingredients (the residuals, the mean) are what is left. The correction stays
+opt-in. A pseudo world that fits no parametric model (a stationary
+bootstrap of the returns) is the remaining idea.
 
 *Noise in the chosen length.* On every process of the benchmark the mean
 coverage rises with the block length, so a natural smoother is the isotonic
@@ -3407,6 +3448,8 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
   Significance. *Biometrika* 75(4).
 - Holm, S. (1979). A Simple Sequentially Rejective Multiple Test Procedure.
   *Scandinavian Journal of Statistics* 6(2).
+- Kendall, M. G. (1954). Note on Bias in the Estimation of Autocorrelation.
+  *Biometrika* 41(3/4).
 - Knuth, D. E. (2011). *The Art of Computer Programming, Volume 4A:
   Combinatorial Algorithms, Part 1*. Addison-Wesley. Section 7.2.1.3.
 - Kruskal, J. B. (1956). On the Shortest Spanning Subtree of a Graph and the
@@ -3429,6 +3472,8 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
   Crisis in Financial Research. *Journal of Financial Data Science* 1(1).
 - Lopez de Prado, M. and Lewis, M. J. (2019). Detection of False Investment
   Strategies Using Unsupervised Learning Methods. *Quantitative Finance* 19(9).
+- Marriott, F. H. C. and Pope, J. A. (1954). Bias in the Estimation of
+  Autocorrelations. *Biometrika* 41(3/4).
 - Marcus, R., Peritz, E. and Gabriel, K. R. (1976). On Closed Testing
   Procedures with Special Reference to Ordered Analysis of Variance.
   *Biometrika* 63(3).
@@ -3464,6 +3509,8 @@ equities and 24 hours of crypto differ by a factor of 3.7. Without a
 - Sidak, Z. (1967). Rectangular Confidence Regions for the Means of
   Multivariate Normal Distributions. *Journal of the American Statistical
   Association* 62(318).
+- Tjostheim, D. and Paulsen, J. (1983). Bias of Some Commonly-Used Time Series
+  Estimates. *Biometrika* 70(2).
 - Toth, B., Lemperiere, Y., Deremble, C., de Lataillade, J., Kockelkoren, J.
   and Bouchaud, J.-P. (2011). Anomalous Price Impact and the Critical Nature of
   Liquidity in Financial Markets. *Physical Review X* 1(2).
