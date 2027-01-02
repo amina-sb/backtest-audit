@@ -442,6 +442,8 @@ class BlockLengthCalibration:
         Sharpe ratio of the pseudo world's stationary distribution.
     n_pseudo, n_boot:
         Pseudo series, and resamples per pseudo series and candidate.
+    bias_corrected:
+        Whether the AR(1) coefficient was corrected for its small-sample bias.
     """
 
     block_length: int
@@ -453,6 +455,7 @@ class BlockLengthCalibration:
     true_sharpe: float
     n_pseudo: int
     n_boot: int
+    bias_corrected: bool = False
 
     @property
     def ar_order(self) -> int:
@@ -514,12 +517,16 @@ def _ar_variance_ratio(coefficients: NDArray[np.float64]) -> float:
 
 
 def _ar_pseudo_world(
-    excess: NDArray[np.float64], order: int | str = "aic"
+    excess: NDArray[np.float64], order: int | str = "aic", *, bias_correct: bool = False
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], float]:
     """AR(p) fit around the sample mean: coefficients, centred residuals, model Sharpe ratio.
 
     Yule-Walker estimates, with ``p`` chosen by AIC, ``T log(s_p^2) + 2p``
-    over ``0 .. _max_ar_order(T)``, or fixed. If the largest root modulus
+    over ``0 .. _max_ar_order(T)``, or fixed. ``bias_correct`` (order 1 only)
+    replaces the lag-one autocorrelation ``r`` by ``(T r + 1) / (T - 4)``, the
+    coefficient whose expected estimate is ``r`` to ``O(1 / T)``: the
+    Yule-Walker bias with an estimated mean is ``-(1 + 4 phi) / T``
+    (Tjostheim & Paulsen 1983). If the largest root modulus
     ``r`` exceeds ``_MAX_ROOT``, ``a_k`` is multiplied by
     ``(_MAX_ROOT / r)^k``, which scales every root by the same factor.
     """
@@ -542,6 +549,10 @@ def _ar_pseudo_world(
                 f"ar_order={p} is degenerate"
             )
     a = fits[p]
+    if bias_correct:
+        if p != 1:
+            raise ValueError(f"the bias correction is for an AR(1), not an AR({p})")
+        a = (n * a + 1.0) / (n - 4.0)
     r = _root_modulus(a)
     if r > _MAX_ROOT:
         a = a * (_MAX_ROOT / r) ** np.arange(1, p + 1)
@@ -583,6 +594,7 @@ def calibrated_block_length(
     confidence: float = 0.95,
     block_lengths: Sequence[int] | None = None,
     ar_order: int | str = 1,
+    bias_correct: bool = False,
     n_pseudo: int = 200,
     n_boot: int = 299,
     seed: int | np.random.Generator | None = None,
@@ -622,6 +634,10 @@ def calibrated_block_length(
         Wolf. AIC fits short moving averages better and gives narrower
         intervals on them, but it did not cover closer to the nominal level
         (docs/design.md, section 2).
+    bias_correct:
+        Correct the AR(1) coefficient for its small-sample bias towards zero,
+        ``-(1 + 4 phi) / T``, before simulating (``ar_order=1`` only). The
+        correction lengthens the calibrated blocks on persistent returns.
     n_pseudo:
         Number of pseudo series; the coverage of each candidate has a Monte
         Carlo standard error of about ``sqrt(0.05 * 0.95 / n_pseudo)``, 1.5
@@ -661,9 +677,11 @@ def calibrated_block_length(
         raise ValueError(
             f"ar_order must be 'aic' or an integer in [0, {max_order}], got {ar_order!r}"
         )
+    if bias_correct and ar_order != 1:
+        raise ValueError(f"bias_correct needs ar_order=1, got ar_order={ar_order!r}")
 
     coefficients, resid, true_sharpe = _ar_pseudo_world(
-        excess, ar_order if ar_order == "aic" else int(ar_order)
+        excess, ar_order if ar_order == "aic" else int(ar_order), bias_correct=bias_correct
     )
     rng = np.random.default_rng(seed)
     pseudo = _simulate_ar(coefficients, resid, float(excess.mean()), n, n_pseudo, rng)
@@ -692,6 +710,7 @@ def calibrated_block_length(
         true_sharpe=true_sharpe,
         n_pseudo=n_pseudo,
         n_boot=n_boot,
+        bias_corrected=bias_correct,
     )
 
 

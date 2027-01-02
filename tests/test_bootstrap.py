@@ -502,6 +502,44 @@ def test_pseudo_world_of_order_zero_resamples_the_returns():
     assert true_sharpe == pytest.approx(x.mean() / x.std(), rel=1e-12)
 
 
+def test_bias_corrected_pseudo_world_inflates_the_lag_one_autocorrelation():
+    x = 0.02 + _logistic_ar1(0.6, 500)
+    d = x - x.mean()
+    r = (d[1:] @ d[:-1]) / (d @ d)
+    a, resid, true_sharpe = _ar_pseudo_world(x, 1, bias_correct=True)
+    phi = (500 * r + 1) / 496
+    assert a[0] == pytest.approx(phi, rel=1e-12)
+    expected = d[1:] - phi * d[:-1]
+    np.testing.assert_allclose(resid, expected - expected.mean(), rtol=1e-12)
+    var = np.mean(resid**2) / (1.0 - phi**2)
+    assert true_sharpe == pytest.approx(x.mean() / np.sqrt(var), rel=1e-12)
+
+
+@pytest.mark.parametrize("phi", [0.0, 0.5, 0.8])
+def test_bias_correction_removes_most_of_the_yule_walker_bias(phi):
+    # 4,000 series of 120 bars: the Yule-Walker estimate is low by about
+    # (1 + 4 phi) / T, 0.008 to 0.035 here.
+    n, reps = 120, 4_000
+    e = np.random.default_rng(31).standard_normal((reps, n + 300))
+    x = signal.lfilter([1.0], [1.0, -phi], e, axis=1)[:, 300:]
+    raw = np.array([_ar_pseudo_world(row, 1)[0][0] for row in x])
+    fixed = np.array([_ar_pseudo_world(row, 1, bias_correct=True)[0][0] for row in x])
+    se = fixed.std() / np.sqrt(reps)
+    assert raw.mean() - phi == pytest.approx(-(1 + 4 * phi) / n, abs=3 * se)
+    assert abs(fixed.mean() - phi) < 3 * se
+
+
+def test_bias_corrected_coefficient_is_capped():
+    x = np.cumsum(np.random.default_rng(3).standard_normal(300))
+    a, _, _ = _ar_pseudo_world(x, 1, bias_correct=True)
+    assert a[0] == pytest.approx(0.97, rel=1e-12)
+
+
+def test_bias_correction_is_only_for_the_ar1():
+    with pytest.raises(ValueError, match="AR\\(1\\)"):
+        _ar_pseudo_world(_ar1(0.3, 200, seed=1), 2, bias_correct=True)
+
+
 @pytest.mark.parametrize("order", [1, 3, "aic"])
 def test_pseudo_world_caps_the_largest_root(order):
     # A random walk has a root of almost one at any order.
@@ -588,6 +626,18 @@ def test_calibration_fits_more_lags_to_overlapping_returns():
     assert aic.ar_coefficients != ar1.ar_coefficients
 
 
+def test_bias_corrected_calibration_uses_the_corrected_pseudo_world():
+    x = 0.2 + _ar1(0.7, 120, seed=17)
+    kwargs = {"n_pseudo": 20, "n_boot": 49, "block_lengths": [2, 8, 24], "seed": 5}
+    plain = calibrated_block_length(x, **kwargs)
+    fixed = calibrated_block_length(x, bias_correct=True, **kwargs)
+    assert not plain.bias_corrected and fixed.bias_corrected
+    r = plain.ar_coefficients[0]
+    assert fixed.ar_coefficients[0] == pytest.approx((120 * r + 1) / 116, rel=1e-12)
+    # More persistent pseudo series: short blocks cover less of them.
+    assert fixed.coverage[0] <= plain.coverage[0]
+
+
 def test_calibration_is_reproducible():
     x = 0.1 + _ar1(0.4, 120, seed=14)
     kwargs = {"n_pseudo": 30, "n_boot": 49, "seed": 3}
@@ -610,6 +660,8 @@ def test_calibration_is_reproducible():
         ({"ar_order": 21}, "ar_order"),
         ({"ar_order": 1.5}, "ar_order"),
         ({"ar_order": True}, "ar_order"),
+        ({"bias_correct": True, "ar_order": 2}, "bias_correct"),
+        ({"bias_correct": True, "ar_order": "aic"}, "bias_correct"),
     ],
 )
 def test_calibration_rejects_bad_arguments(kwargs, match):
